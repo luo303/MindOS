@@ -85,10 +85,10 @@ func (r *Repository) MarkSent(ctx context.Context, id int64) error {
 func (r *Repository) Reschedule(ctx context.Context, id int64, delay time.Duration, reason string) error {
 	err := r.db.WithContext(ctx).Model(&Message{}).Where("id = ?", id).
 		Updates(map[string]any{
-			"status":       StatusPending,
-			"attempts":     gorm.Expr("attempts + 1"),
-			"available_at": time.Now().UTC().Add(delay),
-			"last_error":   reason,
+			"status":           StatusPending,
+			"publish_attempts": gorm.Expr("publish_attempts + 1"),
+			"available_at":     time.Now().UTC().Add(delay),
+			"last_error":       reason,
 		}).Error
 	if err != nil {
 		return fmt.Errorf("reschedule outbox message %d: %w", id, err)
@@ -167,9 +167,9 @@ WHERE message_id IN (
 func (r *Repository) GiveUp(ctx context.Context, id int64, reason string) error {
 	err := r.db.WithContext(ctx).Model(&Message{}).Where("id = ?", id).
 		Updates(map[string]any{
-			"status":     StatusFailed,
-			"attempts":   gorm.Expr("attempts + 1"),
-			"last_error": reason,
+			"status":           StatusFailed,
+			"publish_attempts": gorm.Expr("publish_attempts + 1"),
+			"last_error":       reason,
 		}).Error
 	if err != nil {
 		return fmt.Errorf("give up outbox message %d: %w", id, err)

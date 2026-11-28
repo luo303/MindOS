@@ -136,19 +136,22 @@ func (r *Relay) Drain(ctx context.Context) (int, error) {
 			}
 			// 投递失败：还有次数就退避重排，否则标死。
 			// 这里不改业务实体状态——任务没发出去，业务本来就还没开始执行。
-			next := m.Attempts + 1
+			next := m.PublishAttempts + 1
+			fields := []zap.Field{zap.Int64("outbox_id", m.ID), zap.String("message_id", m.MessageID), zap.String("topic", m.Topic), zap.Int("publish_attempt", next)}
 			if next >= r.opts.MaxAttempts {
 				if gerr := r.store.GiveUp(ctx, m.ID, err.Error()); gerr != nil {
 					r.log.Warn("give up outbox message failed",
 						zap.Int64("outbox_id", m.ID), zap.Error(gerr))
 				}
-				r.log.Error("outbox message gave up",
-					zap.Int64("outbox_id", m.ID), zap.String("topic", m.Topic), zap.Error(err))
+				r.log.Error("outbox message gave up", append(fields, zap.Error(err))...)
 				continue
 			}
-			if rerr := r.store.Reschedule(ctx, m.ID, relayBackoff(next), err.Error()); rerr != nil {
+			delay := relayBackoff(next)
+			if rerr := r.store.Reschedule(ctx, m.ID, delay, err.Error()); rerr != nil {
 				r.log.Warn("reschedule outbox message failed",
 					zap.Int64("outbox_id", m.ID), zap.Error(rerr))
+			} else {
+				r.log.Warn("outbox publish retry scheduled", append(fields, zap.Duration("retry_in", delay), zap.Error(err))...)
 			}
 			continue
 		}

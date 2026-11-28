@@ -96,7 +96,7 @@ func TestRelayReschedulesWithBackoffOnFailure(t *testing.T) {
 }
 
 func TestRelayGivesUpAtMaxAttempts(t *testing.T) {
-	st := &fakeStore{pending: []Message{{ID: 3, Topic: "document.import", Attempts: 2}}}
+	st := &fakeStore{pending: []Message{{ID: 3, Topic: "document.import", PublishAttempts: 2}}}
 	q := &fakeQueue{fails: 1}
 	r := NewRelay(st, q, nil, RelayOptions{MaxAttempts: 3})
 
@@ -108,6 +108,17 @@ func TestRelayGivesUpAtMaxAttempts(t *testing.T) {
 	}
 	if len(st.resched) != 0 {
 		t.Errorf("rescheduled = %v, want none after giving up", st.resched)
+	}
+}
+
+func TestRelayDoesNotUseExecutionAttemptsAsPublishFailures(t *testing.T) {
+	store := &fakeStore{pending: []Message{{ID: 18, Attempts: 2}}}
+	relay := NewRelay(store, &fakeQueue{fails: 1}, nil, RelayOptions{MaxAttempts: 3})
+	if _, err := relay.Drain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.givenUp) != 0 || len(store.reschedIn) != 1 || store.reschedIn[0] != 3*time.Second {
+		t.Fatalf("execution retries consumed the publish budget: %+v", store)
 	}
 }
 

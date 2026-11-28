@@ -74,12 +74,13 @@ type Message struct {
 
 	Payload Payload `gorm:"type:jsonb;not null" json:"payload"`
 
-	Status      Status     `gorm:"not null;default:0" json:"status"`
-	Attempts    int        `gorm:"not null;default:0" json:"attempts"`
-	AvailableAt time.Time  `gorm:"not null" json:"available_at"`
-	LastError   *string    `gorm:"type:text" json:"last_error,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	PublishedAt *time.Time `json:"published_at,omitempty"`
+	Status          Status     `gorm:"not null;default:0" json:"status"`
+	Attempts        int        `gorm:"not null;default:0" json:"attempts"` // 执行失败后重新排期的次数。
+	PublishAttempts int        `gorm:"not null;default:0" json:"publish_attempts"`
+	AvailableAt     time.Time  `gorm:"not null" json:"available_at"`
+	LastError       *string    `gorm:"type:text" json:"last_error,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
+	PublishedAt     *time.Time `json:"published_at,omitempty"`
 }
 
 // TableName 写死表名，避免结构体改名时静默换表。
