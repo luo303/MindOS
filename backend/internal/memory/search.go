@@ -15,11 +15,13 @@ import (
 const searchWidth = 16
 
 type searchRow struct {
-	ID       int64
-	Version  int
-	Value    string
-	Category string
-	Scope    string
+	ID          int64
+	Version     int
+	Value       string
+	Category    string
+	Scope       string
+	Distance    float64
+	closeVector bool
 }
 
 func mergeSearchRows(words, semantic []searchRow, limit int) []searchRow {
@@ -31,6 +33,7 @@ func mergeSearchRows(words, semantic []searchRow, limit int) []searchRow {
 	for _, group := range [][]searchRow{words, semantic} {
 		for index, item := range group {
 			entry := scores[item.ID]
+			item.closeVector = item.closeVector || entry.row.closeVector
 			entry.row = item
 			entry.score += 1 / float64(61+index)
 			scores[item.ID] = entry
@@ -80,10 +83,13 @@ func (repo *Repository) findWords(ctx context.Context, owner int64, query string
 func (repo *Repository) findVectors(ctx context.Context, owner int64, modelKey string, vector []float32) ([]searchRow, error) {
 	query := pgvector.NewVector(vector)
 	var result []searchRow
-	err := repo.db.WithContext(ctx).Raw(`SELECT m.id, m.version, m.value, m.category, m.scope FROM memories m
+	err := repo.db.WithContext(ctx).Raw(`SELECT m.id, m.version, m.value, m.category, m.scope, (v.embedding <=> CAST(? AS vector)) AS distance FROM memories m
 		JOIN memory_vectors v ON v.owner_id = m.owner_id AND v.memory_id = m.id AND v.version = m.version
 		WHERE `+visibleMemorySQL+` AND v.model_key = ? AND v.embedding IS NOT NULL AND (v.embedding <=> CAST(? AS vector)) <= 0.55
-		ORDER BY (v.embedding <=> CAST(? AS vector)), m.id LIMIT ?`, owner, modelKey, query, query, searchWidth).Scan(&result).Error
+		ORDER BY distance, m.id LIMIT ?`, query, owner, modelKey, query, searchWidth).Scan(&result).Error
+	for index := range result {
+		result[index].closeVector = result[index].Distance <= 0.15
+	}
 	return result, err
 }
 

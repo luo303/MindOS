@@ -2,8 +2,53 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"testing"
 )
+
+func TestExtractionRetrievalFindsOldAndSemanticMatchesIntegration(t *testing.T) {
+	service, db, owner, other := setupMemory(t)
+	ctx := t.Context()
+	old, err := service.CreateEntry(ctx, owner, "第一阶段的里程碑是潮汐对账", Metadata{Category: "project", Scope: "白鹭工坊"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateEntry(ctx, other, "潮汐对账", Metadata{Category: "project"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO memories(owner_id, key, value, category, status, version, updated_at)
+		SELECT ?, 'filler:' || n, 'unrelated filler ' || n, 'profile', 'active', 1, now() FROM generate_series(1, 310) AS n`, owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("UPDATE memories SET updated_at = now() - interval '1 year' WHERE owner_id = ? AND id = ?", owner, old.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	groups, err := service.extractionMatches(ctx, owner, []string{"潮汐对账", "此前有什么阶段性成果"})
+	if err != nil || len(groups[0]) != 1 || groups[0][0].ID != old.ID {
+		t.Fatalf("old scoped memory was missed: %+v, %v", groups, err)
+	}
+	service.WithEmbeddings(searchTestEmbedder{}, "test", "test")
+	if err := service.indexMemoryVectors(ctx); err != nil {
+		t.Fatal(err)
+	}
+	groups, err = service.extractionMatches(ctx, owner, []string{"此前有什么阶段性成果"})
+	if err != nil || len(groups) != 1 || len(groups[0]) == 0 || groups[0][0].ID != old.ID || !groups[0][0].closeVector {
+		t.Fatalf("semantic-only memory was missed: %+v, %v", groups, err)
+	}
+}
+
+func TestExtractionContextSharesSlotsAmongTopics(t *testing.T) {
+	groups := make([][]searchRow, 3)
+	for topic := range groups {
+		for rank := range 8 {
+			groups[topic] = append(groups[topic], searchRow{ID: int64(topic*10 + rank + 1), Value: fmt.Sprint(topic)})
+		}
+	}
+	items := extractionContext(groups, 4)
+	if len(items) != 4 || items[0].ID != 1 || items[1].ID != 11 || items[2].ID != 21 || items[3].ID != 2 {
+		t.Fatalf("first topic drowned out the others: %+v", items)
+	}
+}
 
 func TestMemorySearchFusesRanksWithoutDroppingSemanticOnlyHits(t *testing.T) {
 	word := []searchRow{{ID: 1}, {ID: 2}}

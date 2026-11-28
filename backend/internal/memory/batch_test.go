@@ -125,7 +125,7 @@ func TestMemoryScheduleDebouncesPerConversationIntegration(t *testing.T) {
 	if duplicate, err := service.repo.startBatch(ctx, batch); err != nil || len(duplicate) != 0 {
 		t.Fatalf("duplicate ran: %+v %v", duplicate, err)
 	}
-	if _, err := service.repo.commitBatch(ctx, batch, turns, nil, nil); err != nil {
+	if _, err := service.repo.commitBatch(ctx, batch, turns, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	queue(false)

@@ -26,15 +26,6 @@ func (repo *Repository) extracted(ctx context.Context, event ExtractEvent) (bool
 	return count > 0, err
 }
 
-func (repo *Repository) related(ctx context.Context, ownerID int64, query string, limit int) ([]Memory, error) {
-	var items []Memory
-	err := repo.db.WithContext(ctx).Select(memoryColumns).Where("owner_id = ? AND status = ? AND (expires_at IS NULL OR expires_at > now())", ownerID, active).Order("pinned DESC, updated_at DESC, id DESC").Limit(300).Find(&items).Error
-	if err != nil {
-		return nil, err
-	}
-	return relatedMemories(items, query, time.Now().UTC(), limit), nil
-}
-
 func applyCandidate(tx *gorm.DB, candidate Candidate, value string, automatic bool) error {
 	var id int64
 	if candidate.TargetID != nil {
@@ -72,7 +63,7 @@ func (repo *Repository) storeProposals(ctx context.Context, event ExtractEvent, 
 		if err != nil || settings.Mode == "off" || settings.ConversationOff {
 			return err
 		}
-		return storeProposalsTx(tx, event, sourceAt, proposals, related, settings, &batchWrites{})
+		return storeProposalsTx(tx, event, sourceAt, proposals, related, nil, settings, &batchWrites{})
 	})
 }
 
@@ -81,7 +72,7 @@ type batchWrites struct {
 	saved, pending int
 }
 
-func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, settings Settings, writes *batchWrites) error {
+func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, duplicates map[string]bool, settings Settings, writes *batchWrites) error {
 	// 模型可指向的目标限于实际提供过的 ID/版本，不信任模型生成的 ID。
 	allowed := make(map[int64]int, len(related))
 	for _, item := range related {
@@ -139,7 +130,7 @@ func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, propo
 			if rejected > 0 {
 				continue
 			}
-			if settings.Mode == "auto" && candidate.Action == "create" && proposal.autoEligible() && !possibleOverlap(candidate, related) {
+			if settings.Mode == "auto" && candidate.Action == "create" && proposal.autoEligible() && !duplicates[candidate.Key] && !possibleOverlap(candidate, related) {
 				candidate.Status = "accepted"
 			}
 			insert := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate)
@@ -162,12 +153,12 @@ func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, propo
 	}
 }
 
-// possibleOverlap 是保守的冲突保护：相同类别和范围的高度重合陈述交给用户确认，
+// possibleOverlap 是保守的冲突保护：相同类别的高度重合陈述交给用户确认，
 // 不凭字面相似度自动改写或合并已有事实。
 func possibleOverlap(candidate Candidate, related []Memory) bool {
 	terms := searchTerms(candidate.Value)
 	for _, item := range related {
-		if item.Category != candidate.Category || normalize(item.Scope) != normalize(candidate.Scope) {
+		if item.Category != candidate.Category {
 			continue
 		}
 		other := searchTerms(item.Value)

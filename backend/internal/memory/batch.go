@@ -77,7 +77,7 @@ func (repo *Repository) releaseBatch(ctx context.Context, event BatchEvent) erro
 		WHERE owner_id = ? AND conversation_id = ? AND generation = ? AND running`, event.OwnerID, event.ConversationID, event.Generation).Error
 }
 
-func (repo *Repository) commitBatch(ctx context.Context, event BatchEvent, turns []batchTurn, proposals map[int64][]openProposal, related []Memory) (batchWrites, error) {
+func (repo *Repository) commitBatch(ctx context.Context, event BatchEvent, turns []batchTurn, proposals map[int64][]openProposal, related []Memory, duplicates map[string]bool) (batchWrites, error) {
 	var writes batchWrites
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockSettings(tx, event.OwnerID); err != nil {
@@ -97,7 +97,7 @@ func (repo *Repository) commitBatch(ctx context.Context, event BatchEvent, turns
 				continue
 			}
 			source := ExtractEvent{OwnerID: event.OwnerID, ConversationID: event.ConversationID, MessageID: turn.MessageID}
-			if err := storeProposalsTx(tx, source, turn.CreatedAt, proposals[turn.MessageID], related, settings, &writes); err != nil {
+			if err := storeProposalsTx(tx, source, turn.CreatedAt, proposals[turn.MessageID], related, duplicates, settings, &writes); err != nil {
 				return err
 			}
 		}
@@ -165,7 +165,7 @@ func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent, mess
 		}
 	}()
 	var eligible []batchTurn
-	var query strings.Builder
+	var queries []string
 	for index, turn := range turns {
 		source, err := extractor.sources.ReadMemoryTurn(readCtx, event.OwnerID, event.ConversationID, turn.MessageID, turn.AnswerID)
 		if err != nil {
@@ -180,21 +180,13 @@ func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent, mess
 		}
 		turns[index] = turn
 		eligible = append(eligible, turn)
-		query.WriteString(turn.UserText + " ")
+		queries = append(queries, turn.UserText)
 	}
 	var proposals map[int64][]openProposal
 	var related []Memory
+	var duplicates map[string]bool
 	trace.eligible = len(eligible)
 	if len(eligible) > 0 {
-		related, err = repo.related(readCtx, event.OwnerID, query.String(), 14)
-		if err != nil {
-			return batchError("read_related", "read_failed", err)
-		}
-		trace.related = len(related)
-		input, err := json.Marshal(map[string]any{"turns": eligible, "related_memories": related})
-		if err != nil {
-			return batchError("build_input", "encode_failed", err)
-		}
 		trace.modelID = eligible[len(eligible)-1].ModelID
 		target, err := extractor.models.Resolve(readCtx, event.OwnerID, &trace.modelID)
 		if err != nil {
@@ -202,6 +194,18 @@ func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent, mess
 				return batchError("resolve_model", "model_config_missing", err)
 			}
 			return batchError("resolve_model", "resolve_failed", err)
+		}
+		searchCtx, cancelSearch := context.WithTimeout(ctx, 8*time.Second)
+		groups, err := extractor.preferences.extractionMatches(searchCtx, event.OwnerID, queries)
+		cancelSearch()
+		if err != nil {
+			return batchError("read_related", "read_failed", err)
+		}
+		related = extractionContext(groups, extractionRelatedLimit)
+		trace.related = len(related)
+		input, err := json.Marshal(map[string]any{"turns": eligible, "related_memories": related})
+		if err != nil {
+			return batchError("build_input", "encode_failed", err)
 		}
 		output, err := generateExtraction(ctx, target, batchExtractPrompt, string(input), &trace)
 		if err != nil {
@@ -214,10 +218,18 @@ func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent, mess
 		for _, items := range proposals {
 			trace.valid += len(items)
 		}
+		if settings.Mode == "auto" {
+			reviewCtx, cancelReview := context.WithTimeout(ctx, 8*time.Second)
+			duplicates, err = extractor.preferences.reviewNewMemories(reviewCtx, event.OwnerID, eligible, proposals)
+			cancelReview()
+			if err != nil {
+				return batchError("review_create", "read_failed", err)
+			}
+		}
 	}
 	writeCtx, cancelWrite := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelWrite()
-	trace.writes, err = repo.commitBatch(writeCtx, event, turns, proposals, related)
+	trace.writes, err = repo.commitBatch(writeCtx, event, turns, proposals, related, duplicates)
 	if err != nil {
 		return batchError("commit_batch", "write_failed", err)
 	}
