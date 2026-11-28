@@ -26,18 +26,21 @@ func (stub *memoryToolStub) AuditMemorySearch(_ context.Context, _, _ int64, _, 
 
 func TestMemoryToolValidatesAndUsesHostTenant(t *testing.T) {
 	stub := &memoryToolStub{}
-	search, err := newMemoryTool(stub, 17, RunMeta{ConversationID: 22, CheckpointID: "checkpoint"}, "", newToolBudget(3))
+	search, err := newMemoryTool(stub, 17, RunMeta{ConversationID: 22, CheckpointID: "checkpoint"}, "", newToolBudget(4))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := search.InvokableRun(context.Background(), `{"query":" ","limit":6}`); err == nil || stub.owner != 0 || stub.audit != "invalid" {
+	if _, err := search.InvokableRun(context.Background(), `{"query":" ","limit":11}`); err == nil || stub.owner != 0 || stub.audit != "invalid" {
 		t.Fatalf("invalid arguments reached retrieval: %+v, %v", stub, err)
 	}
 	if _, err := search.InvokableRun(context.Background(), `{}`); err == nil || stub.owner != 0 || stub.audit != "invalid" {
 		t.Fatalf("search with no usable query reached retrieval: %+v, %v", stub, err)
 	}
-	if _, err := search.InvokableRun(context.Background(), `{"query":"之前的技术方案"}`); err != nil || stub.owner != 17 || stub.conversation != 22 || stub.limit != 4 || stub.audit != "ok" || stub.query != "之前的技术方案" {
+	if _, err := search.InvokableRun(context.Background(), `{"query":"之前的技术方案","owner_id":99}`); err != nil || stub.owner != 17 || stub.conversation != 22 || stub.limit != 6 || stub.audit != "ok" || stub.query != "之前的技术方案" {
 		t.Fatalf("unexpected retrieval/audit: %+v, %v", stub, err)
+	}
+	if _, err := search.InvokableRun(t.Context(), `{"query":"技术背景、偏好与项目决定","limit":10}`); err != nil || stub.limit != 10 {
+		t.Fatalf("broader query did not receive the extended budget: %+v, %v", stub, err)
 	}
 }
 

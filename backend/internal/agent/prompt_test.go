@@ -52,9 +52,12 @@ func TestLorePromptMatchesToolsSentToModel(t *testing.T) {
 		sql       bool
 		approvals bool
 		store     bool
+		memory    bool
 		wantTools []string
 	}{
 		{name: "仅知识检索", wantTools: []string{"search_knowledge"}},
+		{name: "会话开启长期记忆", meta: RunMeta{ConversationID: 1, MemoryEnabled: true}, memory: true, wantTools: []string{"search_knowledge", "search_memory"}},
+		{name: "关闭长期记忆", meta: conversation, memory: true, wantTools: []string{"search_knowledge"}},
 		{name: "单轮不能写", meta: RunMeta{CheckpointID: "checkpoint"}, todos: true, approvals: true, store: true, wantTools: []string{"search_knowledge", "list_todos"}},
 		{name: "没有审批只读", meta: conversation, todos: true, store: true, wantTools: []string{"search_knowledge", "list_todos"}},
 		{name: "没有断点存储只读", meta: conversation, todos: true, approvals: true, wantTools: []string{"search_knowledge", "list_todos"}},
@@ -82,6 +85,9 @@ func TestLorePromptMatchesToolsSentToModel(t *testing.T) {
 				store = unusedCheckpointStore{}
 			}
 			agent := New(capture, &fakeRetriever{}, sqlRunner, todos, approvals, store, 1, NewRegistry(), 5, DefaultLimits(), nil, nil)
+			if test.memory {
+				agent.memory = &memoryToolStub{}
+			}
 			if _, err := agent.Ask(ctx, []HistoryMessage{{Role: "user", Content: "你是谁？"}}, nil); err != nil {
 				t.Fatalf("Ask: %v", err)
 			}
@@ -97,7 +103,10 @@ func TestLorePromptMatchesToolsSentToModel(t *testing.T) {
 			if len(capture.tools) != len(test.wantTools) {
 				t.Fatalf("注册了 %d 个工具，应为 %v", len(capture.tools), test.wantTools)
 			}
-			for _, name := range []string{"search_knowledge", "query_knowledge", "list_todos", "create_todo", "update_todo", "delete_todo"} {
+			if got := strings.Contains(capture.prompt, "我的背景、偏好、习惯"); got != slices.Contains(test.wantTools, "search_memory") {
+				t.Errorf("个性化场景的提示词与记忆工具不匹配：%v", got)
+			}
+			for _, name := range []string{"search_knowledge", "search_memory", "query_knowledge", "list_todos", "create_todo", "update_todo", "delete_todo"} {
 				want := slices.Contains(test.wantTools, name)
 				bound := slices.ContainsFunc(capture.tools, func(info *schema.ToolInfo) bool { return info.Name == name })
 				if mentioned := strings.Contains(capture.prompt, name); bound != want || mentioned != want {

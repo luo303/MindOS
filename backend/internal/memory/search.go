@@ -14,6 +14,8 @@ import (
 
 const searchWidth = 16
 
+const searchTextBudget = 1600
+
 type searchRow struct {
 	ID          int64
 	Version     int
@@ -96,7 +98,7 @@ func (repo *Repository) findVectors(ctx context.Context, owner int64, modelKey s
 // SearchMemories 只查当前租户生效的结构化记忆，不读会话历史或知识正文。
 func (service *Service) SearchMemories(ctx context.Context, owner, conversation int64, query string, limit int) ([]agent.MemoryHit, error) {
 	query = strings.TrimSpace(query)
-	if owner <= 0 || conversation <= 0 || query == "" || utf8.RuneCountInString(query) > agent.MemoryQueryMaxRunes || !safeContent(query) || limit < 1 || limit > 5 {
+	if owner <= 0 || conversation <= 0 || query == "" || utf8.RuneCountInString(query) > agent.MemoryQueryMaxRunes || !safeContent(query) || limit < 1 || limit > agent.MemorySearchMaxHits {
 		return nil, ErrInvalid
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
@@ -145,10 +147,18 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 	for _, item := range current {
 		versions[item.ID] = item.Version
 	}
+	remaining := searchTextBudget
 	for _, item := range selected {
-		if versions[item.ID] == item.Version && safeContent(item.Value) {
-			result = append(result, agent.MemoryHit{ID: item.ID, Category: item.Category, Scope: item.Scope, Text: clipped(item.Value, 240)})
+		if versions[item.ID] != item.Version || !safeContent(item.Value) || !safeContent(item.Scope) {
+			continue
 		}
+		text := clipped(item.Value, 240)
+		length := utf8.RuneCountInString(text)
+		if length > remaining {
+			continue
+		}
+		remaining -= length
+		result = append(result, agent.MemoryHit{ID: item.ID, Category: item.Category, Scope: item.Scope, Text: text})
 	}
 	return result, nil
 }

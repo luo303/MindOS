@@ -27,7 +27,7 @@ PG 调度器认领到期会话并原子写 Outbox；RabbitMQ 只投递到期任�
 2. 从后端 stdout/stderr（或部署的日志收集器）查 `memory batch model started`、`memory batch failed`、`memory batch finished`。批次日志带 `generation`、`attempt`、`model_config_id`；失败带 `stage`、`reason`，有上游 HTTP 错误时带 `upstream_status`。以 `message retry scheduled` 或 `message failed after retries, giving up` 区分重排和耗尽；后续调度可能另发新 `message_id`，此时按会话、代次追踪。
 3. `model_call / timeout` 是完整请求超时，`model_call / upstream_http` 是上游 HTTP 拒绝（例如 429）；`model_output / output_truncated` 是模型报告达到输出长度限制。`validate_output` 是提炼协议或来源校验失败。`no_proposals` 才表示模型返回了合法的 `[]`；非空结果通过校验后仍可能因去重或业务规则不产生新写入，看 `valid_proposals`、`saved_memories` 和 `pending_candidates`。该链路只记计数、耗时和协议枚举，不记录请求/响应内容、厂商原始错误或密钥。保留服务端日志才能事后回查已重新投递的尝试。
 4. 投递失败计入 `outbox.publish_attempts`（第 10 次失败放弃，通道不可用不计次），看 `outbox publish retry scheduled` 和 `publish_attempt`。执行重排只增加 `outbox.attempts`（首次加两次重试），不被投递失败扣减；`memory_schedule.attempts` 是单会话连续派发代次计数（上限 4）。升级时旧消息的历史混合计数无法拆分，保留旧 `attempts`。
-- 回答前常驻的只有短画像。项目方案、决定、历史进度和近期状态由 Agent 按需调用只读 `search_memory`，以当前用户原问题为基础，允许在长度上限内补充关键词；审批恢复时没有原问题则使用工具查询词。当前账号所有已生效且未到期的记忆都可参与排名，不按项目范围过滤。旧 `scope` 仍保留在记忆、版本和可检索文本里，不再是工具入参。工具最多返回 5 条、每条 240 字，不回传用户对话证据。在 `tool_audits` 只留调用结果，不留查询和正文。
+- 回答前常驻的只有短画像。用户询问历史项目、方案、决定或近期状态，或者明确要结合个人背景、偏好、习惯而上下文不足时，提示 Agent 先调用只读 `search_memory`，通用问答无需查。以用户原问题为基础，可补充具体主题；审批恢复没有原问题则使用工具查询词。账号 ID 由宿主绑定，不由模型传入；所有查询显式约束账号、状态及有效期，不按项目范围过滤。旧 `scope` 仍是标签和可检索文本。工具默认最多返回 6 条、上限 10 条，单条正文 240 字、每次正文总计最多 1600 字，不回传聊天证据；在 `tool_audits` 只留调用状态和数量。
 - `search_memory` 在 PostgreSQL 对关键词与 pgvector 余弦近邻的两路结果做 RRF 排名融合。向量复用已有 Embedding 服务配置、按记忆版本后台补齐；未配置、超时或尚无向量时降级为文字召回。向量检索不等于全局语义去重，仍需用真实样本评估冲突和同义识别。单会话滚动摘要、消息混合检索与此链路分开。
 
 ## 数据与接口

@@ -3,8 +3,41 @@ package memory
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
+
+func TestMemorySearchSupportsBroaderQueriesWithinTextBudgetIntegration(t *testing.T) {
+	service, db, owner, _ := setupMemory(t)
+	ctx := t.Context()
+	var conversation int64
+	if err := db.Raw("INSERT INTO conversations(owner_id) VALUES (?) RETURNING id", owner).Scan(&conversation).Error; err != nil {
+		t.Fatal(err)
+	}
+	for index := range 10 {
+		if _, err := service.CreateEntry(ctx, owner, fmt.Sprintf("里程碑 %d", index), Metadata{Category: "project"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.CreateEntry(ctx, owner, fmt.Sprintf("实现背景 %d %s", index, strings.Repeat("详", 240)), Metadata{Category: "project"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hits, err := service.SearchMemories(ctx, owner, conversation, "里程碑", 10); err != nil || len(hits) != 10 {
+		t.Fatalf("expected 10 short hits, got %d: %v", len(hits), err)
+	}
+	hits, err := service.SearchMemories(ctx, owner, conversation, "实现背景", 10)
+	if err != nil || len(hits) != 6 {
+		t.Fatalf("expected 6 long hits within budget, got %d: %v", len(hits), err)
+	}
+	var length int
+	for _, hit := range hits {
+		length += utf8.RuneCountInString(hit.Text)
+	}
+	if length > searchTextBudget {
+		t.Fatalf("memory snippets exceeded total text budget: %d", length)
+	}
+}
 
 func TestExtractionRetrievalFindsOldAndSemanticMatchesIntegration(t *testing.T) {
 	service, db, owner, other := setupMemory(t)
