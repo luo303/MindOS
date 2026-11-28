@@ -52,7 +52,7 @@ func (repo *Repository) startBatch(ctx context.Context, event BatchEvent) ([]bat
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		claim := tx.Exec(`UPDATE memory_schedule s SET running = true, lease_until = now() + interval '1 minute'
 			WHERE s.owner_id = ? AND s.conversation_id = ? AND s.generation = ? AND NOT s.running
-			AND s.lease_until > now() AND s.due_at <= now()
+			AND s.lease_until IS NOT NULL AND s.due_at <= now()
 			AND NOT EXISTS (SELECT 1 FROM memory_turns t WHERE t.owner_id = s.owner_id AND t.conversation_id = s.conversation_id AND t.answer_id IS NULL AND t.started_at > now() - interval '1 day')`, event.OwnerID, event.ConversationID, event.Generation)
 		if claim.Error != nil || claim.RowsAffected == 0 {
 			return claim.Error

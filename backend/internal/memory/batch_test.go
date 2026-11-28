@@ -82,9 +82,12 @@ func TestMemoryScheduleDebouncesPerConversationIntegration(t *testing.T) {
 	due(first)
 	queue(true)
 	batch := generation(first)
+	if err := db.Exec("UPDATE memory_schedule SET lease_until = now() - interval '1 minute' WHERE owner_id = ? AND conversation_id = ?", owner, first).Error; err != nil {
+		t.Fatal(err)
+	}
 	turns, err := service.repo.startBatch(ctx, batch)
 	if err != nil || len(turns) != 2 {
-		t.Fatalf("merged turns = %+v, %v", turns, err)
+		t.Fatalf("late current generation must still claim the merged turns: %+v, %v", turns, err)
 	}
 	if duplicate, err := service.repo.startBatch(ctx, batch); err != nil || len(duplicate) != 0 {
 		t.Fatalf("duplicate ran: %+v %v", duplicate, err)
