@@ -10,9 +10,21 @@ import (
 
 func TestBatchEvidenceMustMatchSelectedUser(t *testing.T) {
 	turns := []batchTurn{{MessageID: 7, UserText: "我用 Go"}, {MessageID: 9, UserText: "我用 Rust"}}
-	got := decodeBatchProposals(turns, `[{"source_id":7,"memory":{"action":"create","category":"profile","value":"使用 Go","certainty":"explicit","evidence":"我用 Go"}},{"source_id":7,"memory":{"action":"create","category":"profile","value":"使用 Rust","certainty":"explicit","evidence":"我用 Rust"}}]`)
-	if len(got[7]) != 1 || len(got) != 1 {
-		t.Fatalf("accepted evidence from the wrong message: %+v", got)
+	got, err := decodeBatchProposals(turns, `[{"source_id":7,"memory":{"action":"create","category":"profile","value":"使用 Go","certainty":"explicit","evidence":"我用 Go"}},{"source_id":7,"memory":{"action":"create","category":"profile","value":"使用 Rust","certainty":"explicit","evidence":"我用 Rust"}}]`)
+	if err != nil || len(got[7]) != 1 || len(got) != 1 {
+		t.Fatalf("accepted evidence from the wrong message: %+v, %v", got, err)
+	}
+}
+
+func TestBatchProposalEmptyResultMustBeExplicit(t *testing.T) {
+	turns := []batchTurn{{MessageID: 7, UserText: "只在这一次用 Python"}}
+	if got, err := decodeBatchProposals(turns, `[]`); err != nil || len(got) != 0 {
+		t.Fatalf("empty result = %+v, %v", got, err)
+	}
+	for _, response := range []string{`null`, `[{}]`, `[{"source_id":8,"memory":{"action":"create","category":"preference","value":"优先使用 Python","certainty":"explicit","evidence":"只在这一次用 Python"}}]`} {
+		if _, err := decodeBatchProposals(turns, response); err == nil {
+			t.Errorf("invalid response was treated as empty: %s", response)
+		}
 	}
 }
 

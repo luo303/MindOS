@@ -20,9 +20,9 @@ type batchTurn struct {
 	CreatedAt time.Time `json:"time_utc"`
 }
 
-func decodeBatchProposals(turns []batchTurn, raw string) map[int64][]openProposal {
-	if len(raw) > 12000 || !json.Valid([]byte(raw)) {
-		return nil
+func decodeBatchProposals(turns []batchTurn, raw string) (map[int64][]openProposal, error) {
+	if len(raw) > 12000 || !json.Valid([]byte(raw)) || !strings.HasPrefix(strings.TrimSpace(raw), "[") {
+		return nil, errors.New("memory batch response is not a bounded JSON array")
 	}
 	var fields []struct {
 		SourceID int64           `json:"source_id"`
@@ -31,7 +31,7 @@ func decodeBatchProposals(turns []batchTurn, raw string) map[int64][]openProposa
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&fields) != nil || len(fields) > 3 {
-		return nil
+		return nil, errors.New("memory batch response does not match the proposal schema")
 	}
 	result := make(map[int64][]openProposal)
 	for _, field := range fields {
@@ -44,7 +44,10 @@ func decodeBatchProposals(turns []batchTurn, raw string) map[int64][]openProposa
 			}
 		}
 	}
-	return result
+	if len(fields) > 0 && len(result) == 0 {
+		return nil, errors.New("memory batch response contains no valid sourced proposals")
+	}
+	return result, nil
 }
 
 func (repo *Repository) startBatch(ctx context.Context, event BatchEvent) ([]batchTurn, error) {
@@ -165,15 +168,14 @@ func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent) (res
 		if err != nil {
 			return fmt.Errorf("resolve batch extraction model: %w", err)
 		}
-		prompt := OpenExtractPrompt + "\n现在输入是一批已完成轮次。综合判断，但每条证据必须来自指定轮次的 user。每个数组元素包为 {\"source_id\":轮次的source_id,\"memory\":原格式对象}。同一事实只输出一次；有先后矛盾时只提取最新的明确陈述并指出与已有记忆的冲突。"
-		output, err := generateExtraction(ctx, target, prompt, string(input))
+		output, err := generateExtraction(ctx, target, batchExtractPrompt, string(input))
 		if err != nil {
 			return err
 		}
-		if !json.Valid([]byte(output)) || !strings.HasPrefix(strings.TrimSpace(output), "[") {
-			return errors.New("memory model did not return a JSON array")
+		proposals, err = decodeBatchProposals(eligible, output)
+		if err != nil {
+			return err
 		}
-		proposals = decodeBatchProposals(eligible, output)
 	}
 	writeCtx, cancelWrite := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelWrite()
