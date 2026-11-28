@@ -44,7 +44,7 @@
 
 ## 2. 仓库结构与命令
 
-长期记忆 v2 独立于 `chat.ConversationMemory`：`internal/memory` 管理开放记忆、版本、来源和待确认候选。各会话在回答结束后空闲 5 分钟，再通过 `memory.extract_batch` outbox 异步提炼，SSE 不等待模型判断；默认自动保存明确的新事实，推断、重叠及修改需要确认。账号可切换仅建议或关闭，会话可单独关闭长期记忆。确认必须校验基础版本；候选、归档、过期和旧版本不注入模型。细节见 `docs/design/memory-v2.md`。
+长期记忆 v2 独立于 `chat.ConversationMemory`：`internal/memory` 管理开放记忆、版本、来源和待确认候选。已完成轮次通常在会话空闲 5 分钟后通过 `memory.extract_batch` outbox 异步提炼，持续活跃时在最老已完成轮次等待 20 分钟后也可派发；SSE 不等待模型判断。默认自动保存明确的新事实，推断、重叠及修改需要确认。账号可切换仅建议或关闭，会话可单独关闭长期记忆。确认必须校验基础版本；候选、归档、过期和旧版本不注入模型。细节见 `docs/design/memory-v2.md`。
 
 ```text
 mindos/

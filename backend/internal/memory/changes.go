@@ -63,7 +63,7 @@ func (repo *Repository) storeProposals(ctx context.Context, event ExtractEvent, 
 		if err != nil || settings.Mode == "off" || settings.ConversationOff {
 			return err
 		}
-		return storeProposalsTx(tx, event, sourceAt, proposals, related, nil, settings, &batchWrites{})
+		return storeProposalsTx(tx, event, sourceAt, proposals, related, nil, settings, &batchWrites{}, true)
 	})
 }
 
@@ -72,13 +72,13 @@ type batchWrites struct {
 	saved, pending int
 }
 
-func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, duplicates map[string]bool, settings Settings, writes *batchWrites) error {
+func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, duplicates map[string]bool, settings Settings, writes *batchWrites, finalWindow bool) error {
 	// 模型可指向的目标限于实际提供过的 ID/版本，不信任模型生成的 ID。
 	allowed := make(map[int64]int, len(related))
 	for _, item := range related {
 		allowed[item.ID] = item.Version
 	}
-	{
+	if finalWindow {
 		receipt := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&extractionReceipt{OwnerID: event.OwnerID, MessageID: event.MessageID})
 		if receipt.Error != nil {
 			return receipt.Error
@@ -86,6 +86,8 @@ func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, propo
 		if receipt.RowsAffected == 0 {
 			return nil
 		}
+	}
+	{
 		for _, proposal := range proposals {
 			candidate := proposal.Candidate
 			candidate.OwnerID, candidate.MessageID, candidate.ConversationID = event.OwnerID, event.MessageID, event.ConversationID

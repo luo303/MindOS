@@ -22,6 +22,14 @@ type BatchEvent struct {
 	Generation     int64 `json:"generation"`
 }
 
+const memoryHardDueSQL = `EXISTS (SELECT 1 FROM memory_turns completed
+	WHERE completed.owner_id = s.owner_id AND completed.conversation_id = s.conversation_id
+	AND completed.answer_id IS NOT NULL AND completed.finished_at <= now() - interval '20 minutes')`
+
+const memoryReadySQL = `((s.due_at <= now()
+	AND NOT EXISTS (SELECT 1 FROM memory_turns t WHERE t.owner_id = s.owner_id AND t.conversation_id = s.conversation_id AND t.answer_id IS NULL AND t.started_at > now() - interval '1 day'))
+	OR ` + memoryHardDueSQL + `)`
+
 // RegisterTurnTx 伴随用户消息落库；生成中的轮次会挡住尚未开始的提炼。
 func RegisterTurnTx(tx *gorm.DB, owner, conversation, message, model int64, seq int) error {
 	if err := lockSettings(tx, owner); err != nil {
@@ -31,11 +39,11 @@ func RegisterTurnTx(tx *gorm.DB, owner, conversation, message, model int64, seq 
 	if err != nil || settings.Mode == "off" || settings.ConversationOff {
 		return err
 	}
-	if err := tx.Exec(`INSERT INTO memory_schedule(owner_id, conversation_id, due_at)
-		VALUES (?, ?, now() + interval '5 minutes') ON CONFLICT(owner_id, conversation_id) DO UPDATE SET
-		due_at = excluded.due_at, attempts = 0,
-		generation = CASE WHEN memory_schedule.running THEN memory_schedule.generation ELSE memory_schedule.generation + 1 END,
-		lease_until = CASE WHEN memory_schedule.running THEN memory_schedule.lease_until ELSE NULL END`, owner, conversation).Error; err != nil {
+	if err := tx.Exec(`INSERT INTO memory_schedule AS s(owner_id, conversation_id, due_at)
+	VALUES (?, ?, now() + interval '5 minutes') ON CONFLICT(owner_id, conversation_id) DO UPDATE SET
+	due_at = excluded.due_at, attempts = 0,
+	generation = CASE WHEN s.running OR `+memoryHardDueSQL+` THEN s.generation ELSE s.generation + 1 END,
+	lease_until = CASE WHEN s.running OR `+memoryHardDueSQL+` THEN s.lease_until ELSE NULL END`, owner, conversation).Error; err != nil {
 		return err
 	}
 	return tx.Exec(`INSERT INTO memory_turns(owner_id, conversation_id, message_id, model_id, message_seq) VALUES (?, ?, ?, ?, ?)`, owner, conversation, message, model, seq).Error
@@ -51,7 +59,7 @@ func FinishTurnTx(tx *gorm.DB, owner, conversation, message, answer int64) error
 	if answer == 0 {
 		return tx.Exec(`DELETE FROM memory_turns WHERE owner_id = ? AND conversation_id = ? AND message_id = ? AND answer_id IS NULL`, owner, conversation, message).Error
 	}
-	return tx.Exec(`UPDATE memory_turns SET answer_id = ? WHERE owner_id = ? AND conversation_id = ? AND message_id = ? AND answer_id IS NULL`, answer, owner, conversation, message).Error
+	return tx.Exec(`UPDATE memory_turns SET answer_id = ?, finished_at = now() WHERE owner_id = ? AND conversation_id = ? AND message_id = ? AND answer_id IS NULL`, answer, owner, conversation, message).Error
 }
 
 func (repo *Repository) enqueueBatch(ctx context.Context) (bool, error) {
@@ -60,17 +68,16 @@ func (repo *Repository) enqueueBatch(ctx context.Context) (bool, error) {
 		var event BatchEvent
 		// 锁只覆盖认领和 outbox 插入。相邻实例跳过已锁行，不在事务里调模型。
 		row := tx.Raw(`SELECT s.owner_id, s.conversation_id, s.generation FROM memory_schedule s
-			WHERE s.due_at <= now() AND s.attempts < 4 AND (s.lease_until IS NULL OR s.lease_until <= now())
+			WHERE ` + memoryReadySQL + ` AND s.attempts < 4 AND (s.lease_until IS NULL OR s.lease_until <= now())
 			AND EXISTS (SELECT 1 FROM memory_turns t WHERE t.owner_id = s.owner_id AND t.conversation_id = s.conversation_id AND t.answer_id IS NOT NULL)
-			AND NOT EXISTS (SELECT 1 FROM memory_turns t WHERE t.owner_id = s.owner_id AND t.conversation_id = s.conversation_id AND t.answer_id IS NULL AND t.started_at > now() - interval '1 day')
 			ORDER BY s.due_at, s.owner_id, s.conversation_id LIMIT 1 FOR UPDATE OF s SKIP LOCKED`).Scan(&event)
 		if row.Error != nil || row.RowsAffected == 0 {
 			return row.Error
 		}
 		event.Generation++
-		if err := tx.Exec(`UPDATE memory_schedule SET generation = ?, running = false, attempts = attempts + 1,
+		if err := tx.Exec(`UPDATE memory_schedule s SET generation = ?, running = false, attempts = attempts + 1,
 			lease_until = now() + interval '15 minutes', through_seq = (
-			SELECT max(message_seq) FROM (SELECT message_seq FROM memory_turns WHERE owner_id = ? AND conversation_id = ? AND answer_id IS NOT NULL ORDER BY message_seq LIMIT 8) batch)
+			SELECT max(message_seq) FROM (SELECT message_seq FROM memory_turns WHERE owner_id = ? AND conversation_id = ? AND answer_id IS NOT NULL ORDER BY message_seq LIMIT s.batch_limit) batch)
 			WHERE owner_id = ? AND conversation_id = ?`, event.Generation, event.OwnerID, event.ConversationID, event.OwnerID, event.ConversationID).Error; err != nil {
 			return err
 		}
