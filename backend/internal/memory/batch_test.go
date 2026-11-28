@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"gorm.io/gorm"
@@ -18,6 +19,16 @@ func TestBatchEvidenceMustMatchSelectedUser(t *testing.T) {
 func TestMemoryScheduleDebouncesPerConversationIntegration(t *testing.T) {
 	service, db, owner, _ := setupMemory(t)
 	ctx := context.Background()
+	checkDeadline := func(tx *gorm.DB, conv int64) error {
+		var matches bool
+		if err := tx.Raw("SELECT due_at = now() + interval '1 minute' FROM memory_schedule WHERE owner_id = ? AND conversation_id = ?", owner, conv).Scan(&matches).Error; err != nil {
+			return err
+		}
+		if !matches {
+			return fmt.Errorf("conversation %d deadline is not one minute from now", conv)
+		}
+		return nil
+	}
 	newConversation := func() int64 {
 		var conv int64
 		if err := db.Raw("INSERT INTO conversations(owner_id) VALUES (?) RETURNING id", owner).Scan(&conv).Error; err != nil {
@@ -31,7 +42,10 @@ func TestMemoryScheduleDebouncesPerConversationIntegration(t *testing.T) {
 			if err := tx.Raw("INSERT INTO messages(owner_id, conversation_id, role, seq, content) VALUES (?, ?, 'user', ?, '我用 Go') RETURNING id", owner, conv, seq).Scan(&message).Error; err != nil {
 				return err
 			}
-			return RegisterTurnTx(tx, owner, conv, message, 1, seq)
+			if err := RegisterTurnTx(tx, owner, conv, message, 1, seq); err != nil {
+				return err
+			}
+			return checkDeadline(tx, conv)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -43,7 +57,10 @@ func TestMemoryScheduleDebouncesPerConversationIntegration(t *testing.T) {
 			if err := tx.Raw("INSERT INTO messages(owner_id, conversation_id, role, seq, content) VALUES (?, ?, 'assistant', ?, '收到') RETURNING id", owner, conv, seq).Scan(&answer).Error; err != nil {
 				return err
 			}
-			return FinishTurnTx(tx, owner, conv, message, answer)
+			if err := FinishTurnTx(tx, owner, conv, message, answer); err != nil {
+				return err
+			}
+			return checkDeadline(tx, conv)
 		}); err != nil {
 			t.Fatal(err)
 		}

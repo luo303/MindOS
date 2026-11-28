@@ -32,7 +32,7 @@ func RegisterTurnTx(tx *gorm.DB, owner, conversation, message, model int64, seq 
 		return err
 	}
 	if err := tx.Exec(`INSERT INTO memory_schedule(owner_id, conversation_id, due_at)
-		VALUES (?, ?, now() + interval '5 minutes') ON CONFLICT(owner_id, conversation_id) DO UPDATE SET
+		VALUES (?, ?, now() + interval '1 minute') ON CONFLICT(owner_id, conversation_id) DO UPDATE SET
 		due_at = excluded.due_at, attempts = 0,
 		generation = CASE WHEN memory_schedule.running THEN memory_schedule.generation ELSE memory_schedule.generation + 1 END,
 		lease_until = CASE WHEN memory_schedule.running THEN memory_schedule.lease_until ELSE NULL END`, owner, conversation).Error; err != nil {
@@ -43,7 +43,7 @@ func RegisterTurnTx(tx *gorm.DB, owner, conversation, message, model int64, seq 
 
 // FinishTurnTx 伴随最终回答落库。失败只解除生成占位，不拿来提炼。
 func FinishTurnTx(tx *gorm.DB, owner, conversation, message, answer int64) error {
-	if err := tx.Exec(`UPDATE memory_schedule s SET due_at = now() + interval '5 minutes'
+	if err := tx.Exec(`UPDATE memory_schedule s SET due_at = now() + interval '1 minute'
 		WHERE s.owner_id = ? AND s.conversation_id = ? AND EXISTS (
 			SELECT 1 FROM memory_turns t WHERE t.owner_id = s.owner_id AND t.conversation_id = s.conversation_id AND t.message_id = ? AND t.answer_id IS NULL)`, owner, conversation, message).Error; err != nil {
 		return err
