@@ -143,7 +143,7 @@ func New(chatModel model.BaseModel[*schema.Message], retriever Retriever, sqlRun
 }
 
 // newChatModelAgent 让新问答和审批恢复使用相同的提示词与工具配置。
-func (a *Agent) newChatModelAgent(ctx context.Context) (*adk.ChatModelAgent, error) {
+func (a *Agent) newChatModelAgent(ctx context.Context, question string) (*adk.ChatModelAgent, error) {
 	budget := newToolBudget(a.limits.MaxToolCalls)
 	meta := RunMetaFrom(ctx)
 	canListTodos := a.todos != nil
@@ -189,7 +189,7 @@ func (a *Agent) newChatModelAgent(ctx context.Context) (*adk.ChatModelAgent, err
 	}
 	instruction := lorePrompt(hasSQL, canListTodos, canWriteTodos)
 	if a.memory != nil && meta.MemoryEnabled && meta.ConversationID > 0 {
-		memoryTool, err := newMemoryTool(a.memory, a.ownerID, meta, budget)
+		memoryTool, err := newMemoryTool(a.memory, a.ownerID, meta, question, budget)
 		if err != nil {
 			return nil, fmt.Errorf("build memory tool: %w", err)
 		}
@@ -219,7 +219,11 @@ func (a *Agent) newChatModelAgent(ctx context.Context) (*adk.ChatModelAgent, err
 // onDelta 每收到一段正文调用一次；返回错误会中止本次问答（上层据此停止推送，
 // 例如客户端已经断开）。工具结果和思考过程不会从这里发送。
 func (a *Agent) Ask(ctx context.Context, history []HistoryMessage, onDelta func(string) error) (*Result, error) {
-	chatAgent, err := a.newChatModelAgent(ctx)
+	var question string
+	if len(history) > 0 && history[len(history)-1].Role == "user" {
+		question = history[len(history)-1].Content
+	}
+	chatAgent, err := a.newChatModelAgent(ctx, question)
 	if err != nil {
 		return nil, fmt.Errorf("new chat model agent: %w", err)
 	}
@@ -340,7 +344,7 @@ func (a *Agent) Ask(ctx context.Context, history []HistoryMessage, onDelta func(
 //
 // 工具会再次进入 InvokableRun，通过 tool.GetResumeContext 读到审批决定。
 func (a *Agent) Resume(ctx context.Context, checkpointID, interruptID string, decision map[string]any, onDelta func(string) error) (*Result, error) {
-	chatAgent, err := a.newChatModelAgent(ctx)
+	chatAgent, err := a.newChatModelAgent(ctx, "")
 	if err != nil {
 		return nil, fmt.Errorf("new chat model agent: %w", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/pgvector/pgvector-go"
@@ -52,10 +53,9 @@ func mergeSearchRows(words, semantic []searchRow, limit int) []searchRow {
 	return output
 }
 
-const visibleMemorySQL = `m.owner_id = ? AND m.status = 'active' AND (m.expires_at IS NULL OR m.expires_at > now())
-	AND (m.scope = '' OR (? <> '' AND lower(m.scope) = lower(?)))`
+const visibleMemorySQL = `m.owner_id = ? AND m.status = 'active' AND (m.expires_at IS NULL OR m.expires_at > now())`
 
-func (repo *Repository) findWords(ctx context.Context, owner int64, query, scope string) ([]searchRow, error) {
+func (repo *Repository) findWords(ctx context.Context, owner int64, query string) ([]searchRow, error) {
 	terms := searchTerms(query)
 	words := make([]string, 0, len(terms))
 	for term := range terms {
@@ -73,24 +73,24 @@ func (repo *Repository) findWords(ctx context.Context, owner int64, query, scope
 	err = repo.db.WithContext(ctx).Raw(`WITH terms AS (SELECT jsonb_array_elements_text(CAST(? AS jsonb)) AS word)
 		SELECT m.id, m.version, m.value, m.category, m.scope FROM memories m
 		JOIN terms ON strpos(lower(m.value || ' ' || m.scope), terms.word) > 0
-		WHERE `+visibleMemorySQL+` GROUP BY m.id ORDER BY count(*) DESC, m.updated_at DESC, m.id DESC LIMIT ?`, string(input), owner, scope, scope, searchWidth).Scan(&result).Error
+		WHERE `+visibleMemorySQL+` GROUP BY m.id ORDER BY count(*) DESC, m.updated_at DESC, m.id DESC LIMIT ?`, string(input), owner, searchWidth).Scan(&result).Error
 	return result, err
 }
 
-func (repo *Repository) findVectors(ctx context.Context, owner int64, scope, modelKey string, vector []float32) ([]searchRow, error) {
+func (repo *Repository) findVectors(ctx context.Context, owner int64, modelKey string, vector []float32) ([]searchRow, error) {
 	query := pgvector.NewVector(vector)
 	var result []searchRow
 	err := repo.db.WithContext(ctx).Raw(`SELECT m.id, m.version, m.value, m.category, m.scope FROM memories m
 		JOIN memory_vectors v ON v.owner_id = m.owner_id AND v.memory_id = m.id AND v.version = m.version
 		WHERE `+visibleMemorySQL+` AND v.model_key = ? AND v.embedding IS NOT NULL AND (v.embedding <=> CAST(? AS vector)) <= 0.55
-		ORDER BY (v.embedding <=> CAST(? AS vector)), m.id LIMIT ?`, owner, scope, scope, modelKey, query, query, searchWidth).Scan(&result).Error
+		ORDER BY (v.embedding <=> CAST(? AS vector)), m.id LIMIT ?`, owner, modelKey, query, query, searchWidth).Scan(&result).Error
 	return result, err
 }
 
 // SearchMemories 只查当前租户生效的结构化记忆，不读会话历史或知识正文。
-func (service *Service) SearchMemories(ctx context.Context, owner, conversation int64, query, scope string, limit int) ([]agent.MemoryHit, error) {
-	query, scope = strings.TrimSpace(query), strings.TrimSpace(scope)
-	if owner <= 0 || conversation <= 0 || query == "" || len([]rune(query)) > 400 || len([]rune(scope)) > 120 || !safeContent(query+" "+scope) || limit < 1 || limit > 5 {
+func (service *Service) SearchMemories(ctx context.Context, owner, conversation int64, query string, limit int) ([]agent.MemoryHit, error) {
+	query = strings.TrimSpace(query)
+	if owner <= 0 || conversation <= 0 || query == "" || utf8.RuneCountInString(query) > agent.MemoryQueryMaxRunes || !safeContent(query) || limit < 1 || limit > 5 {
 		return nil, ErrInvalid
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, 700*time.Millisecond)
@@ -99,7 +99,7 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 		cancel()
 		return nil, err
 	}
-	words, err := service.repo.findWords(queryCtx, owner, query, scope)
+	words, err := service.repo.findWords(queryCtx, owner, query)
 	cancel()
 	if err != nil {
 		return nil, err
@@ -111,7 +111,7 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 		cancelVector()
 		if vectorErr == nil && len(vectors) == 1 && validMemoryVector(vectors[0]) {
 			readCtx, cancelRead := context.WithTimeout(ctx, 500*time.Millisecond)
-			semantic, _ = service.repo.findVectors(readCtx, owner, scope, service.modelKey, vectors[0])
+			semantic, _ = service.repo.findVectors(readCtx, owner, service.modelKey, vectors[0])
 			cancelRead()
 		}
 	}
@@ -131,7 +131,7 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 		return result, nil
 	}
 	var current []searchRow
-	err = service.repo.db.WithContext(checkCtx).Raw(`SELECT m.id, m.version FROM memories m WHERE `+visibleMemorySQL+` AND m.id IN ?`, owner, scope, scope, ids).Scan(&current).Error
+	err = service.repo.db.WithContext(checkCtx).Raw(`SELECT m.id, m.version FROM memories m WHERE `+visibleMemorySQL+` AND m.id IN ?`, owner, ids).Scan(&current).Error
 	if err != nil {
 		return nil, err
 	}

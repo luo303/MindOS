@@ -25,7 +25,44 @@ func (searchTestEmbedder) Embed(_ context.Context, texts []string) ([][]float32,
 	return result, 0, nil
 }
 
-func TestMemorySearchScopeAndSemanticFallbackIntegration(t *testing.T) {
+func TestMemorySearchRanksNamedProjectsWithoutScopeIntegration(t *testing.T) {
+	service, db, owner, other := setupMemory(t)
+	ctx := t.Context()
+	var conversation int64
+	if err := db.Raw("INSERT INTO conversations(owner_id) VALUES (?) RETURNING id", owner).Scan(&conversation).Error; err != nil {
+		t.Fatal(err)
+	}
+	target, err := service.CreateEntry(ctx, owner, "白鹭工坊项目的第一个里程碑叫潮汐对账", Metadata{Category: "project", Scope: "白鹭工坊项目"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.CreateEntry(ctx, owner, "墨丘工作台项目的第一个里程碑叫银线校准", Metadata{Category: "project", Scope: "墨丘工作台项目"}); err != nil {
+		t.Fatal(err)
+	}
+	foreign, err := service.CreateEntry(ctx, other, "白鹭工坊项目的第一个里程碑叫越界样本", Metadata{Category: "project", Scope: "白鹭工坊项目"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := service.CreateEntry(ctx, owner, "白鹭工坊项目的第一个里程碑叫旧名称", Metadata{Category: "project", Scope: "白鹭工坊项目"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Update(ctx, owner, archived.ID, archived.Version, nil, "archived"); err != nil {
+		t.Fatal(err)
+	}
+	const question = "白鹭工坊项目的第一个里程碑固定名称是什么"
+	hits, err := service.SearchMemories(ctx, owner, conversation, question, 5)
+	if err != nil || len(hits) == 0 || hits[0].ID != target.ID {
+		t.Fatalf("explicit project in question did not rank first: %+v, %v", hits, err)
+	}
+	for _, hit := range hits {
+		if hit.ID == foreign.ID || hit.ID == archived.ID {
+			t.Fatalf("ineligible memory returned: %+v", hit)
+		}
+	}
+}
+
+func TestMemorySearchSemanticAndKeywordFallbackIntegration(t *testing.T) {
 	service, db, owner, other := setupMemory(t)
 	ctx := context.Background()
 	var conversation int64
@@ -45,23 +82,18 @@ func TestMemorySearchScopeAndSemanticFallbackIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, scope := range []string{"", "Other"} {
-		if hits, err := service.SearchMemories(ctx, owner, conversation, "此前达成哪些技术共识", scope, 4); err != nil || len(hits) != 0 {
-			t.Fatalf("wrong scope hit: %+v, %v", hits, err)
-		}
-	}
-	if hits, err := service.SearchMemories(ctx, owner, conversation, "此前达成哪些技术共识", "MindOS", 4); err != nil || len(hits) != 1 || hits[0].ID != entry.ID {
+	if hits, err := service.SearchMemories(ctx, owner, conversation, "此前达成哪些技术共识", 4); err != nil || len(hits) != 1 || hits[0].ID != entry.ID {
 		t.Fatalf("semantic-only result lost or tenant filter escaped: %+v, %v", hits, err)
 	}
 	service.WithEmbeddings(nil, "", "")
-	if hits, err := service.SearchMemories(ctx, owner, conversation, "异步索引", "MindOS", 4); err != nil || len(hits) != 1 || hits[0].ID != entry.ID {
+	if hits, err := service.SearchMemories(ctx, owner, conversation, "异步索引", 4); err != nil || len(hits) != 1 || hits[0].ID != entry.ID {
 		t.Fatalf("keyword-only result lost: %+v, %v", hits, err)
 	}
 	disabled := true
 	if _, err := service.SetSettings(ctx, owner, conversation, "", &disabled); err != nil {
 		t.Fatal(err)
 	}
-	if hits, err := service.SearchMemories(ctx, owner, conversation, "异步索引", "MindOS", 4); err != nil || len(hits) != 0 {
+	if hits, err := service.SearchMemories(ctx, owner, conversation, "异步索引", 4); err != nil || len(hits) != 0 {
 		t.Fatalf("off conversation got memory: %+v, %v", hits, err)
 	}
 }
