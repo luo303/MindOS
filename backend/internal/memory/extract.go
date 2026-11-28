@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// ExtractTopic 是由消息落库事务投递的提炼事件。
+// ExtractTopic 是旧版逐条事件，仅供升级时确认并丢弃队列里的旧任务。
 const ExtractTopic = "memory.extract"
 
 // ExtractEvent 只传 ID；用户原文由消费者按 owner 重新读取。

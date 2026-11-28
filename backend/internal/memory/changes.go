@@ -64,22 +64,25 @@ func addEvidence(tx *gorm.DB, item Memory, candidate Candidate) error {
 }
 
 func (repo *Repository) storeProposals(ctx context.Context, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory) error {
-	// 模型可指向的目标限于实际提供过的 ID/版本，不信任模型生成的 ID。
-	allowed := make(map[int64]int, len(related))
-	for _, item := range related {
-		allowed[item.ID] = item.Version
-	}
 	return repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockSettings(tx, event.OwnerID); err != nil {
 			return err
 		}
 		settings, err := readSettings(tx, event.OwnerID, event.ConversationID)
-		if err != nil {
+		if err != nil || settings.Mode == "off" || settings.ConversationOff {
 			return err
 		}
-		if settings.Mode == "off" || settings.ConversationOff {
-			return nil
-		}
+		return storeProposalsTx(tx, event, sourceAt, proposals, related, settings)
+	})
+}
+
+func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, settings Settings) error {
+	// 模型可指向的目标限于实际提供过的 ID/版本，不信任模型生成的 ID。
+	allowed := make(map[int64]int, len(related))
+	for _, item := range related {
+		allowed[item.ID] = item.Version
+	}
+	{
 		receipt := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&extractionReceipt{OwnerID: event.OwnerID, MessageID: event.MessageID})
 		if receipt.Error != nil {
 			return receipt.Error
@@ -148,7 +151,7 @@ func (repo *Repository) storeProposals(ctx context.Context, event ExtractEvent, 
 			}
 		}
 		return nil
-	})
+	}
 }
 
 // possibleOverlap 是保守的冲突保护：相同类别和范围的高度重合陈述交给用户确认，

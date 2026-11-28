@@ -13,10 +13,10 @@ import (
 // memoryExtractHandler 解包投递信封，业务规则由 memory 模块处理。
 func memoryExtractHandler(extractor *memory.Extractor) dispatch.Handler {
 	return func(ctx context.Context, env platform.Envelope) error {
-		var event memory.ExtractEvent
+		var event memory.BatchEvent
 		if err := json.Unmarshal(env.Payload, &event); err != nil {
 			return fmt.Errorf("decode memory extract event: %w", err)
 		}
-		return extractor.Run(ctx, event)
+		return extractor.RunBatch(ctx, event)
 	}
 }

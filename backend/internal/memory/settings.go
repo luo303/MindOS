@@ -82,6 +82,18 @@ func (service *Service) SetSettings(ctx context.Context, ownerID, conversationID
 				return err
 			}
 		}
+		if mode == "off" || (off != nil && *off) {
+			query, params := "owner_id = ?", []any{ownerID}
+			if mode != "off" {
+				query, params = "owner_id = ? AND conversation_id = ?", append(params, conversationID)
+			}
+			if err := tx.Exec("UPDATE memory_schedule SET generation = generation + 1, running = false, lease_until = NULL WHERE "+query, params...).Error; err != nil {
+				return err
+			}
+			if err := tx.Exec("DELETE FROM memory_turns WHERE "+query, params...).Error; err != nil {
+				return err
+			}
+		}
 		var err error
 		result, err = readSettings(tx, ownerID, conversationID)
 		return err

@@ -203,11 +203,18 @@ func approvalTodoIDs(args approval.JSON) []int64 {
 	return out
 }
 
+func approvalMemoryTurn(req *approval.Request, eligible bool) turnCompletion {
+	if req.UserMessageID == nil {
+		return turnCompletion{}
+	}
+	return turnCompletion{userMessageID: *req.UserMessageID, eligible: eligible}
+}
+
 func (s *Service) completeApprovalMessage(ctx context.Context, ownerID int64, req *approval.Request, text string) int64 {
 	if req.ConversationID == nil || s.convs == nil {
 		return 0
 	}
-	saved, err := s.convs.AppendMessage(ctx, ownerID, *req.ConversationID, RoleAssistant, text, RawJSON("[]"))
+	saved, err := s.convs.appendMessage(ctx, ownerID, *req.ConversationID, RoleAssistant, text, RawJSON("[]"), nil, nil, 0, approvalMemoryTurn(req, true))
 	if err != nil {
 		s.log.Warn("save approval result message failed", zap.Int64("approval_id", req.ID), zap.Error(err))
 		return 0
@@ -279,7 +286,7 @@ func (s *Service) resumeDecision(ctx context.Context, ownerID int64, req *approv
 	defer persistCancel()
 	var assistantID int64
 	if req.ConversationID != nil {
-		saved, err := s.convs.AppendMessage(persistCtx, ownerID, *req.ConversationID, RoleAssistant, final, marshalJSON(nil))
+		saved, err := s.convs.appendMessage(persistCtx, ownerID, *req.ConversationID, RoleAssistant, final, marshalJSON(nil), nil, nil, 0, approvalMemoryTurn(req, true))
 		if err != nil {
 			s.log.Warn("save resumed message failed", zap.Int64("approval_id", req.ID), zap.Error(err))
 		} else {
@@ -308,8 +315,8 @@ func (s *Service) failResume(ctx context.Context, ownerID int64, req *approval.R
 
 	content := combineAnswer(req.PartialAnswer, resumed)
 	if req.ConversationID != nil && s.convs != nil {
-		if _, err := s.convs.AppendErrorMessage(
-			persistCtx, ownerID, *req.ConversationID, content, marshalJSON(nil), code, message,
+		if _, err := s.convs.appendMessage(
+			persistCtx, ownerID, *req.ConversationID, RoleAssistant, content, marshalJSON(nil), &code, &message, 0, approvalMemoryTurn(req, false),
 		); err != nil {
 			s.log.Warn("save failed approval message failed",
 				zap.Int64("approval_id", req.ID), zap.Error(err))

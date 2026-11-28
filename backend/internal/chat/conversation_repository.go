@@ -121,10 +121,10 @@ func (r *ConversationRepository) AppendErrorMessage(
 	return r.appendMessage(ctx, ownerID, conversationID, RoleAssistant, content, citations, &code, &message, 0)
 }
 
-func (r *ConversationRepository) memorySource(ctx context.Context, ownerID, conversationID, messageID int64) (Message, error) {
+func (r *ConversationRepository) memorySource(ctx context.Context, ownerID, conversationID, messageID int64, role string) (Message, error) {
 	var source Message
 	err := r.db.WithContext(ctx).Select("content", "created_at", "seq").
-		Where("owner_id = ? AND conversation_id = ? AND id = ? AND role = ?", ownerID, conversationID, messageID, RoleUser).
+		Where("owner_id = ? AND conversation_id = ? AND id = ? AND role = ?", ownerID, conversationID, messageID, role).
 		Take(&source).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return Message{}, nil
@@ -137,12 +137,12 @@ func (r *ConversationRepository) memorySource(ctx context.Context, ownerID, conv
 
 func (r *ConversationRepository) appendMessage(
 	ctx context.Context, ownerID, conversationID int64,
-	role, content string, citations RawJSON, errorCode, errorMessage *string, extractModelID int64,
+	role, content string, citations RawJSON, errorCode, errorMessage *string, extractModelID int64, completion ...turnCompletion,
 ) (*Message, error) {
 	var msg Message
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var conv Conversation
-		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
 			Where("owner_id = ? AND id = ?", ownerID, conversationID).
 			Take(&conv).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -184,6 +184,20 @@ func (r *ConversationRepository) appendMessage(
 			}).Error; err != nil {
 			return err
 		}
+		if role == RoleUser && extractModelID > 0 {
+			if err := memory.RegisterTurnTx(tx, ownerID, conversationID, msg.ID, extractModelID, msg.Seq); err != nil {
+				return err
+			}
+		}
+		if len(completion) > 0 && completion[0].userMessageID > 0 {
+			var answerID int64
+			if completion[0].eligible {
+				answerID = msg.ID
+			}
+			if err := memory.FinishTurnTx(tx, ownerID, conversationID, completion[0].userMessageID, answerID); err != nil {
+				return err
+			}
+		}
 		if errorCode != nil {
 			return nil
 		}
@@ -197,13 +211,6 @@ func (r *ConversationRepository) appendMessage(
 		if err := outbox.AppendTx(ctx, tx, outbox.New(SearchMessageUpsert, msgKey, payload)); err != nil {
 			return err
 		}
-		if role == RoleUser && extractModelID > 0 {
-			if err := outbox.AppendTx(ctx, tx, outbox.New(memory.ExtractTopic, msgKey, map[string]any{
-				"owner_id": ownerID, "conversation_id": conversationID, "message_id": msg.ID, "model_id": extractModelID,
-			})); err != nil {
-				return err
-			}
-		}
 		return outbox.AppendTx(ctx, tx, outbox.New(SearchMessageEmbed, msgKey, payload))
 	})
 	if err != nil {
@@ -213,6 +220,17 @@ func (r *ConversationRepository) appendMessage(
 		return nil, fmt.Errorf("append message: %w", err)
 	}
 	return &msg, nil
+}
+
+type turnCompletion struct {
+	userMessageID int64
+	eligible      bool
+}
+
+func (r *ConversationRepository) abandonMemoryTurn(ctx context.Context, owner, conversation, message int64) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return memory.FinishTurnTx(tx, owner, conversation, message, 0)
+	})
 }
 
 // MessagesBefore 返回 seq < beforeSeq 的最近 limit 条消息，按 seq 升序。

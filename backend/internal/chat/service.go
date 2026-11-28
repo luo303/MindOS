@@ -159,21 +159,17 @@ func (s *Service) WithPreferences(preferences *memory.Service) *Service {
 	return s
 }
 
-// ReadMemorySource 仅供后台提炼读取同账号同会话内的用户原文。
-func (s *Service) ReadMemorySource(ctx context.Context, ownerID, conversationID, messageID int64) (memory.Source, error) {
-	source, err := s.convs.memorySource(ctx, ownerID, conversationID, messageID)
+// ReadMemoryTurn 仅供后台提炼读取同账号同会话内配对的已完成轮次。
+func (s *Service) ReadMemoryTurn(ctx context.Context, ownerID, conversationID, messageID, answerID int64) (memory.Source, error) {
+	source, err := s.convs.memorySource(ctx, ownerID, conversationID, messageID, RoleUser)
 	if err != nil || source.Content == "" {
 		return memory.Source{}, err
 	}
-	result := memory.Source{Content: source.Content, CreatedAt: source.CreatedAt}
-	messages, err := s.convs.MessagesBefore(ctx, ownerID, conversationID, source.Seq, 4)
-	if err != nil {
+	answer, err := s.convs.memorySource(ctx, ownerID, conversationID, answerID, RoleAssistant)
+	if err != nil || answer.Seq <= source.Seq {
 		return memory.Source{}, err
 	}
-	for _, message := range messages {
-		result.Previous = append(result.Previous, memory.SourceMessage{Role: message.Role, Content: message.Content})
-	}
-	return result, nil
+	return memory.Source{Content: source.Content, CreatedAt: source.CreatedAt, Answer: answer.Content}, nil
 }
 
 // NewService 组装编排层。依赖全部由 cmd/server 注入；memory 允许为 nil。
@@ -366,6 +362,13 @@ func (s *Service) execute(
 		}
 	})
 	if err != nil {
+		if conversationID != nil {
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer cancel()
+			if cleanupErr := s.convs.abandonMemoryTurn(cleanupCtx, ownerID, *conversationID, userMessageID); cleanupErr != nil {
+				s.log.Warn("clear incomplete memory turn failed", zap.Error(cleanupErr))
+			}
+		}
 		return err
 	}
 
@@ -430,8 +433,8 @@ func (s *Service) execute(
 	// 多轮：把 assistant 消息也写进会话。写失败只记日志，不把已经生成的回答报成失败。
 	var assistantMessageID int64
 	if conversationID != nil {
-		saved, saveErr := s.convs.AppendMessage(
-			persistCtx, ownerID, *conversationID, RoleAssistant, finalAnswer, marshalJSON(citations))
+		saved, saveErr := s.convs.appendMessage(
+			persistCtx, ownerID, *conversationID, RoleAssistant, finalAnswer, marshalJSON(citations), nil, nil, 0, turnCompletion{userMessageID: userMessageID, eligible: true})
 		if saveErr != nil {
 			s.log.Warn("save assistant message failed",
 				zap.Int64("conversation_id", *conversationID), zap.Error(saveErr))
@@ -510,8 +513,8 @@ func (s *Service) finishFailed(
 			if strings.TrimSpace(content) == "" {
 				content = stoppedAnswer
 			}
-			saved, saveErr := s.convs.AppendMessage(
-				persistCtx, ownerID, *conversationID, RoleAssistant, content, marshalJSON(nil))
+			saved, saveErr := s.convs.appendMessage(
+				persistCtx, ownerID, *conversationID, RoleAssistant, content, marshalJSON(nil), nil, nil, 0, turnCompletion{userMessageID: userMessageID})
 			if saveErr != nil {
 				s.log.Warn("save stopped assistant message failed",
 					zap.Int64("conversation_id", *conversationID), zap.Error(saveErr))
@@ -519,8 +522,8 @@ func (s *Service) finishFailed(
 				assistantMessageID = saved.ID
 			}
 		} else {
-			saved, saveErr := s.convs.AppendErrorMessage(
-				persistCtx, ownerID, *conversationID, partial, marshalJSON(nil), code, message)
+			saved, saveErr := s.convs.appendMessage(
+				persistCtx, ownerID, *conversationID, RoleAssistant, partial, marshalJSON(nil), &code, &message, 0, turnCompletion{userMessageID: userMessageID})
 			if saveErr != nil {
 				s.log.Warn("save failed assistant message failed",
 					zap.Int64("conversation_id", *conversationID), zap.Error(saveErr))

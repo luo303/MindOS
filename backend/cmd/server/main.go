@@ -589,7 +589,8 @@ func run() error {
 		}
 		return chatSvc.SummarizeConversation(ctx, payload.OwnerID, payload.ConversationID)
 	})
-	consumer.Register(memory.ExtractTopic, memoryExtractHandler(memory.NewExtractor(chatSvc, chatModelSvc, preferences)))
+	consumer.Register(memory.ExtractTopic, func(context.Context, platform.Envelope) error { return nil })
+	consumer.Register(memory.BatchTopic, memoryExtractHandler(memory.NewExtractor(chatSvc, chatModelSvc, preferences)))
 
 	relay := outbox.NewRelay(outboxRepo, relayPublisher{rabbit: rabbit}, log.Named("relay"), outbox.RelayOptions{})
 
@@ -607,6 +608,8 @@ func run() error {
 	go func() { defer asyncWG.Done(); relay.Run(asyncCtx) }()
 	asyncWG.Add(1)
 	go func() { defer asyncWG.Done(); reaper.Run(asyncCtx) }()
+	asyncWG.Add(1)
+	go func() { defer asyncWG.Done(); preferences.RunScheduler(asyncCtx, log.Named("memory-scheduler")) }()
 	if rabbit != nil {
 		for i := 0; i < cfg.Job.Workers; i++ {
 			asyncWG.Add(1)
