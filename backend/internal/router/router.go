@@ -156,6 +156,7 @@ func Register(e *gin.Engine, deps Deps) {
 	authed.DELETE("/todos/:id", deps.Todos.Delete)
 
 	authed.GET("/memories", deps.Memories.List)
+	authed.GET("/memories/profile", deps.Memories.Profile)
 	authed.POST("/memories", deps.Memories.Create)
 	authed.PATCH("/memories/:id", deps.Memories.Update)
 	authed.GET("/memories/:id/versions", deps.Memories.Versions)

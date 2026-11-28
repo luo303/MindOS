@@ -26,12 +26,17 @@ it('可以在待确认列表保存建议，并在记忆列表显示生效值', a
     if (input.endsWith('/memories')) {
       return jsonResponse(envelope({ items: accepted ? [{ ...candidate, status: 'active', version: 1 }] : [] }))
     }
+    if (input.endsWith('/memories/profile')) {
+      return jsonResponse(envelope({ facts: [{ id: 12, text: '掌握 TypeScript' }], behavior: [{ id: 13, text: '偏好简短回复' }] }))
+    }
     if (input.endsWith('/memory-settings')) return jsonResponse(envelope({ mode: 'auto', conversation_off: false }))
     throw new Error(`unexpected request: ${input}`)
   })
   vi.stubGlobal('fetch', fetcher)
   renderApp('/memory')
   expect(await screen.findByText('自动记忆')).toBeInTheDocument()
+  expect(await screen.findByText('掌握 TypeScript')).toBeInTheDocument()
+  expect(screen.getByText('偏好简短回复')).toBeInTheDocument()
   await userEvent.setup().click(screen.getByRole('button', { name: /待确认/ }))
   expect(await screen.findByText('我最近在用 Go 开发个人项目')).toBeInTheDocument()
   await userEvent.setup().click(screen.getByRole('button', { name: '保存为记忆' }))

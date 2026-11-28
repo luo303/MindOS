@@ -36,9 +36,12 @@ export type MemoryCandidate = MemoryMetadata & {
 
 export type MemorySettings = { mode: 'auto' | 'suggest' | 'off'; conversation_off: boolean }
 export type MemoryEvidence = { version: number; message_id: number; conversation_id: number; excerpt: string }
+export type MemoryProfileLine = { id: number; text: string }
+export type MemoryProfile = { facts: MemoryProfileLine[]; behavior: MemoryProfileLine[] }
 
 export const memoryKeys = {
   preferences: ['memories'] as const,
+  profile: ['memories', 'profile'] as const,
   versions: (id: number) => ['memories', id, 'versions'] as const,
   candidates: ['memory-candidates'] as const,
   conversation: (id: number) => ['memory-candidates', id] as const,
@@ -48,6 +51,10 @@ export const memoryKeys = {
 
 export async function fetchPreferences(signal?: AbortSignal) {
   return (await apiRequest<{ items: Preference[] }>('/memories', { signal })).items
+}
+
+export function fetchMemoryProfile(signal?: AbortSignal) {
+  return apiRequest<MemoryProfile>('/memories/profile', { signal })
 }
 
 export async function fetchMemoryCandidates(signal?: AbortSignal, conversationId?: number) {

@@ -21,6 +21,8 @@ PG 调度器认领到期会话并原子写 Outbox；RabbitMQ 只投递到期任�
 
 ## 数据与接口
 
+`GET /memories/profile` 返回由已生效条目派生的短画像，不另外维护一份模型生成的事实。事实（画像）和行为（习惯、偏好、规则）各最多三条，每条最多 100 字，优先置顶。项目范围、带有效期的状态和待确认内容不进入画像。
+
 `0025_open_memory` 扩展 `memories`、`memory_versions` 和 `memory_candidates`，增加 `memory_evidence`、`memory_extractions`、`memory_settings`、`memory_conversation_settings`。旧偏好兼容原接口。先在 `backend/` 运行 `go run ./cmd/migrate up`，再重启前后端。回滚遇到 v1 无法表示的开放数据会拒绝执行。
 
 | 接口 | 说明 |

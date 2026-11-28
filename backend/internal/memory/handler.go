@@ -29,6 +29,19 @@ func (handler *Handler) List(c *gin.Context) {
 	})
 }
 
+// Profile 返回可阅读的稳定画像，不暴露未确认的候选。
+func (handler *Handler) Profile(c *gin.Context) {
+	handler.run(c, func(ctx context.Context, ownerID int64) error {
+		ctx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		profile, err := handler.service.Profile(ctx, ownerID)
+		if err == nil {
+			httpx.OK(c, profile)
+		}
+		return err
+	})
+}
+
 // Create 创建新的默认偏好。
 func (handler *Handler) Create(c *gin.Context) {
 	handler.run(c, func(ctx context.Context, ownerID int64) error {
