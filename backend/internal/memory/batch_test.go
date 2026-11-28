@@ -21,11 +21,11 @@ func TestMemoryScheduleDebouncesPerConversationIntegration(t *testing.T) {
 	ctx := context.Background()
 	checkDeadline := func(tx *gorm.DB, conv int64) error {
 		var matches bool
-		if err := tx.Raw("SELECT due_at = now() + interval '1 minute' FROM memory_schedule WHERE owner_id = ? AND conversation_id = ?", owner, conv).Scan(&matches).Error; err != nil {
+		if err := tx.Raw("SELECT due_at = now() + interval '5 minutes' FROM memory_schedule WHERE owner_id = ? AND conversation_id = ?", owner, conv).Scan(&matches).Error; err != nil {
 			return err
 		}
 		if !matches {
-			return fmt.Errorf("conversation %d deadline is not one minute from now", conv)
+			return fmt.Errorf("conversation %d deadline is not five minutes from now", conv)
 		}
 		return nil
 	}
