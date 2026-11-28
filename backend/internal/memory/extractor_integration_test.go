@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/luo303/mindos/backend/internal/chatmodel"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"gorm.io/gorm"
 )
 
@@ -82,15 +84,26 @@ func TestMemoryBatchRetriesInvalidModelOutputIntegration(t *testing.T) {
 	if err := json.Unmarshal(payload, &event); err != nil {
 		t.Fatal(err)
 	}
-	extractor := NewExtractor(batchTestSources{message: {Content: text, Answer: "收到", CreatedAt: time.Now().UTC()}}, models, service)
-	if err := extractor.RunBatch(ctx, event); err == nil {
+	core, observed := observer.New(zap.InfoLevel)
+	extractor := NewExtractor(batchTestSources{message: {Content: text, Answer: "收到", CreatedAt: time.Now().UTC()}}, models, service, zap.New(core))
+	if err := extractor.RunBatch(ctx, event, "fixture-delivery", 1); err == nil {
 		t.Fatal("invalid model response was acknowledged as a successful batch")
 	}
 	if extracted, err := service.repo.extracted(ctx, ExtractEvent{OwnerID: owner, MessageID: message}); err != nil || extracted {
 		t.Fatalf("invalid model response recorded a receipt: %v, %v", extracted, err)
 	}
-	if err := extractor.RunBatch(ctx, event); err != nil {
+	if err := extractor.RunBatch(ctx, event, "fixture-delivery", 2); err != nil {
 		t.Fatalf("retry valid response: %v", err)
+	}
+	failed, done := observed.FilterMessage("memory batch failed").All(), observed.FilterMessage("memory batch finished").All()
+	if len(failed) != 1 || len(done) != 1 {
+		t.Fatalf("failure logs = %d, completion logs = %d", len(failed), len(done))
+	}
+	failure, success := failed[0].ContextMap(), done[0].ContextMap()
+	if failure["reason"] != "invalid_schema" || failure["message_id"] != "fixture-delivery" || failure["attempt"] != int64(1) ||
+		success["attempt"] != int64(2) || success["conversation_id"] != conversation || success["generation"] != event.Generation ||
+		success["model_config_id"] != model.ID || success["saved_memories"] != int64(1) || success["pending_candidates"] != int64(0) {
+		t.Fatalf("unexpected batch diagnostics: %+v / %+v", failure, success)
 	}
 	if items, err := service.List(ctx, owner); err != nil || len(items) != 1 || items[0].Value != value {
 		t.Fatalf("saved memories: %+v, %v", items, err)

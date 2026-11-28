@@ -17,6 +17,6 @@ func memoryExtractHandler(extractor *memory.Extractor) dispatch.Handler {
 		if err := json.Unmarshal(env.Payload, &event); err != nil {
 			return fmt.Errorf("decode memory extract event: %w", err)
 		}
-		return extractor.RunBatch(ctx, event)
+		return extractor.RunBatch(ctx, event, env.MessageID, env.Attempt+1)
 	}
 }

@@ -20,6 +20,12 @@ PG 调度器认领到期会话并原子写 Outbox；RabbitMQ 只投递到期任�
 - 入队时只写 ID；消费者读取每轮有限的用户原文、关联的助手回复和最多十四条相关记忆。提炼只接受一种 JSON 数组格式，每项由 `source_id` 与 `memory` 组成，最多三项。正文最多 150 字，证据必须是对应用户原文的连续摘录；规则校验长度/有效期、目标 ID 与基础版本、常见凭据字样。模型判断与字面校验不是绝对准确的敏感信息分类器。
 - 模型返回 `[]` 表示没有可提炼信息。响应不符合数组结构，或非空数组未通过任何来源与内容校验时，批次失败并走重试，不写提炼回执，也不清除待处理轮次。聊天里助手的「记下了」不是提炼成功的确认，是否保存以记忆页为准。
 - 模型调用超时 20 秒、输出上限 1200 token，单进程一次提炼一个任务，失败由现有 dispatch 重试。账号设置行锁协调消费者和手动写入，消费回执避免已经处理的消息重复写入。关闭模式不会删除既有记忆，已经完成的写入不会撤销。
+
+### 排查「未写入」和重试
+
+1. 用来源 `conversation_id` 查 `memory.extract_batch` 消息，拿 `message_id` 关联服务端日志。`outbox.status = 1` 仅表示投递成功；消费回执也可能是重试耗尽后放弃。`last_error` 是当前排期的原因，不是历史，重新发布会清空它。
+2. 从后端 stdout/stderr（或部署的日志收集器）查 `memory batch model started`、`memory batch failed`、`memory batch finished`。批次日志带 `generation`、`attempt`、`model_config_id`；失败带 `stage`、`reason`，有上游 HTTP 错误时带 `upstream_status`。以 `message retry scheduled` 或 `message failed after retries, giving up` 区分重排和耗尽；后续调度可能另发新 `message_id`，此时按会话、代次追踪。
+3. `model_call / timeout` 是完整请求超时，`model_call / upstream_http` 是上游 HTTP 拒绝（例如 429）；`model_output / output_truncated` 是模型报告达到输出长度限制。`validate_output` 是提炼协议或来源校验失败。`no_proposals` 才表示模型返回了合法的 `[]`；非空结果通过校验后仍可能因去重或业务规则不产生新写入，看 `valid_proposals`、`saved_memories` 和 `pending_candidates`。该链路只记计数、耗时和协议枚举，不记录请求/响应内容、厂商原始错误或密钥。保留服务端日志才能事后回查已重新投递的尝试。
 - 回答前常驻的只有短画像。项目方案、决定、历史进度和近期状态由 Agent 按需调用只读 `search_memory`，按账号过滤，只查已生效且未到期的记忆。范围参数留空只查全局；明确项目名时可查全局加该精确范围。工具最多返回 5 条、每条 240 字，不回传用户对话证据。在 `tool_audits` 只留调用结果，不留查询和正文。
 - `search_memory` 在 PostgreSQL 对关键词与 pgvector 余弦近邻的两路结果做 RRF 排名融合。向量复用已有 Embedding 服务配置、按记忆版本后台补齐；未配置、超时或尚无向量时降级为文字召回。向量检索不等于全局语义去重，仍需用真实样本评估冲突和同义识别。单会话滚动摘要、消息混合检索与此链路分开。
 

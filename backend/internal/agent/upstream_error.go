@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	einoopenai "github.com/cloudwego/eino-ext/components/model/openai"
 	openai "github.com/meguminnnnnnnnn/go-openai"
 )
 
@@ -15,6 +16,11 @@ var vendorSecretPattern = regexp.MustCompile(`(?i)(sk-|bearer\s+|api[_-]?key[=: 
 //
 // 只读取结构化字段，不回传原始响应体：厂商 body 里可能带请求参数或内部信息。
 func UpstreamErrorInfo(err error) (status int, message string, ok bool) {
+	var wrapped *einoopenai.APIError
+	if errors.As(err, &wrapped) {
+		return wrapped.HTTPStatusCode, cleanVendorMessage(wrapped.Message), true
+	}
+
 	var apiErr *openai.APIError
 	if errors.As(err, &apiErr) {
 		return apiErr.HTTPStatusCode, cleanVendorMessage(apiErr.Message), true

@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
+	"github.com/luo303/mindos/backend/internal/chatmodel"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
@@ -20,9 +21,9 @@ type batchTurn struct {
 	CreatedAt time.Time `json:"time_utc"`
 }
 
-func decodeBatchProposals(turns []batchTurn, raw string) (map[int64][]openProposal, error) {
+func decodeBatchProposals(turns []batchTurn, raw string) (map[int64][]openProposal, int, error) {
 	if len(raw) > 12000 || !json.Valid([]byte(raw)) || !strings.HasPrefix(strings.TrimSpace(raw), "[") {
-		return nil, errors.New("memory batch response is not a bounded JSON array")
+		return nil, 0, batchError("validate_output", "invalid_json_array", nil)
 	}
 	var fields []struct {
 		SourceID int64           `json:"source_id"`
@@ -31,7 +32,7 @@ func decodeBatchProposals(turns []batchTurn, raw string) (map[int64][]openPropos
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&fields) != nil || len(fields) > 3 {
-		return nil, errors.New("memory batch response does not match the proposal schema")
+		return nil, len(fields), batchError("validate_output", "invalid_schema", nil)
 	}
 	result := make(map[int64][]openProposal)
 	for _, field := range fields {
@@ -45,9 +46,9 @@ func decodeBatchProposals(turns []batchTurn, raw string) (map[int64][]openPropos
 		}
 	}
 	if len(fields) > 0 && len(result) == 0 {
-		return nil, errors.New("memory batch response contains no valid sourced proposals")
+		return nil, len(fields), batchError("validate_output", "no_valid_source_or_content", nil)
 	}
-	return result, nil
+	return result, len(fields), nil
 }
 
 func (repo *Repository) startBatch(ctx context.Context, event BatchEvent) ([]batchTurn, error) {
@@ -73,8 +74,9 @@ func (repo *Repository) releaseBatch(ctx context.Context, event BatchEvent) erro
 		WHERE owner_id = ? AND conversation_id = ? AND generation = ? AND running`, event.OwnerID, event.ConversationID, event.Generation).Error
 }
 
-func (repo *Repository) commitBatch(ctx context.Context, event BatchEvent, turns []batchTurn, proposals map[int64][]openProposal, related []Memory) error {
-	return repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (repo *Repository) commitBatch(ctx context.Context, event BatchEvent, turns []batchTurn, proposals map[int64][]openProposal, related []Memory) (batchWrites, error) {
+	var writes batchWrites
+	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockSettings(tx, event.OwnerID); err != nil {
 			return err
 		}
@@ -92,47 +94,71 @@ func (repo *Repository) commitBatch(ctx context.Context, event BatchEvent, turns
 				continue
 			}
 			source := ExtractEvent{OwnerID: event.OwnerID, ConversationID: event.ConversationID, MessageID: turn.MessageID}
-			if err := storeProposalsTx(tx, source, turn.CreatedAt, proposals[turn.MessageID], related, settings); err != nil {
+			if err := storeProposalsTx(tx, source, turn.CreatedAt, proposals[turn.MessageID], related, settings, &writes); err != nil {
 				return err
 			}
 		}
 		if err := tx.Exec(`DELETE FROM memory_turns WHERE owner_id = ? AND conversation_id = ? AND message_seq <= ? AND answer_id IS NOT NULL`, event.OwnerID, event.ConversationID, through).Error; err != nil {
 			return err
 		}
+		writes.committed = true
 		return tx.Exec(`UPDATE memory_schedule s SET running = false, lease_until = NULL, attempts = 0,
 			due_at = CASE WHEN EXISTS (SELECT 1 FROM memory_turns t WHERE t.owner_id = s.owner_id AND t.conversation_id = s.conversation_id AND t.answer_id IS NOT NULL)
 			THEN s.due_at ELSE 'infinity'::timestamptz END
 			WHERE s.owner_id = ? AND s.conversation_id = ?`, event.OwnerID, event.ConversationID).Error
 	})
+	// 事务失败时已计数的写入也被回滚，不报告它们已经生效。
+	if err != nil {
+		return batchWrites{}, err
+	}
+	return writes, nil
 }
 
 // RunBatch 只在租约认领后读取一批，模型调用在事务外；失败交给现有投递重试。
-func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent) (resultErr error) {
+// messageID 来自 outbox 信封，attempt 按本次执行从 1 开始计数。
+func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent, messageID string, attempt int) (resultErr error) {
+	start := time.Now()
+	trace := batchDiagnostic{log: extractor.log.With(zap.String("message_id", messageID), zap.Int64("owner_id", event.OwnerID),
+		zap.Int64("conversation_id", event.ConversationID), zap.Int64("generation", event.Generation), zap.Int("attempt", attempt)), outcome: "failed"}
+	defer func() { trace.finish(time.Since(start), resultErr) }()
 	if err := event.validate(); err != nil {
-		return err
+		return batchError("read_event", "invalid_event", err)
 	}
 	select {
 	case extractor.parallel <- struct{}{}:
 		defer func() { <-extractor.parallel }()
 	default:
-		return errors.New("memory extraction busy")
+		return batchError("acquire_slot", "worker_busy", nil)
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	settings, err := extractor.preferences.Settings(readCtx, event.OwnerID, event.ConversationID)
-	if err != nil || settings.Mode == "off" || settings.ConversationOff {
-		return err
+	if err != nil {
+		return batchError("read_settings", "read_failed", err)
+	}
+	if settings.Mode == "off" || settings.ConversationOff {
+		trace.outcome = "disabled"
+		return nil
 	}
 	repo := extractor.preferences.repo
 	turns, err := repo.startBatch(readCtx, event)
-	if err != nil || len(turns) == 0 {
-		return err
+	if err != nil {
+		return batchError("claim_batch", "claim_failed", err)
+	}
+	trace.turns = len(turns)
+	if len(turns) == 0 {
+		trace.outcome = "not_claimed_or_empty"
+		return nil
 	}
 	defer func() {
 		if resultErr != nil {
 			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer cancel()
-			resultErr = errors.Join(resultErr, repo.releaseBatch(releaseCtx, event))
+			if err := repo.releaseBatch(releaseCtx, event); err != nil {
+				failure := batchError("release_batch", "release_failed", err)
+				trace.log.Warn("memory batch release failed", zap.Error(failure))
+				resultErr = errors.Join(resultErr, failure)
+			}
 		}
 	}()
 	var eligible []batchTurn
@@ -140,7 +166,7 @@ func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent) (res
 	for index, turn := range turns {
 		source, err := extractor.sources.ReadMemoryTurn(readCtx, event.OwnerID, event.ConversationID, turn.MessageID, turn.AnswerID)
 		if err != nil {
-			return err
+			return batchError("read_turns", "read_failed", err)
 		}
 		if source.Content == "" || !safeContent(source.Content) {
 			continue
@@ -155,29 +181,52 @@ func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent) (res
 	}
 	var proposals map[int64][]openProposal
 	var related []Memory
+	trace.eligible = len(eligible)
 	if len(eligible) > 0 {
 		related, err = repo.related(readCtx, event.OwnerID, query.String(), 14)
 		if err != nil {
-			return err
+			return batchError("read_related", "read_failed", err)
 		}
+		trace.related = len(related)
 		input, err := json.Marshal(map[string]any{"turns": eligible, "related_memories": related})
 		if err != nil {
+			return batchError("build_input", "encode_failed", err)
+		}
+		trace.modelID = eligible[len(eligible)-1].ModelID
+		target, err := extractor.models.Resolve(readCtx, event.OwnerID, &trace.modelID)
+		if err != nil {
+			if errors.Is(err, chatmodel.ErrNotFound) || errors.Is(err, chatmodel.ErrNotConfigured) {
+				return batchError("resolve_model", "model_config_missing", err)
+			}
+			return batchError("resolve_model", "resolve_failed", err)
+		}
+		output, err := generateExtraction(ctx, target, batchExtractPrompt, string(input), &trace)
+		if err != nil {
 			return err
 		}
-		target, err := extractor.models.Resolve(readCtx, event.OwnerID, &eligible[len(eligible)-1].ModelID)
-		if err != nil {
-			return fmt.Errorf("resolve batch extraction model: %w", err)
-		}
-		output, err := generateExtraction(ctx, target, batchExtractPrompt, string(input))
+		proposals, trace.proposed, err = decodeBatchProposals(eligible, output)
 		if err != nil {
 			return err
 		}
-		proposals, err = decodeBatchProposals(eligible, output)
-		if err != nil {
-			return err
+		for _, items := range proposals {
+			trace.valid += len(items)
 		}
 	}
 	writeCtx, cancelWrite := context.WithTimeout(ctx, 5*time.Second)
 	defer cancelWrite()
-	return repo.commitBatch(writeCtx, event, turns, proposals, related)
+	trace.writes, err = repo.commitBatch(writeCtx, event, turns, proposals, related)
+	if err != nil {
+		return batchError("commit_batch", "write_failed", err)
+	}
+	switch {
+	case !trace.writes.committed:
+		trace.outcome = "commit_skipped"
+	case trace.eligible == 0:
+		trace.outcome = "no_eligible_turns"
+	case trace.proposed == 0:
+		trace.outcome = "no_proposals"
+	default:
+		trace.outcome = "processed"
+	}
+	return nil
 }

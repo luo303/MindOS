@@ -110,9 +110,13 @@ func (c *Consumer) Handle(ctx context.Context, env platform.Envelope) error {
 			_ = c.store.MarkConsumed(ctx, env.MessageID, env.Topic)
 			return err
 		}
-		if rerr := c.store.Retry(ctx, env, retryBackoff(attempt), err.Error()); rerr != nil {
+		delay := retryBackoff(attempt)
+		if rerr := c.store.Retry(ctx, env, delay, err.Error()); rerr != nil {
 			c.log.Error("schedule retry failed, message dropped",
 				zap.String("message_id", env.MessageID), zap.Error(rerr))
+		} else {
+			c.log.Info("message retry scheduled", zap.String("topic", env.Topic), zap.String("message_id", env.MessageID),
+				zap.Int("attempt", attempt), zap.Duration("retry_in", delay))
 		}
 		return err
 	}

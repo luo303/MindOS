@@ -591,7 +591,7 @@ func run() error {
 		return chatSvc.SummarizeConversation(ctx, payload.OwnerID, payload.ConversationID)
 	})
 	consumer.Register(memory.ExtractTopic, func(context.Context, platform.Envelope) error { return nil })
-	consumer.Register(memory.BatchTopic, memoryExtractHandler(memory.NewExtractor(chatSvc, chatModelSvc, preferences)))
+	consumer.Register(memory.BatchTopic, memoryExtractHandler(memory.NewExtractor(chatSvc, chatModelSvc, preferences, log.Named("memory-extract"))))
 
 	relay := outbox.NewRelay(outboxRepo, relayPublisher{rabbit: rabbit}, log.Named("relay"), outbox.RelayOptions{})
 

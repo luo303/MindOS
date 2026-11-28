@@ -2,12 +2,13 @@ package memory
 
 import (
 	"context"
-	"errors"
+	"strings"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/chatmodel"
+	"go.uber.org/zap"
 )
 
 // SourceReader 只读同账号同会话内匹配的用户消息和已保存回答。
@@ -36,28 +37,64 @@ type Extractor struct {
 	models      *chatmodel.Service
 	preferences *Service
 	parallel    chan struct{}
+	log         *zap.Logger
 }
 
 // NewExtractor 创建共享的后台提炼器；单进程最多一项，并非聊天并发上限。
-func NewExtractor(sources SourceReader, models *chatmodel.Service, preferences *Service) *Extractor {
-	return &Extractor{sources: sources, models: models, preferences: preferences, parallel: make(chan struct{}, 1)}
+func NewExtractor(sources SourceReader, models *chatmodel.Service, preferences *Service, log *zap.Logger) *Extractor {
+	if log == nil {
+		log = zap.NewNop()
+	}
+	return &Extractor{sources: sources, models: models, preferences: preferences, parallel: make(chan struct{}, 1), log: log}
 }
 
-func generateExtraction(ctx context.Context, target *chatmodel.Resolved, prompt, input string) (string, error) {
-	modelCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+const extractionTimeout = 20 * time.Second
+
+func generateExtraction(ctx context.Context, target *chatmodel.Resolved, prompt, input string, trace *batchDiagnostic) (string, error) {
+	modelCtx, cancel := context.WithTimeout(ctx, extractionTimeout)
 	defer cancel()
-	config := agent.FromResolved(target, 20*time.Second)
+	config := agent.FromResolved(target, extractionTimeout)
 	limit := 1200
 	if config.MaxTokens == nil || *config.MaxTokens > limit {
 		config.MaxTokens = &limit
 	}
+	trace.maxTokens, trace.inputBytes = *config.MaxTokens, len(prompt)+len(input)
 	model, err := agent.NewChatModel(modelCtx, config)
 	if err != nil {
-		return "", errors.New("construct memory extraction model failed")
+		return "", batchError("model_init", "invalid_client_config", err)
 	}
+	trace.log.Info("memory batch model started", zap.Int64("model_config_id", trace.modelID),
+		zap.Duration("model_timeout", extractionTimeout), zap.Int("max_tokens", trace.maxTokens), zap.Int("input_bytes", trace.inputBytes))
+	start := time.Now()
 	result, err := model.Generate(modelCtx, []*schema.Message{schema.SystemMessage(prompt), schema.UserMessage(input)})
-	if err != nil || result == nil {
-		return "", errors.New("memory extraction model call failed")
+	trace.modelElapsed = time.Since(start)
+	if err != nil {
+		return "", modelCallError(err)
+	}
+	if result == nil {
+		return "", batchError("model_output", "empty_output", nil)
+	}
+	trace.outputBytes = len(result.Content)
+	if meta := result.ResponseMeta; meta != nil {
+		// 结束原因来自厂商，只记录协议枚举，不允许任意字符串进入日志。
+		switch meta.FinishReason {
+		case "", "stop", "length", "content_filter", "tool_calls", "function_call":
+			trace.finishReason = meta.FinishReason
+		default:
+			trace.finishReason = "other"
+		}
+		if meta.Usage != nil {
+			trace.promptTokens, trace.completionTokens = meta.Usage.PromptTokens, meta.Usage.CompletionTokens
+		}
+	}
+	switch trace.finishReason {
+	case "length":
+		return "", batchError("model_output", "output_truncated", nil)
+	case "content_filter", "tool_calls", "function_call":
+		return "", batchError("model_output", "unexpected_finish_reason", nil)
+	}
+	if strings.TrimSpace(result.Content) == "" {
+		return "", batchError("model_output", "empty_output", nil)
 	}
 	return result.Content, nil
 }

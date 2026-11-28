@@ -72,11 +72,16 @@ func (repo *Repository) storeProposals(ctx context.Context, event ExtractEvent, 
 		if err != nil || settings.Mode == "off" || settings.ConversationOff {
 			return err
 		}
-		return storeProposalsTx(tx, event, sourceAt, proposals, related, settings)
+		return storeProposalsTx(tx, event, sourceAt, proposals, related, settings, &batchWrites{})
 	})
 }
 
-func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, settings Settings) error {
+type batchWrites struct {
+	committed      bool
+	saved, pending int
+}
+
+func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, settings Settings, writes *batchWrites) error {
 	// 模型可指向的目标限于实际提供过的 ID/版本，不信任模型生成的 ID。
 	allowed := make(map[int64]int, len(related))
 	for _, item := range related {
@@ -148,6 +153,9 @@ func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, propo
 				if err := applyCandidate(tx, candidate, candidate.Value, true); err != nil {
 					return err
 				}
+				writes.saved++
+			} else {
+				writes.pending++
 			}
 		}
 		return nil
