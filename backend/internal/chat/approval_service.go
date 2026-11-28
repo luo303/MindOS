@@ -234,6 +234,7 @@ func (s *Service) resumeDecision(ctx context.Context, ownerID int64, req *approv
 	meta := agent.RunMeta{OwnerID: ownerID, CheckpointID: *req.CheckpointID, ChatModelID: 0}
 	if req.ConversationID != nil {
 		meta.ConversationID = *req.ConversationID
+		meta.MemoryEnabled = s.memoryEnabled(ctx, ownerID, meta.ConversationID)
 	}
 	if req.ChatModelID != nil {
 		meta.ChatModelID = *req.ChatModelID

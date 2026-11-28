@@ -10,6 +10,7 @@ type RunMeta struct {
 	ConversationID int64
 	UserMessageID  int64
 	ChatModelID    int64
+	MemoryEnabled  bool
 }
 
 type runMetaKey struct{}

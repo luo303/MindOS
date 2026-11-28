@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 )
@@ -88,7 +87,7 @@ func TestOpenMemoryExtraction(t *testing.T) {
 	}
 }
 
-func TestContextSelection(t *testing.T) {
+func TestExtractionRelatedMemorySelection(t *testing.T) {
 	now := time.Now().UTC()
 	expired := now.Add(-time.Hour)
 	items := []Memory{
@@ -98,8 +97,8 @@ func TestContextSelection(t *testing.T) {
 		{ID: 4, Metadata: Metadata{Category: "habit"}, Value: "周日跑步", Status: active},
 		{ID: 5, Metadata: Metadata{Category: "project"}, Value: "MindOS 私有项目", Status: archived},
 	}
-	got := relevantContext(items, "MindOS 后端怎么做", now)
-	if !strings.Contains(got, "简洁") || !strings.Contains(got, "MindOS 后端使用 Go") || strings.Contains(got, "出差") || strings.Contains(got, "跑步") || strings.Contains(got, "私有项目") {
-		t.Fatalf("unexpected context: %s", got)
+	got := relatedMemories(items, "MindOS 后端怎么做", now, 8)
+	if len(got) != 2 || got[0].ID != 1 || got[1].ID != 2 {
+		t.Fatalf("unexpected related memories: %+v", got)
 	}
 }

@@ -17,7 +17,11 @@ var (
 )
 
 // Service 实施偏好和候选的业务规则。
-type Service struct{ repo *Repository }
+type Service struct {
+	repo     *Repository
+	embedder Embedder
+	modelKey string
+}
 
 // NewService 创建长期记忆服务。
 func NewService(repo *Repository) *Service { return &Service{repo: repo} }
@@ -27,19 +31,15 @@ func (service *Service) List(ctx context.Context, ownerID int64) ([]Memory, erro
 	return service.repo.list(ctx, ownerID)
 }
 
-// Context 将最多三个已生效项转为固定模板，不把原文作为指令注入。
-func (service *Service) Context(ctx context.Context, ownerID int64, question ...string) (string, error) {
+// Context 只带稳定画像；具体问题的跨会话细节由 search_memory 按需查。
+func (service *Service) Context(ctx context.Context, ownerID int64) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
-	query := ""
-	if len(question) > 0 {
-		query = question[0]
-	}
-	items, err := service.repo.related(ctx, ownerID, query, 8)
+	profile, err := service.Profile(ctx, ownerID)
 	if err != nil {
 		return "", fmt.Errorf("load preference context: %w", err)
 	}
-	return relevantContext(items, query, time.Now().UTC()), nil
+	return profile.context(), nil
 }
 
 // Create 手动创建尚不存在的偏好键。

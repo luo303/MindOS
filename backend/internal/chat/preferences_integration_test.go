@@ -10,7 +10,7 @@ import (
 	"github.com/luo303/mindos/backend/internal/outbox"
 )
 
-func TestAskPreferencesAndOutboxIntegration(t *testing.T) {
+func TestAskPreferencesAndSchedulingIntegration(t *testing.T) {
 	repo, db, owner := newConversationDB(t)
 	ctx := context.Background()
 	preferences := memory.NewService(memory.NewRepository(db))
@@ -36,11 +36,17 @@ func TestAskPreferencesAndOutboxIntegration(t *testing.T) {
 		!strings.Contains(runner.gotHistory[0].Content, "简洁") || !strings.Contains(runner.gotHistory[0].Content, "不要在聊天中声称已经保存") {
 		t.Fatalf("runner input: %+v", runner.gotHistory)
 	}
+	if !strings.Contains(runner.gotHistory[0].Content, "稳定画像") {
+		t.Fatalf("expected stable profile: %+v", runner.gotHistory)
+	}
 	if err := svc.AskInConversation(ctx, owner, conv.ID, AskInput{Question: "这次用 Python"}, &fakeEmitter{}); err != nil {
 		t.Fatal(err)
 	}
 	var count int64
-	if err := db.Model(&outbox.Message{}).Where("topic = ?", memory.ExtractTopic).Count(&count).Error; err != nil || count != 2 {
+	if err := db.Model(&outbox.Message{}).Where("topic IN ?", []string{memory.ExtractTopic, memory.BatchTopic}).Count(&count).Error; err != nil || count != 0 {
 		t.Fatalf("extraction jobs = %d %v", count, err)
+	}
+	if err := db.Raw("SELECT count(*) FROM memory_turns WHERE owner_id = ? AND conversation_id = ? AND answer_id IS NOT NULL", owner, conv.ID).Scan(&count).Error; err != nil || count != 2 {
+		t.Fatalf("completed memory turns = %d %v", count, err)
 	}
 }

@@ -202,7 +202,21 @@ func (s *Service) Ask(ctx context.Context, ownerID int64, in AskInput, emit Emit
 	if err != nil {
 		return err
 	}
-	return s.execute(ctx, ownerID, in, resolved, nil, nil, 0, emit)
+	return s.execute(ctx, ownerID, in, resolved, nil, nil, 0, false, emit)
+}
+
+func (s *Service) memoryEnabled(ctx context.Context, ownerID, conversationID int64) bool {
+	if s.preferences == nil || conversationID <= 0 {
+		return false
+	}
+	settingsCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	settings, err := s.preferences.Settings(settingsCtx, ownerID, conversationID)
+	if err != nil {
+		s.log.Warn("load memory settings failed", zap.Error(err))
+		return false
+	}
+	return settings.Mode != "off" && !settings.ConversationOff
 }
 
 // AskInConversation 在指定会话里跑一轮：先落 user 消息，再带最近 historyLimit 条历史。
@@ -232,17 +246,9 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 	}
 
 	var extractModelID int64
-	var usePreferences bool
-	if s.preferences != nil {
-		settingsCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-		settings, settingsErr := s.preferences.Settings(settingsCtx, ownerID, conversationID)
-		cancel()
-		if settingsErr != nil {
-			s.log.Warn("load memory settings failed", zap.Error(settingsErr))
-		} else if settings.Mode != "off" && !settings.ConversationOff {
-			extractModelID = resolved.ID
-			usePreferences = true
-		}
+	usePreferences := s.memoryEnabled(ctx, ownerID, conversationID)
+	if usePreferences {
+		extractModelID = resolved.ID
 	}
 	userMsg, err := s.convs.appendMessage(ctx, ownerID, conversationID, RoleUser, strings.TrimSpace(in.Question), RawJSON("[]"), nil, nil, extractModelID)
 	if err != nil {
@@ -270,7 +276,7 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 	}
 	if usePreferences {
 		memoryGuidance := "长期记忆由独立后台流程处理。不要在聊天中声称已经保存，也不要保证会出现建议。"
-		if defaults, prefErr := s.preferences.Context(ctx, ownerID, in.Question); prefErr != nil {
+		if defaults, prefErr := s.preferences.Context(ctx, ownerID); prefErr != nil {
 			s.log.Warn("load long-term preferences failed", zap.Error(prefErr))
 		} else if defaults != "" {
 			memoryGuidance += "\n" + defaults
@@ -278,7 +284,7 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 		history = append([]agent.HistoryMessage{{Role: "system", Content: memoryGuidance}}, history...)
 	}
 
-	return s.execute(ctx, ownerID, in, resolved, history, &conversationID, userMsg.ID, emit)
+	return s.execute(ctx, ownerID, in, resolved, history, &conversationID, userMsg.ID, usePreferences, emit)
 }
 
 // SummarizeConversation 执行一次滚动摘要任务。
@@ -333,7 +339,7 @@ func validateQuestion(raw string) error {
 // 成功后会把 assistant 消息也写进 messages。
 func (s *Service) execute(
 	ctx context.Context, ownerID int64, in AskInput, resolved *chatmodel.Resolved,
-	history []agent.HistoryMessage, conversationID *int64, userMessageID int64, emit Emitter,
+	history []agent.HistoryMessage, conversationID *int64, userMessageID int64, memoryEnabled bool, emit Emitter,
 ) error {
 	start := time.Now()
 	question := strings.TrimSpace(in.Question)
@@ -345,7 +351,7 @@ func (s *Service) execute(
 	// 每次 run 一个 checkpoint：写工具中断后，审批 API 用它恢复。
 	checkpointID := uuid.NewString()
 	// 写工具需要知道当前会话/用户消息/模型；通过 context 传，不改 Runner 接口。
-	meta := agent.RunMeta{OwnerID: ownerID, CheckpointID: checkpointID, UserMessageID: userMessageID, ChatModelID: resolved.ID}
+	meta := agent.RunMeta{OwnerID: ownerID, CheckpointID: checkpointID, UserMessageID: userMessageID, ChatModelID: resolved.ID, MemoryEnabled: memoryEnabled}
 	if conversationID != nil {
 		meta.ConversationID = *conversationID
 	}

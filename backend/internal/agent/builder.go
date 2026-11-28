@@ -49,6 +49,13 @@ type Builder struct {
 	// maxResults 是单次检索的条数上限，来自 RAG_TOP_K。
 	maxResults int
 	log        *zap.Logger
+	memory     MemorySearch
+}
+
+// WithMemorySearch 注入独立的跨会话记忆只读工具。
+func (b *Builder) WithMemorySearch(reader MemorySearch) *Builder {
+	b.memory = reader
+	return b
 }
 
 // NewBuilder 组装构造器。retriever 由 cmd/server 注入适配器；
@@ -71,5 +78,7 @@ func (b *Builder) Build(ctx context.Context, ownerID int64, target *chatmodel.Re
 	if err != nil {
 		return nil, fmt.Errorf("build chat model: %w", err)
 	}
-	return New(chatModel, b.retriever, b.sqlRunner, b.todos, b.approvals, b.checkpoints, ownerID, registry, b.maxResults, b.limits, onHits, b.log), nil
+	agent := New(chatModel, b.retriever, b.sqlRunner, b.todos, b.approvals, b.checkpoints, ownerID, registry, b.maxResults, b.limits, onHits, b.log)
+	agent.memory = b.memory
+	return agent, nil
 }

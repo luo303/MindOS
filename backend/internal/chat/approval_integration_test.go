@@ -159,7 +159,7 @@ func TestAskPersistsPartialAnswerBeforeApproval(t *testing.T) {
 		nil,
 	)
 	resolved := &chatmodel.Resolved{ID: 1, Model: "fake", BaseURL: "https://x/v1"}
-	if err := svc.execute(ctx, owner, AskInput{Question: "建个待办"}, resolved, nil, &conv.ID, userMsg.ID, &fakeEmitter{}); err != nil {
+	if err := svc.execute(ctx, owner, AskInput{Question: "建个待办"}, resolved, nil, &conv.ID, userMsg.ID, false, &fakeEmitter{}); err != nil {
 		t.Fatalf("execute: %v", err)
 	}
 	got, err := approvalSvc.Get(ctx, owner, req.ID)

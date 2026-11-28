@@ -359,7 +359,8 @@ func run() error {
 		messageIndexer = chat.NewMessageIndexer(db, esClient, cfg.Elastic.IndexPrefix, embedding, log.Named("search"))
 	}
 
-	preferences := memory.NewService(memory.NewRepository(db))
+	preferences := memory.NewService(memory.NewRepository(db)).WithEmbeddings(embedding, cfg.Embedding.APIBase, cfg.Embedding.Model)
+	agentBuilder.WithMemorySearch(preferences)
 	chatSvc := chat.NewService(
 		chatModelSvc,
 		chat.NewRepository(db),
@@ -610,6 +611,8 @@ func run() error {
 	go func() { defer asyncWG.Done(); reaper.Run(asyncCtx) }()
 	asyncWG.Add(1)
 	go func() { defer asyncWG.Done(); preferences.RunScheduler(asyncCtx, log.Named("memory-scheduler")) }()
+	asyncWG.Add(1)
+	go func() { defer asyncWG.Done(); preferences.RunVectorIndexer(asyncCtx, log.Named("memory-index")) }()
 	if rabbit != nil {
 		for i := 0; i < cfg.Job.Workers; i++ {
 			asyncWG.Add(1)

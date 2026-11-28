@@ -99,6 +99,7 @@ type Agent struct {
 	approvals   *approval.Service
 	checkpoints adk.CheckPointStore
 	audits      *auditLog
+	memory      MemorySearch
 	// ownerID 是本次问答的用户：工具检索只能看到这个人的文档。
 	// 存在实例上而不是塞进 context，是因为每个请求本来就会构造一个新 Agent。
 	ownerID  int64
@@ -186,11 +187,20 @@ func (a *Agent) newChatModelAgent(ctx context.Context) (*adk.ChatModelAgent, err
 		}
 		tools = append(tools, sqlTool)
 	}
+	instruction := lorePrompt(hasSQL, canListTodos, canWriteTodos)
+	if a.memory != nil && meta.MemoryEnabled && meta.ConversationID > 0 {
+		memoryTool, err := newMemoryTool(a.memory, a.ownerID, meta, budget)
+		if err != nil {
+			return nil, fmt.Errorf("build memory tool: %w", err)
+		}
+		tools = append(tools, memoryTool)
+		instruction += memoryToolInstruction
+	}
 
 	return adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name:        runtimeAgentName,
 		Description: loreDescription,
-		Instruction: lorePrompt(hasSQL, canListTodos, canWriteTodos),
+		Instruction: instruction,
 		Model:       a.chatModel,
 		ToolsConfig: adk.ToolsConfig{
 			ToolsNodeConfig: compose.ToolsNodeConfig{
