@@ -12,6 +12,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// 执行租约晚于请求与前后数据库操作的总预算，避免正常调用被调度器当成失联。
+const batchRunLease = extractionTimeout + 30*time.Second
+
 type batchTurn struct {
 	MessageID int64     `json:"source_id"`
 	AnswerID  int64     `json:"-"`
@@ -54,10 +57,10 @@ func decodeBatchProposals(turns []batchTurn, raw string) (map[int64][]openPropos
 func (repo *Repository) startBatch(ctx context.Context, event BatchEvent) ([]batchTurn, error) {
 	var turns []batchTurn
 	err := repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		claim := tx.Exec(`UPDATE memory_schedule s SET running = true, lease_until = now() + interval '1 minute'
+		claim := tx.Exec(`UPDATE memory_schedule s SET running = true, lease_until = now() + CAST(? AS integer) * interval '1 second'
 			WHERE s.owner_id = ? AND s.conversation_id = ? AND s.generation = ? AND NOT s.running
 			AND s.lease_until IS NOT NULL AND s.due_at <= now()
-			AND NOT EXISTS (SELECT 1 FROM memory_turns t WHERE t.owner_id = s.owner_id AND t.conversation_id = s.conversation_id AND t.answer_id IS NULL AND t.started_at > now() - interval '1 day')`, event.OwnerID, event.ConversationID, event.Generation)
+			AND NOT EXISTS (SELECT 1 FROM memory_turns t WHERE t.owner_id = s.owner_id AND t.conversation_id = s.conversation_id AND t.answer_id IS NULL AND t.started_at > now() - interval '1 day')`, int(batchRunLease/time.Second), event.OwnerID, event.ConversationID, event.Generation)
 		if claim.Error != nil || claim.RowsAffected == 0 {
 			return claim.Error
 		}

@@ -118,6 +118,10 @@ func TestMemoryScheduleDebouncesPerConversationIntegration(t *testing.T) {
 	if err != nil || len(turns) != 2 {
 		t.Fatalf("late current generation must still claim the merged turns: %+v, %v", turns, err)
 	}
+	var leaseCoversCall bool
+	if err := db.Raw("SELECT lease_until > now() + interval '75 seconds' FROM memory_schedule WHERE owner_id = ? AND conversation_id = ?", owner, first).Scan(&leaseCoversCall).Error; err != nil || !leaseCoversCall {
+		t.Fatalf("running lease must cover the 60s request and database work: %v, %v", leaseCoversCall, err)
+	}
 	if duplicate, err := service.repo.startBatch(ctx, batch); err != nil || len(duplicate) != 0 {
 		t.Fatalf("duplicate ran: %+v %v", duplicate, err)
 	}

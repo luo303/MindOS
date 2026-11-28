@@ -48,13 +48,17 @@ func NewExtractor(sources SourceReader, models *chatmodel.Service, preferences *
 	return &Extractor{sources: sources, models: models, preferences: preferences, parallel: make(chan struct{}, 1), log: log}
 }
 
-const extractionTimeout = 20 * time.Second
+const (
+	extractionTimeout   = 60 * time.Second
+	extractionMaxTokens = 2400
+)
 
 func generateExtraction(ctx context.Context, target *chatmodel.Resolved, prompt, input string, trace *batchDiagnostic) (string, error) {
 	modelCtx, cancel := context.WithTimeout(ctx, extractionTimeout)
 	defer cancel()
 	config := agent.FromResolved(target, extractionTimeout)
-	limit := 1200
+	// 推理型上游也可能用这个额度计内部推理，不能按 JSON 成品长度估算。
+	limit := extractionMaxTokens
 	if config.MaxTokens == nil || *config.MaxTokens > limit {
 		config.MaxTokens = &limit
 	}

@@ -32,7 +32,7 @@ func TestGenerateExtractionReportsSafeFailures(t *testing.T) {
 					Stream    bool `json:"stream"`
 					MaxTokens int  `json:"max_tokens"`
 				}
-				if err := json.NewDecoder(request.Body).Decode(&payload); err != nil || payload.Stream || payload.MaxTokens != 1200 || request.URL.Path != "/chat/completions" {
+				if err := json.NewDecoder(request.Body).Decode(&payload); err != nil || payload.Stream || payload.MaxTokens != 2400 || request.URL.Path != "/chat/completions" {
 					t.Errorf("unexpected extraction request: path=%q options=%+v err=%v", request.URL.Path, payload, err)
 				}
 				writer.Header().Set("Content-Type", "application/json")
@@ -45,6 +45,25 @@ func TestGenerateExtractionReportsSafeFailures(t *testing.T) {
 				t.Fatalf("want safe diagnostic %q, got %v", test.want, err)
 			}
 		})
+	}
+}
+
+func TestGenerateExtractionHonorsLowerConfiguredLimit(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var payload struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil || payload.MaxTokens != 900 {
+			t.Errorf("max_tokens = %d, err = %v", payload.MaxTokens, err)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(writer, `{"choices":[{"message":{"role":"assistant","content":"[]"},"finish_reason":"stop"}]}`)
+	}))
+	defer provider.Close()
+	limit := 900
+	output, err := generateExtraction(context.Background(), &chatmodel.Resolved{BaseURL: provider.URL, Model: "fixture", MaxTokens: &limit}, "test", "synthetic", &batchDiagnostic{log: zap.NewNop()})
+	if err != nil || output != "[]" {
+		t.Fatalf("generate: %q, %v", output, err)
 	}
 }
 
