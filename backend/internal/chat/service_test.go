@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	openai "github.com/meguminnnnnnnnn/go-openai"
-
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/chatmodel"
+	"github.com/luo303/mindos/backend/internal/httpx"
 )
 
 // fakeEmitter 记录事件顺序。断言顺序比断言单条内容更重要：
@@ -412,21 +411,35 @@ func TestParseCitations(t *testing.T) {
 }
 
 func TestClassifyRunErrorPrefersVendorMessage(t *testing.T) {
-	err := fmt.Errorf("model call: %w", &openai.APIError{
-		HTTPStatusCode: 429,
-		Message:        "quota exceeded for this billing cycle",
-	})
+	err := fmt.Errorf("model call: %w", chatmodel.VendorCallError(429, "quota exceeded for this billing cycle"))
 	code, message, retryable := classifyRunError(err)
 	if code != "model_rate_limited" || message != "quota exceeded for this billing cycle" || !retryable {
 		t.Fatalf("classify = (%q, %q, %v)", code, message, retryable)
 	}
+	if detail := errorDetail(err); detail != "model_rate_limited (upstream HTTP 429)" {
+		t.Fatalf("unexpected diagnostic: %q", detail)
+	}
 }
 
 func TestClassifyRunErrorVendorAuthWithoutMessage(t *testing.T) {
-	err := fmt.Errorf("model call: %w", &openai.APIError{HTTPStatusCode: 401})
+	err := fmt.Errorf("model call: %w", chatmodel.VendorCallError(401, ""))
 	code, message, retryable := classifyRunError(err)
 	if code != "model_auth_failed" || message == "" || retryable {
 		t.Fatalf("classify = (%q, %q, %v)", code, message, retryable)
+	}
+}
+
+func TestModelErrorBeforeSSEStarts(t *testing.T) {
+	err := mapAskError(chatmodel.VendorCallError(401, "API Key has expired"))
+	var appErr *httpx.Error
+	if !errors.As(err, &appErr) || appErr.Code != "UPSTREAM_FAILED" || appErr.HTTPStatus != 502 || appErr.Message != "API Key has expired" {
+		t.Fatalf("unexpected HTTP error: %+v", appErr)
+	}
+}
+
+func TestErrorDetailDoesNotExposeInternalError(t *testing.T) {
+	if detail := errorDetail(errors.New("checkpoint query failed: SELECT private_data")); detail != "" {
+		t.Fatalf("unexpected diagnostic: %q", detail)
 	}
 }
 

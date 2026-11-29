@@ -224,8 +224,7 @@ func parseID(raw string) (int64, error) {
 
 // mapError 把模块哨兵错误翻成对外错误码。
 //
-// 只有 ErrInvalidInput 会把原始文案带给客户端：它的内容是我们自己写的
-// "name is required" 这类提示，对用户有用且不含内部细节。
+// 只展示本模块的校验文案、已脱敏的模型提示；其他错误仅在服务端诊断。
 func mapError(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -243,6 +242,25 @@ func mapError(err error) error {
 	case errors.Is(err, ErrDecryptFailed):
 		return httpx.ErrMasterKeyMismatch
 	default:
+		if upstream := CallHTTPError(err); upstream != nil {
+			return upstream
+		}
 		return httpx.ErrInternal.Wrap(err)
 	}
+}
+
+// CallHTTPError 把模型错误映射为 502，不把厂商的 401 当成本站登录失效。
+func CallHTTPError(err error) error {
+	var failure *CallError
+	if !errors.As(err, &failure) {
+		return nil
+	}
+	return &callResponseError{CallError: failure}
+}
+
+// httpx.Fail 从 Unwrap 取响应信封，但访问日志只看到 CallError.Error()。
+type callResponseError struct{ *CallError }
+
+func (err *callResponseError) Unwrap() error {
+	return httpx.ErrUpstreamFailed.WithMessage("%s", err.Message).Wrap(err.CallError)
 }

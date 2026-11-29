@@ -194,6 +194,9 @@ func mapAskError(err error) error {
 	case errors.Is(err, knowledge.ErrEmbeddingNotConfigured):
 		return httpx.ErrEmbeddingNotConfigured.WithMessage("先在 .env 配置 EMBEDDING_* 并补齐向量")
 	default:
+		if upstream := chatmodel.CallHTTPError(err); upstream != nil {
+			return upstream
+		}
 		// 检索失败（数据库不可用等）走到这里。原始错误只进日志，
 		// 不返回给客户端——它可能带 SQL 片段。
 		return httpx.ErrInternal.Wrap(err)

@@ -491,7 +491,7 @@ func (s *Service) execute(
 
 // finishFailed 处理执行期失败：落一行 failed，并把可读原因推给前端。
 //
-// 上游原始错误只进日志，不进响应：它可能带 URL、账号片段或厂商的内部描述。
+// 模型客户端已去掉原始响应；日志用稳定分类和状态码关联问题，不记录厂商文案。
 func (s *Service) finishFailed(
 	ctx context.Context, ownerID int64, emit Emitter, start time.Time,
 	question string, resolved *chatmodel.Resolved, partial string, runErr error,
@@ -596,8 +596,6 @@ func (s *Service) saveRun(ctx context.Context, run *Run) int64 {
 // 代码里的 [12345] 之类的下标。
 var citationPattern = regexp.MustCompile(`\[(\d{1,3})\]`)
 
-var diagnosticSecretPattern = regexp.MustCompile(`(?i)(sk-|bearer\s+|api[_-]?key[=: ]+)[A-Za-z0-9_\-]{8,}`)
-
 // citationsFromAnswer 把正文里的 [n] 映射成 citation，**只做展示，不做校验**。
 //
 // 没有编号、编号不存在、引用越界都不影响回答本身：能映射的发出去，
@@ -688,6 +686,10 @@ func retrievalPayload(items []agent.Numbered) []RetrievalItem {
 // retryable 决定界面给不给"重试"按钮：超时与上游抖动值得重试，
 // 预算超限与主动取消重试一万次也一样。
 func classifyRunError(err error) (code, message string, retryable bool) {
+	var failure *chatmodel.CallError
+	if errors.As(err, &failure) {
+		return failure.Code, failure.Message, failure.Retryable
+	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		return ReasonCancelled, "已停止生成", false
@@ -701,33 +703,7 @@ func classifyRunError(err error) (code, message string, retryable bool) {
 		return "embedding_not_configured", "向量模型未配置，请先在 .env 配置 EMBEDDING_*", false
 	}
 
-	// 厂商返回了结构化错误时，优先展示厂商 message；它通常比
-	// “模型服务暂时不可用”更具体（限流、余额、模型名、鉴权等）。
-	if status, vendorMessage, ok := agent.UpstreamErrorInfo(err); ok {
-		code, fallback, retryable := classifyUpstreamStatus(status)
-		if vendorMessage != "" {
-			return code, vendorMessage, retryable
-		}
-		return code, fallback, retryable
-	}
-
-	return ReasonUpstreamError, "模型服务暂时不可用，请稍后重试", true
-}
-
-// classifyUpstreamStatus 把 HTTP 状态翻译成稳定错误码与兜底文案。
-func classifyUpstreamStatus(status int) (code, message string, retryable bool) {
-	switch {
-	case status == 401 || status == 403:
-		return "model_auth_failed", "模型服务鉴权失败，请检查 API Key 权限", false
-	case status == 400 || status == 404 || status == 422:
-		return "model_bad_request", "模型请求被拒绝，请检查模型名与参数", false
-	case status == 429:
-		return "model_rate_limited", "模型服务限流或额度不足，请稍后重试", true
-	case status == 408 || status >= 500:
-		return "model_unavailable", "模型厂商服务异常，请稍后重试", true
-	default:
-		return ReasonUpstreamError, "模型服务暂时不可用，请稍后重试", true
-	}
+	return ReasonUpstreamError, "生成回答失败，请稍后重试", true
 }
 
 func truncateRunes(s string, limit int) string {
@@ -760,18 +736,12 @@ func marshalJSON(v any) RawJSON {
 	return RawJSON(data)
 }
 
-// errorDetail 给用户看的诊断摘要：截断、去空白、遮盖疑似密钥。
-// 它不替代服务端完整 error 日志，只用于让失败卡片能定位到问题。
+// errorDetail 只返回已知安全的诊断。其他错误可能含 SQL、工具输入或请求内容，
+// 前端用 request_id 关联服务端日志，不直接展示底层错误。
 func errorDetail(err error) string {
-	if err == nil {
-		return ""
+	var failure *chatmodel.CallError
+	if errors.As(err, &failure) {
+		return failure.Error()
 	}
-	detail := strings.Join(strings.Fields(err.Error()), " ")
-	if detail == "" {
-		return ""
-	}
-	// 避免把厂商/内部完整响应原样塞进 SSE。
-	detail = diagnosticSecretPattern.ReplaceAllString(detail, "$1***")
-	detail = truncateRunes(detail, 600)
-	return detail
+	return ""
 }

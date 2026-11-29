@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/cloudwego/eino-ext/components/model/openai"
+	"github.com/cloudwego/eino/components"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 
@@ -59,9 +60,50 @@ func NewChatModel(ctx context.Context, cfg ChatModelConfig) (model.BaseModel[*sc
 		Timeout:     timeout,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("new chat model: %w", err)
+		return nil, normalizeModelError(err, cfg.APIKey)
 	}
-	return cm, nil
+	return &diagnosticModel{ToolCallingChatModel: cm, apiKey: cfg.APIKey}, nil
+}
+
+// diagnosticModel 在 SDK 边界处理错误：非流式、初始 HTTP 请求和流中途的错误都走同一套规则。
+// 嵌入模型接口保留 ADK 的工具能力；包装流时不启动额外 goroutine。
+type diagnosticModel struct {
+	model.ToolCallingChatModel
+	apiKey string
+}
+
+func (client *diagnosticModel) Generate(ctx context.Context, messages []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+	message, err := client.ToolCallingChatModel.Generate(ctx, messages, opts...)
+	return message, normalizeModelError(err, client.apiKey)
+}
+
+func (client *diagnosticModel) Stream(ctx context.Context, messages []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	stream, err := client.ToolCallingChatModel.Stream(ctx, messages, opts...)
+	if err != nil {
+		return nil, normalizeModelError(err, client.apiKey)
+	}
+	return schema.StreamReaderWithConvert(stream, func(message *schema.Message) (*schema.Message, error) {
+		return message, nil
+	}, schema.WithErrWrapper(func(err error) error {
+		return normalizeModelError(err, client.apiKey)
+	})), nil
+}
+
+func (client *diagnosticModel) WithTools(tools []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	bound, err := client.ToolCallingChatModel.WithTools(tools)
+	if err != nil {
+		return nil, err
+	}
+	return &diagnosticModel{ToolCallingChatModel: bound, apiKey: client.apiKey}, nil
+}
+
+func (client *diagnosticModel) GetType() string {
+	typ, _ := components.GetType(client.ToolCallingChatModel)
+	return typ
+}
+
+func (client *diagnosticModel) IsCallbacksEnabled() bool {
+	return components.IsCallbacksEnabled(client.ToolCallingChatModel)
 }
 
 // FromResolved 把一条已解密的配置翻成构造参数。

@@ -7,7 +7,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/luo303/mindos/backend/internal/agent"
+	"github.com/luo303/mindos/backend/internal/chatmodel"
 	"go.uber.org/zap"
 )
 
@@ -44,8 +44,14 @@ func modelCallError(err error) error {
 	if failure.reason != "model_call_failed" {
 		return failure
 	}
-	if status, _, ok := agent.UpstreamErrorInfo(err); ok {
-		failure.reason, failure.status = "upstream_http", status
+	var callErr *chatmodel.CallError
+	if errors.As(err, &callErr) {
+		switch {
+		case callErr.FromVendor:
+			failure.reason, failure.status = "upstream_http", callErr.Status
+		case callErr.Code == "model_connection_failed":
+			failure.reason = "transport"
+		}
 	} else {
 		var transport net.Error
 		if errors.As(err, &transport) {

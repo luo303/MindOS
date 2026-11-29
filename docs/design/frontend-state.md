@@ -98,7 +98,7 @@ const generating = creating || liveTurn !== null
 - messages 查询用 `refetchType: 'none'` 标脏，不立即重拉，避免闪烁/覆盖；
 - 下次进入该会话时回读消息，以后端保存的成功正文为准，用 ID 合并而不是再追加一轮。结束快照只保留最近 25 轮，随查询缓存回收，不是另一份持久化历史。
 
-失败同理：assistant 错误消息落库后标脏，失败卡片带 `detail` 和 `request_id`。
+失败同理：assistant 错误消息落库后标脏，失败卡片展示 `request_id` 和可用的 `detail`。
 
 ## 7. 错误可观测性
 
@@ -106,17 +106,17 @@ SSE `error` 事件：
 
 ```json
 {
-  "code": "upstream_error",
-  "message": "模型服务暂时不可用",
+  "code": "model_rate_limited",
+  "message": "Monthly quota exhausted",
   "retryable": true,
   "request_id": "...",
-  "detail": "..."
+  "detail": "model_rate_limited (upstream HTTP 429)"
 }
 ```
 
-- `detail` 截断、去空白、遮盖疑似密钥；
-- 服务端 `agent run failed` 记录同一 `request_id` 和完整 `error`；
-- 先看 `detail` 是工具、checkpoint、超时还是厂商错误，不要直接归因模型。
+- 模型客户端优先读取上游 `error.message` 或网关 JSON 的 `message`；脱敏、限长后展示，没有可读提示时按鉴权、限流、超时等原因给中文提示。
+- 设置页测试连接与 SSE 开启前返回 HTTP `502` + `UPSTREAM_FAILED`；即使上游返回 `401`，也不会触发本站退出登录。SSE 开启后使用既有 `error` 事件。
+- `detail` 只带可安全展示的分类和上游状态。用 `request_id` 关联服务端日志，原始上游响应、密钥和内部异常细节不出现在客户端。
 
 ## 8. 修改这类代码前的检查
 

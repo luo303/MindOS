@@ -324,7 +324,7 @@ func (s *Service) failResume(ctx context.Context, ownerID int64, req *approval.R
 		}
 	}
 	if err := s.approvals.Fail(persistCtx, ownerID, req.ID, approval.JSON{
-		"error": runErr.Error(),
+		"error": message,
 		"code":  code,
 	}); err != nil {
 		s.log.Warn("mark approval failed failed",
