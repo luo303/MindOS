@@ -180,7 +180,8 @@ describe('知识库页面', () => {
     renderApp('/knowledge')
 
     expect(await screen.findByText('读取文档列表失败')).toBeInTheDocument()
-    expect(screen.getByText(/database unreachable（request_id: req-500）/)).toBeInTheDocument()
+    expect(screen.getByText('database unreachable')).toBeInTheDocument()
+    expect(screen.queryByText(/req-500/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument()
   })
 

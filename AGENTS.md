@@ -189,7 +189,8 @@ agent  → 各模块 service（受控读写）      worker → 各模块 service
 - **每个 HTTP 请求都必须有访问日志**：method、path、query、status、latency、request_id、client_ip；4xx 用 Warn，5xx 用 Error。
 - 客户端主动取消连接不是服务端错误：`context.Canceled` 以 499 结束并记为 `http request canceled`（debug），不得记成 500。
 - 后台轮询（reaper / outbox relay / 任务扫描）只在**实际处理了数据或出错**时记录；空转不打印。逐条 SQL 日志默认关闭，`DB_LOG_SQL=true` 只用于临时排查。
-- SSE 的 `error` 事件必须包含 `code`、`message`、`retryable`、`request_id`，仅在有安全诊断信息时带 `detail`。模型失败优先展示脱敏限长的结构化 `message`，不返回原始响应体；`detail` 只展示稳定分类和可用的上游状态码。服务端 `agent run failed` 日志使用同一个 `request_id`，便于前后端对照。
+- SSE 的 `error` 事件必须包含 `code`、`message`、`retryable`、`request_id`，仅在有安全诊断信息时带 `detail`（稳定分类和可用的上游状态码）。模型失败优先展示脱敏限长的结构化 `message`，不返回原始响应体；服务端 `agent run failed` 日志使用同一个 `request_id` 供排查。
+- 前端错误提示只展示可读的 `message` 与可用操作，不渲染 `request_id`、运行编号、技术错误码或 `detail`。这些字段留在接口响应和日志中，不要求用户理解或提供。
 - 不记录请求体、响应体、API Key、密码、完整 Cookie。
 - 写类工具必须留痕；审批、checkpoint、工具名和失败原因要能通过 request_id 关联到一次 run。
 

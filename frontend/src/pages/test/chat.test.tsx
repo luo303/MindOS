@@ -514,10 +514,21 @@ describe('问答页', () => {
     expect(screen.getByText('原因：回答引用了不存在的来源')).toBeInTheDocument()
   })
 
-  it('流中途出错时标记失败，不显示重试按钮', async () => {
+  it('流中途出错时显示失败文案，不展示诊断字段或重试按钮', async () => {
     stubChatFetch(
       sseResponse([
-        { type: 'error', seq: 1, payload: { code: 'MODEL_TIMEOUT', message: '模型响应超时', retryable: true } },
+        {
+          type: 'error',
+          seq: 1,
+          payload: {
+            code: 'MODEL_TIMEOUT',
+            message: '模型响应超时',
+            retryable: true,
+            request_id: 'req-chat-private',
+            detail: 'model bridge timed out',
+          },
+        },
+        doneEvent(98765),
       ]),
     )
     const user = userEvent.setup()
@@ -527,6 +538,9 @@ describe('问答页', () => {
 
     expect(await screen.findByText('没有拿到回答')).toBeInTheDocument()
     expect(screen.getByText('模型响应超时')).toBeInTheDocument()
+    expect(screen.queryByText(/req-chat-private/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/98765/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/MODEL_TIMEOUT|model bridge timed out/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
   })
 })

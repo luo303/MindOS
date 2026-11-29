@@ -237,11 +237,11 @@ export function ChatPage() {
             })
             void queryClient.invalidateQueries({ queryKey: conversationKeys.all, exact: true })
           },
-          onError: (code, message, _retryable, detail, requestId) => {
+          onError: (code, message) => {
             patch((turn) => ({
               ...turn,
               phase: 'failed',
-              error: { code, message, detail, requestId },
+              error: { code, message },
             }))
             if (activeIdRef.current === conversationId) {
               setDecisionError(message)
@@ -420,11 +420,11 @@ export function ChatPage() {
           onDelta: (text) => patch((turn) => ({ ...turn, answer: turn.answer + text })),
           onVerdict: (status, reason) => patch((turn) => applyVerdict(turn, status, reason)),
           onCitation: (items) => patch((turn) => ({ ...turn, citations: items })),
-          onError: (code, message, _retryable, detail, requestId) =>
+          onError: (code, message) =>
             patch((turn) => ({
               ...turn,
               phase: 'failed',
-              error: { code, message, detail, requestId },
+              error: { code, message },
             })),
           onDone: (payload) => {
             patch((turn) => ({

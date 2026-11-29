@@ -35,7 +35,7 @@ describe('apiRequest', () => {
     expect((error as ApiError).message).toContain('无法连接后端服务')
   })
 
-  it('HTTP 非 2xx 时保留状态码、错误码与 request_id', async () => {
+  it('HTTP 非 2xx 时保留诊断字段，但展示文案不含请求编号', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -49,7 +49,7 @@ describe('apiRequest', () => {
     expect(error.status).toBe(404)
     expect(error.code).toBe('NOT_FOUND')
     expect(error.requestId).toBe('req-42')
-    expect(describeError(error)).toBe('route GET /nope not found（request_id: req-42）')
+    expect(describeError(error)).toBe('route GET /nope not found')
   })
 
   it('HTTP 200 但 code 不是 OK 时按业务错误处理', async () => {

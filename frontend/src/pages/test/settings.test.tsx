@@ -132,7 +132,7 @@ describe('设置页', () => {
     expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(2)
   })
 
-  it('非 2xx 时展示后端错误码对应的文案与 request_id', async () => {
+  it('非 2xx 时只展示可读文案，不展示请求编号', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
@@ -143,7 +143,10 @@ describe('设置页', () => {
     renderApp('/settings')
 
     // 三个请求拿到同一份错误体，三块卡片都会展示（不是只报第一块）
-    expect(await screen.findAllByText(/系统暂时无法完成此操作，请稍后重试（request_id: req-500）/)).toHaveLength(3)
+    await waitFor(() => {
+      expect(screen.getAllByText(/系统暂时无法完成此操作，请稍后重试/)).toHaveLength(3)
+    })
+    expect(screen.queryByText(/req-500/)).not.toBeInTheDocument()
   })
 
   it('重试会重新请求并恢复正常展示', async () => {

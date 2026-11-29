@@ -48,13 +48,9 @@ export class ApiError extends Error {
 /**
  * 把任意抛出物收敛成一句可展示的文案。
  *
- * 有 request_id 时追加在末尾：本地单用户场景下，它能把界面上的一次失败
- * 直接对到后端日志的那一行，这是最省事的排障入口。
+ * ApiError 的诊断字段只用于排查，不拼入用户文案。
  */
 export function describeError(error: unknown): string {
-  if (error instanceof ApiError) {
-    return error.requestId ? `${error.message}（request_id: ${error.requestId}）` : error.message
-  }
   if (error instanceof Error) {
     return error.message
   }
