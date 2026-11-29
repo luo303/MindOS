@@ -208,9 +208,16 @@ func TestAskRejectsEmptyQuestion(t *testing.T) {
 
 func TestAskRejectsLongQuestion(t *testing.T) {
 	svc := newTestService(t, testDeps{})
-	long := strings.Repeat("问", maxQuestionRunes+1)
+	long := strings.Repeat("问", 4001)
 	if err := svc.Ask(context.Background(), testOwner, AskInput{Question: long}, &fakeEmitter{}); !errors.Is(err, ErrQuestionTooLong) {
 		t.Fatalf("err = %v, want ErrQuestionTooLong", err)
+	}
+}
+
+func TestValidateQuestionAccepts4000Characters(t *testing.T) {
+	question := strings.Repeat("问", 3999) + "🙂"
+	if err := validateQuestion(" " + question + " "); err != nil {
+		t.Fatalf("validateQuestion: %v", err)
 	}
 }
 

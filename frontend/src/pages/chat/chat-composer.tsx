@@ -10,6 +10,8 @@ type ChatComposerProps = {
   disabled: boolean
 }
 
+const MAX_QUESTION_LENGTH = 4000
+
 /** 一行起步、最多约 6 行；超过后 textarea 内部滚动。 */
 export function ChatComposer({ onSubmit, pending, disabled }: ChatComposerProps) {
   const ref = useRef<HTMLTextAreaElement | null>(null)
@@ -39,7 +41,7 @@ export function ChatComposer({ onSubmit, pending, disabled }: ChatComposerProps)
         ref={ref}
         placeholder="给 MindOS 发送消息"
         rows={1}
-        maxLength={500}
+        maxLength={MAX_QUESTION_LENGTH}
         disabled={disabled}
         aria-label="输入问题"
         aria-keyshortcuts="Meta+Enter Control+Enter"

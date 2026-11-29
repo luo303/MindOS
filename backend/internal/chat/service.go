@@ -29,8 +29,8 @@ import (
 )
 
 const (
-	// maxQuestionRunes 与前端输入限制一致。
-	maxQuestionRunes = 500
+	// maxQuestionRunes 限制单条用户消息，按 Unicode 码点计数而不是字节。
+	maxQuestionRunes = 4000
 
 	// snippetRunes 是 retrieval 事件里给前端看的前缀长度。
 	// 只给个开头让人判断"是不是这篇"，正文仍要点进去看。

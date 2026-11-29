@@ -374,7 +374,7 @@ CREATE INDEX qa_runs_created_at_idx ON qa_runs (created_at DESC);
 
 | 状态 | 码 | 触发 |
 |---|---|---|
-| 400 | `VALIDATION_FAILED` | 问题为空 / 超 500 字 |
+| 400 | `VALIDATION_FAILED` | 问题为空 / 超 4,000 个 Unicode 码点 |
 | 400 | `MODEL_NOT_SELECTED` | 有多条配置但未指定、也没有默认 |
 | 503 | `MODEL_NOT_CONFIGURED` | 一条对话模型配置都没有 |
 | 503 | `EMBEDDING_NOT_CONFIGURED` | 没有向量就没有语义检索，**不退化成全文**（中文全文基本无效，退化成"假装在答"） |
@@ -394,7 +394,7 @@ CREATE INDEX qa_runs_created_at_idx ON qa_runs (created_at DESC);
 - 前端状态机按 §2 的三条顺序硬规则写：`verdict` 到了才渲染引用；`ungrounded` 时清空正文换成拒答；`done` 才结束 loading。
 - 正文里的 `[n]` 在 `citation` 事件之后才渲染成 chip；点击跳 `/knowledge?doc=<document_id>&chunk=<seq>`。knowledge 页需要支持这两个 query 参数（当前选中态只存在内存里，这是必须补的一步），并在打开后滚动/高亮到对应分块（用 `start_offset`）。
 - 状态齐全：空态（还没问过 / 还没配模型两种，文案不同）、loading（首字符前骨架）、拒答态（灰底 + "知识库里没有依据" + 建议换个问法）、错误态（按 `retryable` 决定给不给重试按钮）、断开态（"连接中断，已停止生成"）。
-- 输入限制与后端一致：问题 1–500 字符。
+- 对话输入框上限为 4,000 个 UTF-16 代码单元；后端去掉首尾空白后，接受 1–4,000 个 Unicode 码点。常用中文字符均按一字计。
 
 **Settings 页新增「对话模型」区块**
 
@@ -430,7 +430,7 @@ CREATE INDEX qa_runs_created_at_idx ON qa_runs (created_at DESC);
 | 编排单测 | 假模型服务 + 假 embedder：正常带引用、无引用 → ungrounded、越界编号 → ungrounded、模型说"无法回答" → refused、低于阈值不调模型（并断言模型一次都没被调用） |
 | 契约测试 | SSE 事件顺序与字段（**`verdict` 先于 `citation`**、`citation` 只在 answered 出现、`done` 最后）、`seq` 递增、错误事件带 `retryable`、无配置的 503 |
 | 前端 | 流式渲染、引用 chip 点击跳转、拒答态、错误态（按 `retryable` 显示/隐藏重试）、断开态、模型下拉切换 |
-| 故障演练 | ① 模型服务停掉 → 502/error 事件且不留半截 run；② 流中途断开 → run 标 cancelled；③ 检索库为空 → refused；④ 问题 500 字边界；⑤ 同时开两个页面 → 互不影响；⑥ 删掉 `.data/master.key` 重启 → 保存的 Key 报错可解释，不是静默失败 |
+| 故障演练 | ① 模型服务停掉 → 502/error 事件且不留半截 run；② 流中途断开 → run 标 cancelled；③ 检索库为空 → refused；④ 问题 4,000 字边界；⑤ 同时开两个页面 → 互不影响；⑥ 删掉 `.data/master.key` 重启 → 保存的 Key 报错可解释，不是静默失败 |
 
 ## 12. 配置
 
