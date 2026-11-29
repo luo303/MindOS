@@ -19,6 +19,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
 import { Input } from '@/components/ui/input'
+import { Modal } from '@/components/ui/modal'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/lib/toast'
 
@@ -101,10 +102,15 @@ export function ChatModelsCard() {
     setEditing(null)
     setDraft(emptyDraft)
     setClearKey(false)
+    createMutation.reset()
+    updateMutation.reset()
   }
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
+    if (saving) {
+      return
+    }
 
     let apiKey: string | undefined
     if (clearKey) {
@@ -124,6 +130,7 @@ export function ChatModelsCard() {
 
     const onSuccess = () => {
       closeForm()
+      notify(editing === 'new' ? '对话模型已添加' : '对话模型已更新')
       void invalidate()
     }
     if (editing === 'new') {
@@ -140,12 +147,10 @@ export function ChatModelsCard() {
     <section aria-labelledby="chat-models-heading" className="glass-surface space-y-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="chat-models-heading" className="font-semibold">对话模型</h2>
-        {!editing ? (
-          <Button variant="secondary" size="sm" onClick={openCreate}>
-            <Plus aria-hidden="true" />
-            添加模型
-          </Button>
-        ) : null}
+        <Button variant="secondary" size="sm" onClick={openCreate}>
+          <Plus aria-hidden="true" />
+          添加模型
+        </Button>
       </header>
       <div className="space-y-4">
         {modelsQuery.isPending ? (
@@ -161,7 +166,7 @@ export function ChatModelsCard() {
             </Button>
           </Alert>
         ) : models.length === 0 ? (
-          editing ? null : <EmptyState title="未配置对话模型" />
+          <EmptyState title="未配置对话模型" />
         ) : (
           <ul className="divide-y">
             {models.map((model) => (
@@ -252,13 +257,18 @@ export function ChatModelsCard() {
         ) : null}
 
         {editing ? (
-          <form onSubmit={submit} className="bg-muted/30 space-y-3 rounded-lg border p-3">
-            <p className="text-sm font-medium">
-              {editing === 'new' ? '新增对话模型' : `编辑：${editing.name}`}
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
+          <Modal
+            open
+            title={editing === 'new' ? '新增对话模型' : `编辑：${editing.name}`}
+            onClose={closeForm}
+            dismissible={!saving}
+            className="max-w-xl"
+          >
+          <form onSubmit={submit} className="space-y-4" aria-busy={saving}>
+            <fieldset className="grid min-w-0 gap-3 sm:grid-cols-2" disabled={saving}>
               <Field label="名称（唯一）">
                 <Input
+                  data-initial-focus
                   value={draft.name}
                   onChange={(event) => setDraft({ ...draft, name: event.target.value })}
                   placeholder="例如：讯飞 Spark"
@@ -321,21 +331,22 @@ export function ChatModelsCard() {
                   inputMode="numeric"
                 />
               </Field>
-            </div>
+            </fieldset>
             {formError ? (
               <Alert>{describeError(formError)}</Alert>
             ) : null}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-end gap-2 border-t pt-3">
+              <Button type="button" variant="ghost" size="sm" onClick={closeForm} disabled={saving}>
+                <XCircle aria-hidden="true" />
+                取消
+              </Button>
               <Button type="submit" size="sm" disabled={saving}>
                 {saving ? <Loader2 className="animate-spin" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
                 {saving ? '保存中' : '保存'}
               </Button>
-              <Button type="button" variant="ghost" size="sm" onClick={closeForm}>
-                <XCircle aria-hidden="true" />
-                取消
-              </Button>
             </div>
           </form>
+          </Modal>
         ) : null}
       </div>
     </section>

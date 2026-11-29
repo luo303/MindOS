@@ -28,6 +28,32 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
 }
 
 describe('设置页', () => {
+  it('在独立弹框新增与编辑模型，关闭后恢复触发按钮焦点', async () => {
+    const user = userEvent.setup()
+    const model = chatModelFixture()
+    stubSuccessFetch(() => [model])
+    const { container } = renderApp('/settings')
+
+    const add = await screen.findByRole('button', { name: '添加模型' })
+    await user.click(add)
+    const createDialog = screen.getByRole('dialog', { name: '新增对话模型' })
+    expect(container).not.toContainElement(createDialog)
+    expect(within(createDialog).getByLabelText('名称（唯一）')).toHaveFocus()
+    await user.keyboard('{Escape}')
+    expect(createDialog).not.toBeInTheDocument()
+    expect(add).toHaveFocus()
+
+    const edit = await screen.findByRole('button', { name: '编辑' })
+    await user.click(edit)
+    const editDialog = screen.getByRole('dialog', { name: `编辑：${model.name}` })
+    expect(container).not.toContainElement(editDialog)
+    expect(within(editDialog).getByLabelText('名称（唯一）')).toHaveValue(model.name)
+    expect(within(editDialog).getByLabelText('API Key')).toHaveValue('')
+    await user.click(within(editDialog).getByRole('button', { name: '取消' }))
+    expect(editDialog).not.toBeInTheDocument()
+    expect(edit).toHaveFocus()
+  })
+
   it('对话模型测试成功时用可关闭的提示，不在模型列表里留下结果', async () => {
     const user = userEvent.setup()
     const get = stubSuccessFetch().getMockImplementation()
