@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -6,6 +6,24 @@ import { envelope, jsonResponse } from '@/test/fixtures'
 import { renderApp } from '@/test/render-app'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('新增记忆的抽屉与遮罩脱离页面滚动容器，表单铺满内容区', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/memory-settings')) return jsonResponse(envelope({ mode: 'auto', conversation_off: false }))
+    if (url.endsWith('/memories/profile')) return jsonResponse(envelope({ facts: [], behavior: [] }))
+    return jsonResponse(envelope({ items: [] }))
+  }))
+  const { container } = renderApp('/memory')
+  await userEvent.setup().click(screen.getByRole('button', { name: '新增记忆' }))
+  const drawer = screen.getByRole('dialog', { name: '新增记忆' })
+  const overlay = drawer.parentElement as HTMLElement
+  expect(overlay.parentElement).toBe(document.body)
+  expect(container).not.toContainElement(drawer)
+  expect(overlay).toHaveClass('fixed', 'inset-0')
+  expect(within(drawer).getByRole('form', { name: '新增记忆' })).toHaveClass('h-full', 'w-full')
+  fireEvent.mouseDown(overlay)
+  expect(drawer).not.toBeInTheDocument()
+})
 
 it('可以在待确认列表保存建议，并在记忆列表显示生效值', async () => {
   let accepted = false
