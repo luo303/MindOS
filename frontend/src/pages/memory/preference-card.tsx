@@ -4,24 +4,29 @@ import { Link } from 'react-router'
 
 import { ApiError, describeError } from '@/api/errors'
 import { fetchMemoryEvidence, fetchMemoryVersions, memoryKeys, updatePreference, type Preference } from '@/api/memory'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useToast } from '@/lib/toast'
 
 import { categoryLabel, memorySourceLink, preferenceValueLabel } from './preferences'
 import { MemoryEditor } from './memory-editor'
 
 export function PreferenceCard({ item, now }: { item: Preference; now: number }) {
   const queryClient = useQueryClient()
+  const notify = useToast()
   const [editing, setEditing] = useState(false)
   const [history, setHistory] = useState(false)
   const save = useMutation({
     mutationFn: (patch: { value?: string; status?: Preference['status'] }) =>
       updatePreference(item, patch),
-    onSuccess: async () => {
+    onSuccess: async (updated) => {
       setEditing(false)
+      notify(updated.status === 'archived' ? '记忆已归档' : '记忆已恢复')
       await queryClient.invalidateQueries({ queryKey: memoryKeys.preferences })
     },
     onError: (error) => {
+      notify(`更新记忆状态失败：${describeError(error)}`, 'error')
       if (error instanceof ApiError && error.status === 409) {
         setEditing(false)
         void queryClient.invalidateQueries({ queryKey: memoryKeys.preferences })
@@ -54,7 +59,6 @@ export function PreferenceCard({ item, now }: { item: Preference; now: number })
         ) : null}
       </div>
       {editing ? <MemoryEditor item={item} onClose={() => setEditing(false)} /> : null}
-      {save.error ? <p role="alert" className="text-destructive text-sm">{describeError(save.error)}</p> : null}
       {history ? <><VersionList item={item} /><EvidenceList item={item} /></> : null}
     </article>
   )
@@ -63,7 +67,7 @@ export function PreferenceCard({ item, now }: { item: Preference; now: number })
 function EvidenceList({ item }: { item: Preference }) {
   const evidence = useQuery({ queryKey: memoryKeys.evidence(item.id), queryFn: ({ signal }) => fetchMemoryEvidence(item.id, signal) })
   if (evidence.isPending) return <Skeleton className="h-8 w-full" />
-  if (evidence.isError) return <p role="alert" className="text-sm">{describeError(evidence.error)} <Button variant="ghost" size="sm" onClick={() => void evidence.refetch()}>重试</Button></p>
+  if (evidence.isError) return <Alert>{describeError(evidence.error)} <Button variant="ghost" size="sm" onClick={() => void evidence.refetch()}>重试</Button></Alert>
   return <div className="border-t pt-3 space-y-2 text-sm"><h4 className="font-medium">相关来源</h4>{evidence.data.length === 0 ? <p className="text-muted-foreground">暂无原文来源</p> : evidence.data.map((row) => <blockquote key={`${row.version}:${row.message_id}`} className="border-l-2 pl-3 text-muted-foreground break-words">{row.excerpt} <Link className="underline" to={memorySourceLink(row.conversation_id, row.message_id)}>第 {row.version} 版来源</Link></blockquote>)}</div>
 }
 
@@ -74,7 +78,7 @@ function VersionList({ item }: { item: Preference }) {
     getNextPageParam: (last) => last.length === 50 ? last.at(-1)?.version : undefined,
   })
   if (versions.isPending) return <Skeleton className="h-7 w-full" />
-  if (versions.isError) return <p role="alert" className="text-destructive text-sm">{describeError(versions.error)} <Button size="sm" variant="outline" onClick={() => void versions.refetch()}>重试</Button></p>
+  if (versions.isError) return <Alert>{describeError(versions.error)} <Button size="sm" variant="outline" onClick={() => void versions.refetch()}>重试</Button></Alert>
   return (
     <div className="border-border border-t pt-3 text-sm">
       <ol className="text-muted-foreground space-y-2">

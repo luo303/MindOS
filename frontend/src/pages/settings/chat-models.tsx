@@ -14,11 +14,13 @@ import {
 import { describeError } from '@/api/errors'
 import type { ChatModel, ChatModelInput } from '@/api/types'
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
+import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useToast } from '@/lib/toast'
 
 type Draft = {
   name: string
@@ -47,6 +49,7 @@ const emptyDraft: Draft = {
  */
 export function ChatModelsCard() {
   const queryClient = useQueryClient()
+  const notify = useToast()
   const modelsQuery = useQuery({
     queryKey: chatModelKeys.all,
     queryFn: ({ signal }) => fetchChatModels(signal),
@@ -57,7 +60,6 @@ export function ChatModelsCard() {
   const [draft, setDraft] = useState<Draft>(emptyDraft)
   const [clearKey, setClearKey] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ChatModel | null>(null)
-  const [probe, setProbe] = useState<{ id: number; ok: boolean; text: string } | null>(null)
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: chatModelKeys.all })
 
@@ -69,7 +71,6 @@ export function ChatModelsCard() {
     mutationFn: deleteChatModel,
     onSuccess: () => {
       setDeleteTarget(null)
-      setProbe(null)
       void invalidate()
     },
   })
@@ -153,9 +154,12 @@ export function ChatModelsCard() {
             <Skeleton className="h-10 w-full" />
           </div>
         ) : modelsQuery.error ? (
-          <p role="alert" className="text-destructive text-sm">
-            读取失败：{describeError(modelsQuery.error)}
-          </p>
+          <Alert title="读取对话模型失败">
+            <p>{describeError(modelsQuery.error)}</p>
+            <Button variant="outline" size="sm" className="mt-2" disabled={modelsQuery.isFetching} onClick={() => void modelsQuery.refetch()}>
+              重试读取模型
+            </Button>
+          </Alert>
         ) : models.length === 0 ? (
           editing ? null : <EmptyState title="未配置对话模型" />
         ) : (
@@ -180,16 +184,6 @@ export function ChatModelsCard() {
                   <p className="text-muted-foreground text-xs break-all">
                     {model.model} · {model.base_url}
                   </p>
-                  {probe && probe.id === model.id ? (
-                    <p
-                      role="status"
-                      className={
-                        probe.ok ? 'text-emerald-600 dark:text-emerald-400 text-xs' : 'text-destructive text-xs'
-                      }
-                    >
-                      {probe.text}
-                    </p>
-                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-1">
                   <Button
@@ -197,17 +191,11 @@ export function ChatModelsCard() {
                     size="sm"
                     onClick={() => {
                       testMutation.mutate(model.id, {
-                        onSuccess: (result) =>
-                          setProbe({
-                            id: model.id,
-                            ok: true,
-                            text: `连通 · ${result.model} · ${result.latency_ms} ms · ${result.reply}`,
-                          }),
-                        onError: (error) =>
-                          setProbe({ id: model.id, ok: false, text: `失败：${describeError(error)}` }),
+                        onSuccess: (result) => notify(`「${model.name}」连通 · ${result.model} · ${result.latency_ms} ms`),
+                        onError: (error) => notify(`「${model.name}」测试失败：${describeError(error)}`, 'error'),
                       })
                     }}
-                    disabled={testMutation.isPending && testMutation.variables === model.id}
+                    disabled={testMutation.isPending}
                   >
                     {testMutation.isPending && testMutation.variables === model.id ? (
                       <Loader2 className="animate-spin" aria-hidden="true" />
@@ -220,7 +208,13 @@ export function ChatModelsCard() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => defaultMutation.mutate(model.id, { onSuccess: () => void invalidate() })}
+                      onClick={() => defaultMutation.mutate(model.id, {
+                        onSuccess: () => {
+                          notify(`已将「${model.name}」设为默认模型`)
+                          void invalidate()
+                        },
+                        onError: (error) => notify(`设置默认模型失败：${describeError(error)}`, 'error'),
+                      })}
                       disabled={defaultMutation.isPending}
                     >
                       设为默认
@@ -329,9 +323,7 @@ export function ChatModelsCard() {
               </Field>
             </div>
             {formError ? (
-              <p role="alert" className="text-destructive text-xs break-words">
-                {describeError(formError)}
-              </p>
+              <Alert>{describeError(formError)}</Alert>
             ) : null}
             <div className="flex items-center gap-2">
               <Button type="submit" size="sm" disabled={saving}>

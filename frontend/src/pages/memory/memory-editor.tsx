@@ -3,17 +3,20 @@ import { useState } from 'react'
 
 import { describeError } from '@/api/errors'
 import { createMemory, memoryKeys, updatePreference, type Preference } from '@/api/memory'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import { useToast } from '@/lib/toast'
 
 import { memoryCategories, preferenceValueLabel, preferenceValues } from './preferences'
 import type { PreferenceKey } from '@/api/memory'
 
 export function MemoryEditor({ item, onClose }: { item?: Preference; onClose: () => void }) {
   const client = useQueryClient()
+  const notify = useToast()
   const [value, setValue] = useState(item ? preferenceValueLabel(item.key, item.value) : '')
   const [category, setCategory] = useState(item?.category ?? 'profile')
   const [scope, setScope] = useState(item?.scope ?? '')
@@ -27,6 +30,7 @@ export function MemoryEditor({ item, onClose }: { item?: Preference; onClose: ()
       return item ? updatePreference(item, { value: content, metadata }) : createMemory(content, metadata)
     },
     onSuccess: async () => {
+      notify('记忆已保存')
       await client.invalidateQueries({ queryKey: memoryKeys.preferences })
       onClose()
     },
@@ -47,7 +51,7 @@ export function MemoryEditor({ item, onClose }: { item?: Preference; onClose: ()
           <Input type="date" value={expiry} onChange={(event) => setExpiry(event.target.value)} />
         </label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pinned && !scope.trim()} disabled={!!scope.trim()} onChange={(event) => setPinned(event.target.checked)} /> 优先使用此全局记忆</label>
-        {save.error ? <p role="alert" className="text-destructive text-sm">{describeError(save.error)}</p> : null}
+        {save.error ? <Alert>{describeError(save.error)}</Alert> : null}
         <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose}>取消</Button><Button type="submit" disabled={save.isPending || !value.trim()}>保存记忆</Button></div>
       </form>
     </Drawer>

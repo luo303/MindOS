@@ -4,8 +4,10 @@ import { Link } from 'react-router'
 
 import { describeError } from '@/api/errors'
 import { decideMemoryCandidate, memoryKeys, type MemoryCandidate } from '@/api/memory'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { useToast } from '@/lib/toast'
 
 import { categoryLabel, memorySourceLink, preferenceValueLabel } from './preferences'
 
@@ -15,12 +17,14 @@ export function MemoryCandidateCard({ item, currentValue, inChat = false }: {
   inChat?: boolean
 }) {
   const queryClient = useQueryClient()
+  const notify = useToast()
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(item.value)
   const decision = useMutation({
     mutationFn: (change: { action: 'accept' | 'reject'; value?: string }) =>
       decideMemoryCandidate(item.id, change.action, change.value),
-    onSuccess: async () => {
+    onSuccess: async (_result, change) => {
+      notify(change.action === 'accept' ? '已保存为记忆' : '已拒绝记忆建议')
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: memoryKeys.candidates }),
         queryClient.invalidateQueries({ queryKey: memoryKeys.preferences }),
@@ -49,7 +53,7 @@ export function MemoryCandidateCard({ item, currentValue, inChat = false }: {
       {editing ? (
         <Textarea aria-label="建议值" value={value} maxLength={500} onChange={(event) => setValue(event.target.value)} disabled={decision.isPending} />
       ) : null}
-      {decision.error ? <p role="alert" className="text-destructive text-sm">{describeError(decision.error)}</p> : null}
+      {decision.error ? <Alert>{describeError(decision.error)}</Alert> : null}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={decision.isPending || (editing && !value.trim())} onClick={() => decision.mutate({ action: 'accept', value: editing ? value : undefined })}>
           {editing ? '保存修改' : '保存为记忆'}

@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 
 import { describeError } from '@/api/errors'
 import type { CreateTodoInput, Todo } from '@/api/todos'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -90,7 +91,7 @@ export function TodoEditor({ todo, saving, error, onCancel, onSubmit }: Props) {
         </div>
       </fieldset>
       <div className="mt-auto shrink-0 space-y-3 pt-2">
-        {error ? <p role="alert" className="text-destructive text-sm break-words">{describeError(error)}</p> : null}
+        {error ? <Alert>{describeError(error)}</Alert> : null}
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={saving}>取消</Button>
           <Button type="submit" size="sm" disabled={!canSubmit}>

@@ -40,6 +40,7 @@ it('可以在待确认列表保存建议，并在记忆列表显示生效值', a
   await userEvent.setup().click(screen.getByRole('button', { name: /待确认/ }))
   expect(await screen.findByText('我最近在用 Go 开发个人项目')).toBeInTheDocument()
   await userEvent.setup().click(screen.getByRole('button', { name: '保存为记忆' }))
+  expect(await screen.findByRole('status')).toHaveTextContent('已保存为记忆')
   await waitFor(() => expect(screen.queryByText('我最近在用 Go 开发个人项目')).not.toBeInTheDocument())
   await userEvent.setup().click(screen.getByRole('button', { name: /全部记忆/ }))
   expect(await screen.findByText('使用 Go 开发个人项目')).toBeInTheDocument()

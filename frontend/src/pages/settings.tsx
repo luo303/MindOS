@@ -17,6 +17,7 @@ import { PageHeader } from '@/components/page-header'
 import { StatusPill } from '@/components/status-pill'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useToast } from '@/lib/toast'
 import { ChatModelsCard } from '@/pages/settings/chat-models'
 
 type Tone = 'ok' | 'warn' | 'danger' | 'muted'
@@ -143,6 +144,7 @@ function migrationDetail(migration: MigrationStatus): string {
 }
 
 function SettingsCard({ settings }: { settings: SettingsView }) {
+  const notify = useToast()
   const tokenBudget = settings.agent.token_budget.toLocaleString('zh-CN')
   // 连通性测试：真发一条短文本给模型。配了不等于能用——Key 过期、
   // 模型名拼错、代理没放行，都只有发一次请求才知道。
@@ -177,7 +179,10 @@ function SettingsCard({ settings }: { settings: SettingsView }) {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => probe.mutate()}
+            onClick={() => probe.mutate(undefined, {
+              onSuccess: (result) => notify(`向量模型连通 · ${result.model} · ${result.dimensions} 维 · ${result.latency_ms} ms`),
+              onError: (error) => notify(`向量模型测试失败：${describeError(error)}`, 'error'),
+            })}
             disabled={!settings.embedding.api_key_configured || probe.isPending}
           >
             {probe.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <PlugZap aria-hidden="true" />}
@@ -185,15 +190,6 @@ function SettingsCard({ settings }: { settings: SettingsView }) {
           </Button>
           {!settings.embedding.api_key_configured ? (
             <p className="text-muted-foreground text-xs">未配置 EMBEDDING_*</p>
-          ) : probe.data ? (
-            <p className="text-muted-foreground text-xs">
-              连通 · {probe.data.model} · {probe.data.dimensions} 维 · {probe.data.latency_ms} ms
-            </p>
-          ) : null}
-          {probe.error ? (
-            <p role="alert" className="text-destructive text-xs break-words">
-              失败：{describeError(probe.error)}
-            </p>
           ) : null}
         </div>
       </div>

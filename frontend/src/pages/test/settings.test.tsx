@@ -28,6 +28,52 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
 }
 
 describe('设置页', () => {
+  it('对话模型测试成功时用可关闭的提示，不在模型列表里留下结果', async () => {
+    const user = userEvent.setup()
+    const get = stubSuccessFetch().getMockImplementation()
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/test')) {
+        return jsonResponse(envelope({ ok: true, model: 'spark', latency_ms: 23, reply: 'OK' }))
+      }
+      return get?.(url)
+    }))
+    renderApp('/settings')
+
+    await user.click(await screen.findByRole('button', { name: '测试' }))
+    const notifications = await screen.findByRole('region', { name: '工作区通知' })
+    const navigation = screen.getByRole('navigation', { name: '主导航' })
+    expect(navigation.closest('header')?.nextElementSibling).toBe(notifications)
+    const toast = within(notifications).getByRole('status')
+    expect(toast).toHaveTextContent('操作成功')
+    expect(toast).toHaveTextContent('连通 · spark · 23 ms')
+    await user.click(within(toast).getByRole('button', { name: '关闭提示' }))
+    expect(screen.queryByText(/连通 · spark/)).not.toBeInTheDocument()
+  })
+
+  it('向量模型测试失败只弹一条可关闭的提示，不展示诊断编号', async () => {
+    const user = userEvent.setup()
+    const get = stubSuccessFetch().getMockImplementation()
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/settings')) {
+        const settings = settingsFixture()
+        return jsonResponse(envelope({ ...settings, embedding: { ...settings.embedding, api_key_configured: true } }))
+      }
+      if (url.endsWith('/settings/embedding/test')) {
+        return jsonResponse({ code: 'UPSTREAM_FAILED', message: '模型密钥已过期', request_id: 'req-probe' }, 502)
+      }
+      return get?.(url)
+    }))
+    renderApp('/settings')
+
+    await user.click(await screen.findByRole('button', { name: '测试向量模型' }))
+    const toast = await screen.findByRole('alert')
+    expect(toast).toHaveTextContent('操作失败')
+    expect(toast).toHaveTextContent('模型密钥已过期')
+    expect(screen.queryByText(/req-probe|UPSTREAM_FAILED/)).not.toBeInTheDocument()
+    await user.click(within(toast).getByRole('button', { name: '关闭提示' }))
+    expect(screen.queryByText(/模型密钥已过期/)).not.toBeInTheDocument()
+  })
+
   it('选择另一个模型时，确认弹框删除新的目标', async () => {
     const user = userEvent.setup()
     const primary = chatModelFixture()
@@ -128,8 +174,9 @@ describe('设置页', () => {
     expect(screen.getByText('读取配置失败')).toBeInTheDocument()
     // 三块卡片（系统状态 / 运行配置 / 对话模型）各自报一次
     expect(screen.getAllByText(/无法连接后端服务/)).toHaveLength(3)
-    // 对话模型卡片不提供重试按钮，重试入口仍只有两个
+    // 对话模型卡片独立重试；另外两块使用页面的刷新逻辑。
     expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(2)
+    expect(screen.getByRole('button', { name: '重试读取模型' })).toBeVisible()
   })
 
   it('非 2xx 时只展示可读文案，不展示请求编号', async () => {

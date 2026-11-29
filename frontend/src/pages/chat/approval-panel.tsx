@@ -1,4 +1,5 @@
 import type { Approval } from '@/api/approvals'
+import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 
@@ -33,7 +34,7 @@ export function ApprovalPanel({ approval, deciding, error, onDecision }: Props) 
         </p>
       ) : null}
 
-      {error ? <p className="text-destructive text-sm">{error}</p> : null}
+      {error ? <Alert>{error}</Alert> : null}
 
       <div className="flex gap-2">
         <Button size="sm" onClick={() => onDecision('approve')} disabled={deciding}>

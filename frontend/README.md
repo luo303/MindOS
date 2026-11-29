@@ -80,6 +80,7 @@ npm run build        # tsc --noEmit && vite build，产物在 dist/
 - 所有请求经 `apiRequest`，它在唯一一处解信封 `{ code, message, data, request_id }`。
 - 失败抛 `ApiError`，`kind` 区分 `network` / `timeout` / `aborted` / `http` / `business` / `malformed`，不要靠 `message` 字符串判断。
 - 展示用 `describeError(error)`，不将 `request_id` 等诊断字段拼入用户文案。聊天失败卡片也不展示请求编号、运行编号或诊断详情。
+- 模型测试、文档导入和记忆设置等主动操作使用 Toast，在主导航下方展示；成功、失败与普通信息各有图标、颜色和状态文字。普通提示约 4 秒、失败约 7 秒后自动消失，也可手动关闭。加载失败、表单提交失败和聊天失败就地显示，方便重试或修改，不同时再弹 Toast。
 - 普通 API 的常见失败由后端提供中文提示，页面不根据状态或有无英文自行改写 `message`。遇到 `INTERNAL`，只展示通用提示，不展示内部异常。
 
 **页面与路由**

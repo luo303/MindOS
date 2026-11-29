@@ -6,6 +6,7 @@ import { useTheme } from '@/app/theme-context'
 import { WorkspaceNav } from '@/app/workspace-nav'
 import { describeError } from '@/api/errors'
 import { Button } from '@/components/ui/button'
+import { ToastProvider } from '@/components/ui/toast'
 
 export function AppShell() {
   const { pathname } = useLocation()
@@ -27,13 +28,15 @@ export function AppShell() {
         </div>
       </header>
 
-      <main
-        id="workspace"
-        tabIndex={-1}
-        className={fixedWorkspace ? 'workspace-main workspace-main-fixed' : 'workspace-main'}
-      >
-        <Outlet />
-      </main>
+      <ToastProvider>
+        <main
+          id="workspace"
+          tabIndex={-1}
+          className={fixedWorkspace ? 'workspace-main workspace-main-fixed' : 'workspace-main'}
+        >
+          <Outlet />
+        </main>
+      </ToastProvider>
     </div>
   )
 }

@@ -203,6 +203,7 @@ agent  → 各模块 service（受控读写）      worker → 各模块 service
 - 多个会话可以各自生成，controller 必须按会话保存；停止按钮只停止当前会话。
 - 写工具审批中断时，审批前已流出的正文必须落 `agent_approvals.partial_answer`；pending 时不要把 live turn 清掉，审批恢复流也必须按会话接入 live，最终 assistant 消息要合并 partial + resumed。
 - 长文本统一使用 `components/markdown.tsx`，不要在页面里重新写一套 Markdown 解析；HTML 默认转义。
+- 由用户触发的一次性操作结果使用共享 Toast，不长期占据页面；需修正输入或现场重试的错误留在 Alert 或失败态，不同时弹 Toast。提示不展示请求编号等诊断信息。
 - 更完整的状态分层与两次流式 bug 复盘见 `docs/design/frontend-state.md`。
 
 

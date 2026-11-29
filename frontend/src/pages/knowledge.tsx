@@ -21,11 +21,12 @@ import { describeError } from '@/api/errors'
 import type { DocumentFilters, DocumentList as DocumentListData, DocumentQuery, ImportedDocumentView } from '@/api/types'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Drawer } from '@/components/ui/drawer'
 import { Modal } from '@/components/ui/modal'
-import { Toast } from '@/components/ui/toast'
+import { useToast } from '@/lib/toast'
 
 import { DocumentDetail } from '@/pages/knowledge/document-detail'
 import { DocumentList } from '@/pages/knowledge/document-list'
@@ -41,6 +42,7 @@ const emptyFilters: DocumentFilters = { collection: '', tag: '', status: '' }
  */
 export function KnowledgePage() {
   const queryClient = useQueryClient()
+  const notify = useToast()
   // 问答页的引用 chip 会带 ?doc=&chunk= 跳进来。
   // chunk 是 0 基的分块序号，只用于滚动与高亮；doc 决定打开哪篇文档。
   const [searchParams] = useSearchParams()
@@ -55,8 +57,6 @@ export function KnowledgePage() {
   const [composerOpen, setComposerOpen] = useState(false)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [pendingFile, setPendingFile] = useState<File | null>(null)
-  const [importNotice, setImportNotice] = useState<{ existed: boolean; title: string } | null>(null)
-  const [backfillNotice, setBackfillNotice] = useState<string | null>(null)
   const [filterOpen, setFilterOpen] = useState(false)
 
   // URL 里的 doc 变化时切换选中（例如在页面内又点了一次别的引用）。
@@ -151,7 +151,9 @@ export function KnowledgePage() {
     setUploadOpen(false)
     setPendingFile(null)
     // 幂等命中时说清楚"没有新建"，否则用户会以为又存了一份。
-    setImportNotice({ existed: doc.existed, title: doc.title })
+    notify(doc.existed
+      ? `内容与已有文档一致，已复用《${doc.title}》，没有重复入库。`
+      : `已受理《${doc.title}》，正在后台解析。`, 'info')
     invalidateDocuments()
   }
 
@@ -175,42 +177,53 @@ export function KnowledgePage() {
       return { ...current, items: current.items.filter((doc) => doc.id !== id), total: current.total - 1 }
     })
     setSelectedId((current) => (current === id ? null : current))
-    setImportNotice(null)
     invalidateDocuments()
   }
   const reindexMutation = useMutation({
     mutationFn: () => reindexDocument(activeId as number),
-    onSuccess: invalidateDocuments,
+    onSuccess: () => {
+      notify('已提交重新处理请求', 'info')
+      invalidateDocuments()
+    },
+    onError: (error) => notify(`重新处理失败：${describeError(error)}`, 'error'),
   })
   const cancelMutation = useMutation({
     mutationFn: () => cancelProcessing(activeId as number),
     // 取消成功后不额外改本地状态：文档状态由后端写，轮询会把它带到终态，
     // 本地再猜一次只会出现"页面说已取消、库里还是 cancelling"的短暂矛盾。
-    onSuccess: invalidateDocuments,
+    onSuccess: () => {
+      notify('已提交取消请求', 'info')
+      invalidateDocuments()
+    },
+    onError: (error) => notify(`取消处理失败：${describeError(error)}`, 'error'),
   })
   // 重建向量：只重算向量，不重切分块。受理后文档立刻变"待向量化"，
   // 之后的进展靠轮询带回来，这里不猜状态。
   const embedMutation = useMutation({
     mutationFn: () => embedDocument(activeId as number),
     onSuccess: () => {
-      setBackfillNotice(null)
+      notify('已提交向量重建请求', 'info')
       invalidateDocuments()
     },
+    onError: (error) => notify(`提交向量重建失败：${describeError(error)}`, 'error'),
   })
   // 批量补齐：配置好模型后，历史上那些 skipped / 旧模型算过的文档需要一个入口。
   // 返回 remaining，让人知道要不要再点一次。
   const backfillMutation = useMutation({
     mutationFn: () => backfillEmbeddings(),
     onSuccess: (res) => {
-      setBackfillNotice(
+      notify(
         `已排队 ${res.enqueued} 篇，跳过 ${res.skipped} 篇（已在排队）` +
           (res.remaining > 0 ? `，还剩 ${res.remaining} 篇待补齐，可再点一次。` : '，没有剩余待补齐的文档。'),
+        'info',
       )
       invalidateDocuments()
     },
+    onError: (error) => notify(`补齐向量失败：${describeError(error)}`, 'error'),
   })
 
   const startUpload = () => {
+    uploadMutation.reset()
     setUploadOpen(true)
     setComposerOpen(false)
   }
@@ -226,11 +239,6 @@ export function KnowledgePage() {
     setSelectedId(id)
   }
 
-  const actionError =
-    reindexMutation.error ??
-    cancelMutation.error ??
-    embedMutation.error ??
-    backfillMutation.error
   // 有筛选条件时的空结果与"一条文档都没有"是两种状态，文案要分开。
   const isFiltered = filters.collection !== '' || filters.tag !== '' || filters.status !== ''
 
@@ -250,6 +258,7 @@ export function KnowledgePage() {
               variant="spotlight"
               size="sm"
               onClick={() => {
+                noteMutation.reset()
                 setComposerOpen(true)
                 setUploadOpen(false)
               }}
@@ -303,13 +312,6 @@ export function KnowledgePage() {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {uploadMutation.error ? (
-            <InlineError title="文件导入失败" description={describeError(uploadMutation.error)} />
-          ) : null}
-          {noteMutation.error ? (
-            <InlineError title="笔记保存失败" description={describeError(noteMutation.error)} />
-          ) : null}
-          {actionError ? <InlineError title="操作失败" description={describeError(actionError)} /> : null}
           <section aria-label="文档列表">
             {listQuery.isPending ? (
               <ListSkeleton />
@@ -337,24 +339,6 @@ export function KnowledgePage() {
       </aside>
 
       <main className="relative min-w-0 flex-1 overflow-hidden">
-        {importNotice || backfillNotice ? (
-          <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center px-4">
-            <Toast
-              className="pointer-events-auto relative top-auto left-auto max-w-xl -translate-x-0"
-              message={
-                importNotice
-                  ? importNotice.existed
-                    ? `内容与已有文档一致，已复用《${importNotice.title}》，没有重复入库。`
-                    : `已受理《${importNotice.title}》，正在后台解析。`
-                  : backfillNotice ?? ''
-              }
-              onClose={() => {
-                setImportNotice(null)
-                setBackfillNotice(null)
-              }}
-            />
-          </div>
-        ) : null}
         <div className="h-full overflow-y-auto">
         <div className="mx-auto max-w-4xl p-4 sm:p-6">
           {activeId !== null ? (
@@ -399,6 +383,7 @@ export function KnowledgePage() {
           setPendingFile(null)
         }}
       >
+        {uploadMutation.error ? <Alert title="文件导入失败" className="mb-3">{describeError(uploadMutation.error)}</Alert> : null}
         <UploadComposer
           file={pendingFile}
           saving={uploadMutation.isPending}
@@ -416,6 +401,7 @@ export function KnowledgePage() {
       </Modal>
 
       <Drawer open={composerOpen} title="新建笔记" onClose={() => setComposerOpen(false)}>
+        {noteMutation.error ? <Alert title="笔记保存失败" className="mb-3">{describeError(noteMutation.error)}</Alert> : null}
         <NoteComposer
           saving={noteMutation.isPending}
           onCancel={() => setComposerOpen(false)}
@@ -444,16 +430,6 @@ export function KnowledgePage() {
           </div>
         </div>
       ) : null}
-    </div>
-  )
-}
-
-function InlineError({ title, description }: { title: string; description: string }) {
-  return (
-    // role=alert：失败是异步出现的，屏幕阅读器需要主动播报。
-    <div role="alert" className="border-destructive/40 bg-destructive/5 rounded-lg border px-3 py-2">
-      <p className="text-sm font-medium">{title}</p>
-      <p className="text-muted-foreground text-xs break-words">{description}</p>
     </div>
   )
 }
