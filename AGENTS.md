@@ -177,6 +177,7 @@ agent  → 各模块 service（受控读写）      worker → 各模块 service
 
 - 成功 `code=OK`，HTTP 200/201；异步受理用 202。
 - 失败 `code` 取预定义错误码，HTTP 状态码与语义一致。
+- `message` 面向使用者：已知失败说明原因和下一步，用稳定的 `code` 驱动前端逻辑。`INTERNAL` 固定返回通用中文提示；开发环境也不向客户端返回 panic 或底层异常，凭 `request_id` 查服务端日志。
 - 预定义错误集中在 `internal/httpx/errors.go`，新增错误码必须加在这里。
 - `*httpx.Error` 是模板：`WithMessage` / `Wrap` **必须返回副本**，不得修改包级变量。
 - `request_id` 由中间件写入三处：`gin.Context`、标准库 `context`、响应头，缺一不可。

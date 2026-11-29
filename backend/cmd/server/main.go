@@ -74,12 +74,12 @@ func workerIDFromProcess() string {
 // 最终状态码与耗时。若 Recovery 在外层，Handler panic 会沿着调用栈直接跳过
 // Logger 的后续代码，导致这次失败请求没有访问日志；把 Recovery 放进 Logger
 // 内层，它先接住 panic 并写完 500，Logger 的 c.Next() 就能正常返回并记录日志。
-func newEngine(log *zap.Logger, isDev bool) *gin.Engine {
+func newEngine(log *zap.Logger) *gin.Engine {
 	engine := gin.New()
 	engine.Use(
 		middleware.RequestID(),
 		middleware.Logger(log),
-		middleware.Recovery(log, isDev),
+		middleware.Recovery(log),
 	)
 	return engine
 }
@@ -643,7 +643,7 @@ func run() error {
 		}
 	}()
 
-	engine := newEngine(log, cfg.IsDev())
+	engine := newEngine(log)
 	router.Register(engine, router.Deps{
 		Health:         health,
 		System:         system,

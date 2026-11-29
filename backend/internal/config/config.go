@@ -277,7 +277,7 @@ func (c RabbitConfig) URL() string {
 	return u.String()
 }
 
-// IsDev 用于在开发环境输出更详细的错误信息。
+// IsDev 表示开发模式，用于本地环境的配置判断。
 func (c *Config) IsDev() bool { return c.App.Env == "dev" }
 
 // Load 读取 .env（存在才读）与环境变量并校验。

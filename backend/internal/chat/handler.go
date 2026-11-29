@@ -52,7 +52,7 @@ func (h *Handler) Ask(c *gin.Context) {
 	}
 	var req askRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("question is required"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请输入问题后再发送"))
 		return
 	}
 
@@ -177,8 +177,10 @@ func (w *sseWriter) ensureStarted() {
 // 执行期错误在 service 里已经通过 Error 事件给出，不走这里。
 func mapAskError(err error) error {
 	switch {
-	case errors.Is(err, ErrEmptyQuestion), errors.Is(err, ErrQuestionTooLong):
-		return httpx.ErrInvalidArgument.WithMessage("%s", err.Error())
+	case errors.Is(err, ErrEmptyQuestion):
+		return httpx.ErrInvalidArgument.WithMessage("请输入问题后再发送")
+	case errors.Is(err, ErrQuestionTooLong):
+		return httpx.ErrInvalidArgument.WithMessage("问题最多 %d 字，请缩短或拆成多条消息", maxQuestionRunes)
 	case errors.Is(err, ErrApprovalPending):
 		return httpx.ErrConflict.WithMessage("当前会话有待审批操作，请先处理审批")
 	case errors.Is(err, ErrConversationNotFound):

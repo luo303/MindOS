@@ -27,7 +27,7 @@ func TestPanicRequestStillWritesAccessLog(t *testing.T) {
 
 	core, recorded := observer.New(zapcore.DebugLevel)
 	log := zap.New(core)
-	engine := newEngine(log, false)
+	engine := newEngine(log)
 	engine.GET("/panic", func(*gin.Context) {
 		panic("test panic")
 	})
@@ -67,6 +67,9 @@ func TestPanicRequestStillWritesAccessLog(t *testing.T) {
 	if got := panicLogs[0].ContextMap()["request_id"]; got != requestID {
 		t.Fatalf("panic log request_id = %v, want %s", got, requestID)
 	}
+	if got := panicLogs[0].ContextMap()["panic"]; got != "test panic" {
+		t.Fatalf("panic reason missing in log: %v", got)
+	}
 
 	var envelope httpx.Envelope
 	if err := json.Unmarshal(recorder.Body.Bytes(), &envelope); err != nil {
@@ -74,6 +77,9 @@ func TestPanicRequestStillWritesAccessLog(t *testing.T) {
 	}
 	if envelope.Code != httpx.ErrInternal.Code {
 		t.Fatalf("response code = %q, want %q", envelope.Code, httpx.ErrInternal.Code)
+	}
+	if envelope.Message != httpx.ErrInternal.Message {
+		t.Fatalf("response should only display a public message: %q", envelope.Message)
 	}
 	if envelope.RequestID != requestID {
 		t.Fatalf("response request_id = %q, want %q", envelope.RequestID, requestID)

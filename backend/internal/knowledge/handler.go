@@ -148,7 +148,7 @@ func (h *Handler) CreateFile(c *gin.Context) {
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
 		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage(
-			`multipart field "file" is required`))
+			"请选择要上传的文件"))
 		return
 	}
 	f, err := fileHeader.Open()
@@ -184,7 +184,7 @@ func (h *Handler) CreateNote(c *gin.Context) {
 	var req createNoteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage(
-			`request body must be JSON: {"title":"...","content":"..."}`))
+			"笔记格式不正确，请填写标题和内容后重试"))
 		return
 	}
 
@@ -244,7 +244,7 @@ func (h *Handler) Update(c *gin.Context) {
 	var req updateDocumentRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage(
-			`request body must be JSON with any of "title", "collection", "tags"`))
+			"文档修改内容格式不正确，请检查标题、分类和标签"))
 		return
 	}
 
@@ -404,7 +404,7 @@ func (h *Handler) EmbedBackfill(c *gin.Context) {
 	var req backfillRequest
 	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
 		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage(
-			`request body must be JSON such as {"limit":50}, or empty`))
+			"批量向量化参数格式不正确，请检查处理数量后重试"))
 		return
 	}
 	res, err := h.svc.StartEmbedBackfill(c.Request.Context(), p.UserID, req.Limit)
@@ -555,7 +555,7 @@ func parseID(raw string) (int64, error) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 {
 		return 0, httpx.ErrInvalidArgument.WithMessage(
-			"document id must be a positive integer, got %q", raw)
+			"文档编号不合法，请返回文档列表重试")
 	}
 	return id, nil
 }
@@ -582,7 +582,7 @@ func parseIntQuery(c *gin.Context, key string) (int, error) {
 	v, convErr := strconv.Atoi(raw)
 	if convErr != nil {
 		return 0, httpx.ErrInvalidArgument.WithMessage(
-			"%s must be an integer, got %q", key, raw)
+			"分页参数 %s 必须是整数", key)
 	}
 	return v, nil
 }
@@ -600,7 +600,7 @@ func parseFilter(c *gin.Context) (DocumentFilter, error) {
 	if v := strings.TrimSpace(c.Query("status")); v != "" {
 		if !isKnownStatus(v) {
 			return DocumentFilter{}, httpx.ErrInvalidArgument.WithMessage(
-				"status must be one of pending, parsing, indexing, ready, failed, cancelling; got %q", v)
+				"文档状态筛选无效，请重新选择状态")
 		}
 		filter.Status = &v
 	}
@@ -636,32 +636,32 @@ func splitCSV(raw string) []string {
 func mapError(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return httpx.ErrNotFound.WithMessage("document not found")
+		return httpx.ErrNotFound.WithMessage("文档不存在，请刷新文档列表")
 	case errors.Is(err, ErrDuplicate):
-		return httpx.ErrConflict.WithMessage("a document with identical content already exists")
+		return httpx.ErrConflict.WithMessage("已存在内容相同的文档，无需重复上传")
 	case errors.Is(err, ErrSourceMissing):
 		return httpx.ErrConflict.WithMessage(
-			"original content of this document is missing, reindex is not possible")
+			"文档原文已丢失，无法重新索引。请重新导入原始文件")
 	case errors.Is(err, ErrStorageUnavailable):
 		// 外部依赖暂时不可用：503 让调用方知道"过一会儿再试"，而不是当成代码 bug。
-		return httpx.ErrServiceUnavailable.WithMessage("document storage is temporarily unavailable")
+		return httpx.ErrServiceUnavailable.WithMessage("暂时无法访问文档存储，请稍后重试").Wrap(err)
 	case errors.Is(err, ErrNoProcessing):
 		// 没有处理可取消不是参数错误：文档存在，只是当前没在跑。
-		return httpx.ErrConflict.WithMessage("no processing in progress for this document")
+		return httpx.ErrConflict.WithMessage("此文档没有正在处理的任务，无需取消")
 	case errors.Is(err, ErrReindexRunning):
 		// 不是"参数错"，是"同一动作已经在进行中"——409 比 400 更准确。
-		return httpx.ErrConflict.WithMessage("reindex for this document is already running")
+		return httpx.ErrConflict.WithMessage("此文档正在重新索引，请等待当前任务完成")
 	case errors.Is(err, ErrEmbedRunning):
-		return httpx.ErrConflict.WithMessage("embedding for this document is already running")
+		return httpx.ErrConflict.WithMessage("此文档正在生成向量，请等待当前任务完成")
 	case errors.Is(err, ErrNotReady):
 		// 文档还在 pending/indexing：现在没有分块可以向量化，等它处理完。
-		return httpx.ErrConflict.WithMessage("%s", err.Error())
+		return httpx.ErrConflict.WithMessage("文档还未处理完成，请等待就绪后再生成向量")
 	case errors.Is(err, ErrNoChunks):
-		return httpx.ErrConflict.WithMessage("document has no chunks to embed")
+		return httpx.ErrConflict.WithMessage("文档没有可生成向量的内容，请检查原文后重新索引")
 	case errors.Is(err, ErrEmbeddingNotConfigured):
 		// 能力缺失而不是请求错：503 让前端据此引导用户去配置，而不是报"参数非法"。
 		return httpx.ErrModelNotConfigured.WithMessage(
-			"embedding model is not configured; set EMBEDDING_API_BASE, EMBEDDING_API_KEY and EMBEDDING_MODEL")
+			"尚未配置向量模型，请在 .env 中补齐 EMBEDDING_API_BASE、EMBEDDING_API_KEY 和 EMBEDDING_MODEL 后重启服务")
 	case errors.Is(err, ErrEmbeddingAuth),
 		errors.Is(err, ErrEmbeddingBadRequest),
 		errors.Is(err, ErrEmbeddingDimensionMismatch),
@@ -670,16 +670,17 @@ func mapError(err error) error {
 		return httpx.ErrUpstreamFailed.WithMessage("%s", err.Error())
 	case errors.Is(err, ErrUnsupportedType):
 		return httpx.ErrUnsupportedMediaType.WithMessage(
-			"only Markdown (.md, .markdown) and plain text (.txt) files are supported")
+			"仅支持 Markdown（.md、.markdown）和纯文本（.txt），请转换后上传")
 	case errors.Is(err, ErrTooLarge):
-		return httpx.ErrPayloadTooLarge.WithMessage("document exceeds the configured upload limit")
+		return httpx.ErrPayloadTooLarge.WithMessage("文档超出上传大小限制，请拆分后上传")
 	case errors.Is(err, ErrEmptyDocument):
-		return httpx.ErrInvalidArgument.WithMessage("document content must not be empty")
+		return httpx.ErrInvalidArgument.WithMessage("文档内容不能为空，请添加内容后重试")
 	case errors.Is(err, ErrNotUTF8):
-		return httpx.ErrInvalidArgument.WithMessage("document must be UTF-8 encoded text")
+		return httpx.ErrInvalidArgument.WithMessage("请将文件另存为 UTF-8 编码后重新上传")
 	case errors.Is(err, ErrInvalidMetadata):
-		// 原始 err 里带着具体是哪个字段、哪个值不合法，这里只保留那份说明。
-		return httpx.ErrInvalidArgument.WithMessage("%s", err.Error())
+		return httpx.ErrInvalidArgument.WithMessage(
+			"请检查文档信息：标题不能为空，分类最多 %d 字，每篇最多 %d 个标签，每个标签最多 %d 字且不能含英文逗号",
+			maxCollectionRunes, maxTagsPerDocument, maxTagRunes)
 	default:
 		return err
 	}

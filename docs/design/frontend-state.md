@@ -102,6 +102,8 @@ const generating = creating || liveTurn !== null
 
 ## 7. 错误可观测性
 
+普通 HTTP 错误统一返回 `code`、`message` 和 `request_id`。知识库、待办、会话和账号等已知业务失败给出中文说明和处理建议；未分类错误固定展示「系统暂时无法完成此操作，请稍后重试」，技术原因只留在服务端日志。状态码与业务码保持不变，页面无需再翻译。
+
 SSE `error` 事件：
 
 ```json

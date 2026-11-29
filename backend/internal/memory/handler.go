@@ -221,7 +221,7 @@ func (handler *Handler) run(c *gin.Context, fn func(context.Context, int64) erro
 	case errors.Is(err, ErrInvalid):
 		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("无效的记忆内容、范围或操作"))
 	case errors.Is(err, ErrNotFound):
-		httpx.Fail(c, httpx.ErrNotFound)
+		httpx.Fail(c, httpx.ErrNotFound.WithMessage("记忆或建议不存在，请刷新列表"))
 	case errors.Is(err, ErrConflict):
 		httpx.Fail(c, httpx.ErrConflict.WithMessage("记忆或建议状态已变化，请核对当前值"))
 	default:

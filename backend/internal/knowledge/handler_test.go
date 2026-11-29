@@ -356,12 +356,12 @@ func TestDetailAndChunksErrorBranches(t *testing.T) {
 	e, _, _ := newTestEngine(t, 1<<20)
 
 	// 非整数 id：参数错误，不是 404。
-	if rec, env := doJSON(t, e, http.MethodGet, "/api/v1/documents/abc", nil); rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400 (%s)", rec.Code, env.Code)
+	if rec, env := doJSON(t, e, http.MethodGet, "/api/v1/documents/abc", nil); rec.Code != http.StatusBadRequest || env.Code != "INVALID_ARGUMENT" || env.Message != "文档编号不合法，请返回文档列表重试" {
+		t.Fatalf("invalid document response: status=%d body=%+v", rec.Code, env)
 	}
 	// 不存在的 id：404。
-	if rec, env := doJSON(t, e, http.MethodGet, "/api/v1/documents/999", nil); rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 (%s)", rec.Code, env.Code)
+	if rec, env := doJSON(t, e, http.MethodGet, "/api/v1/documents/999", nil); rec.Code != http.StatusNotFound || env.Code != "NOT_FOUND" || env.Message != "文档不存在，请刷新文档列表" {
+		t.Fatalf("missing document response: status=%d body=%+v", rec.Code, env)
 	}
 	// 分块接口对不存在的文档同样 404。
 	if rec, env := doJSON(t, e, http.MethodGet, "/api/v1/documents/999/chunks", nil); rec.Code != http.StatusNotFound {

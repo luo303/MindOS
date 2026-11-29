@@ -76,7 +76,7 @@ func (h *Handler) Register(c *gin.Context) {
 	}
 	var req registerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("email and password are required"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请输入邮箱和密码"))
 		return
 	}
 	res, err := h.svc.Register(c.Request.Context(), RegisterInput{
@@ -100,7 +100,7 @@ func (h *Handler) Login(c *gin.Context) {
 	}
 	var req loginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("email and password are required"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请输入邮箱和密码"))
 		return
 	}
 	res, err := h.svc.Login(c.Request.Context(), LoginInput{
@@ -170,7 +170,7 @@ func (h *Handler) ChangePassword(c *gin.Context) {
 	}
 	var req changePasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("current_password and new_password are required"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请输入当前密码和新密码"))
 		return
 	}
 	if err := h.svc.ChangePassword(c.Request.Context(), p.UserID, p.SessionID, req.CurrentPassword, req.NewPassword); err != nil {
@@ -230,21 +230,21 @@ func viewOf(u *User) userView {
 func mapError(err error) error {
 	switch {
 	case errors.Is(err, ErrInvalidCredentials):
-		return httpx.ErrInvalidCredentials.WithMessage("邮箱或密码不正确")
+		return httpx.ErrInvalidCredentials
 	case errors.Is(err, ErrAccountLocked):
 		return httpx.ErrAccountLocked.WithMessage("连续失败次数过多，请 15 分钟后再试")
 	case errors.Is(err, ErrAccountDisabled):
-		return httpx.ErrAccountDisabled.WithMessage("该账号已被停用")
+		return httpx.ErrAccountDisabled
 	case errors.Is(err, ErrEmailTaken):
-		return httpx.ErrEmailTaken.WithMessage("这个邮箱已经注册过了")
+		return httpx.ErrEmailTaken
 	case errors.Is(err, ErrWeakPassword):
-		return httpx.ErrWeakPassword.WithMessage("%s", err.Error())
+		return httpx.ErrWeakPassword.WithMessage("密码须为 8 到 72 字节，且不能全是空格；中文等字符会占用多个字节")
 	case errors.Is(err, ErrInvalidEmail):
 		return httpx.ErrInvalidArgument.WithMessage("邮箱格式不正确")
 	case errors.Is(err, ErrRegistrationClosed):
-		return httpx.ErrRegistrationClosed.WithMessage("本部署未开放注册")
+		return httpx.ErrRegistrationClosed
 	case errors.Is(err, ErrPasswordMismatch):
-		return httpx.ErrPasswordMismatch.WithMessage("当前密码不正确")
+		return httpx.ErrPasswordMismatch
 	case errors.Is(err, ErrSessionInvalid), errors.Is(err, ErrUserNotFound):
 		// 会话指向的账号被删了，等价于"登录态失效"。
 		return httpx.ErrAuthRequired.WithMessage("登录已失效，请重新登录")

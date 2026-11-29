@@ -95,22 +95,26 @@ func Accepted(c *gin.Context, data any) {
 // 【流程】
 //  1. 用 errors.As 判断 err 链上是否含 *Error，取第一个匹配的；
 //  2. 取不到说明是"未分类的意外错误"（比如数据库连接失败），
-//     统一兜底成 500，并把原始 err 塞进 cause —— 对外只说 internal server error；
+//     统一兜底成 500，对外只展示通用提示；
 //  3. 用 AbortWithStatusJSON 写响应，它会同时把 gin 的 handler 链标记为"已中止"，
 //     后续中间件不会再继续处理。
 //
-// 【安全要点】appErr.Message 会原样返回给客户端，所以预定义错误的 Message 必须是人话；
-// 真正的内部原因只存在于 cause 里，靠日志记录，绝不进响应体。
+// 【安全要点】INTERNAL 固定使用通用提示，其他错误的 Message 必须是明确可公开的内容；
+// 真正的内部原因只进日志，不进响应体。
 func Fail(c *gin.Context, err error) {
 	var appErr *Error
 	if !errors.As(err, &appErr) {
-		appErr = ErrInternal.Wrap(err)
+		appErr = ErrInternal
 	}
 	// 访问日志需要真实原因；响应体仍只返回 appErr.Message。
 	_ = c.Error(err)
+	message := appErr.Message
+	if appErr.Code == ErrInternal.Code {
+		message = ErrInternal.Message
+	}
 	c.AbortWithStatusJSON(appErr.HTTPStatus, Envelope{
 		Code:      appErr.Code,
-		Message:   appErr.Message,
+		Message:   message,
 		RequestID: RequestID(c),
 	})
 }

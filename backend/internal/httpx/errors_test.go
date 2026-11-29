@@ -29,11 +29,12 @@ func TestWrapKeepsCodeAndCause(t *testing.T) {
 
 // TestWithMessage 验证基于模板生成新错误。
 func TestWithMessage(t *testing.T) {
+	defaultMessage := ErrNotFound.Message
 	err := ErrNotFound.WithMessage("order %s not found", "GF2026")
 	if got, want := err.Message, "order GF2026 not found"; got != want {
 		t.Fatalf("message = %q, want %q", got, want)
 	}
-	if ErrNotFound.Message != "resource not found" {
+	if ErrNotFound.Message != defaultMessage {
 		t.Fatal("shared ErrNotFound was mutated")
 	}
 }

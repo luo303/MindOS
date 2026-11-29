@@ -23,7 +23,7 @@ func (h *Handler) CreateConversation(c *gin.Context) {
 	var req createConversationRequest
 	// 标题可以完全省略，所以不用 binding:"required"。
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("invalid body"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("会话信息格式不正确，请检查后重试"))
 		return
 	}
 	conv, err := h.svc.CreateConversation(c.Request.Context(), p.UserID, req.Title)
@@ -117,16 +117,16 @@ func (h *Handler) DecideApproval(c *gin.Context) {
 	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("invalid approval id"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("审批编号不合法，请刷新审批列表"))
 		return
 	}
 	var req approvalDecisionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("decision is required"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请选择批准或拒绝"))
 		return
 	}
 	if req.Decision != "approve" && req.Decision != "reject" {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("decision must be approve or reject"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请选择批准或拒绝"))
 		return
 	}
 	writer := &sseWriter{c: c}
@@ -176,7 +176,7 @@ func (h *Handler) PostMessage(c *gin.Context) {
 	}
 	var req askRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("question is required"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请输入问题后再发送"))
 		return
 	}
 
@@ -199,7 +199,7 @@ func (h *Handler) PostMessage(c *gin.Context) {
 func conversationID(c *gin.Context) (int64, bool) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("invalid conversation id"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("会话编号不合法，请重新选择会话"))
 		return 0, false
 	}
 	return id, true

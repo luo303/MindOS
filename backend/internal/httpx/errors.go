@@ -142,41 +142,42 @@ func (e *Error) Wrap(cause error) *Error {
 // 没有任何代码写这些字段。一旦有人直接写 ErrNotFound.Message = "xxx"，
 // 就会同时污染所有请求 —— 这是 AGENTS.md 里禁止的行为。
 var (
-	ErrInternal             = &Error{Code: "INTERNAL", Message: "internal server error", HTTPStatus: http.StatusInternalServerError}
-	ErrInvalidArgument      = &Error{Code: "INVALID_ARGUMENT", Message: "invalid argument", HTTPStatus: http.StatusBadRequest}
-	ErrUnauthorized         = &Error{Code: "UNAUTHORIZED", Message: "unauthorized", HTTPStatus: http.StatusUnauthorized}
-	ErrForbidden            = &Error{Code: "FORBIDDEN", Message: "forbidden", HTTPStatus: http.StatusForbidden}
-	ErrNotFound             = &Error{Code: "NOT_FOUND", Message: "resource not found", HTTPStatus: http.StatusNotFound}
-	ErrConflict             = &Error{Code: "CONFLICT", Message: "resource conflict", HTTPStatus: http.StatusConflict}
-	ErrPayloadTooLarge      = &Error{Code: "PAYLOAD_TOO_LARGE", Message: "payload too large", HTTPStatus: http.StatusRequestEntityTooLarge}
-	ErrUnsupportedMediaType = &Error{Code: "UNSUPPORTED_MEDIA_TYPE", Message: "unsupported media type", HTTPStatus: http.StatusUnsupportedMediaType}
-	ErrServiceUnavailable   = &Error{Code: "SERVICE_UNAVAILABLE", Message: "service unavailable", HTTPStatus: http.StatusServiceUnavailable}
+	ErrInternal             = &Error{Code: "INTERNAL", Message: "系统暂时无法完成此操作，请稍后重试", HTTPStatus: http.StatusInternalServerError}
+	ErrInvalidArgument      = &Error{Code: "INVALID_ARGUMENT", Message: "提交的信息有误，请检查后重试", HTTPStatus: http.StatusBadRequest}
+	ErrUnauthorized         = &Error{Code: "UNAUTHORIZED", Message: "请重新登录后再试", HTTPStatus: http.StatusUnauthorized}
+	ErrForbidden            = &Error{Code: "FORBIDDEN", Message: "你没有权限执行此操作", HTTPStatus: http.StatusForbidden}
+	ErrNotFound             = &Error{Code: "NOT_FOUND", Message: "找不到该内容，请刷新页面后重试", HTTPStatus: http.StatusNotFound}
+	ErrMethodNotAllowed     = &Error{Code: "METHOD_NOT_ALLOWED", Message: "此地址不支持该操作，请返回页面重试", HTTPStatus: http.StatusMethodNotAllowed}
+	ErrConflict             = &Error{Code: "CONFLICT", Message: "当前状态不允许此操作，请刷新页面确认后再试", HTTPStatus: http.StatusConflict}
+	ErrPayloadTooLarge      = &Error{Code: "PAYLOAD_TOO_LARGE", Message: "提交的内容超出大小限制，请缩减后重试", HTTPStatus: http.StatusRequestEntityTooLarge}
+	ErrUnsupportedMediaType = &Error{Code: "UNSUPPORTED_MEDIA_TYPE", Message: "不支持此文件或内容格式，请更换格式后重试", HTTPStatus: http.StatusUnsupportedMediaType}
+	ErrServiceUnavailable   = &Error{Code: "SERVICE_UNAVAILABLE", Message: "服务暂时不可用，请稍后重试", HTTPStatus: http.StatusServiceUnavailable}
 	// ErrModelNotConfigured 表示能力缺失而不是故障：向量模型三个配置项全空，
 	// 或库里一条对话模型配置都没有。
 	// 用 503 而不是 400——请求本身没问题，是这台机器还没配好。
-	ErrModelNotConfigured = &Error{Code: "MODEL_NOT_CONFIGURED", Message: "model is not configured", HTTPStatus: http.StatusServiceUnavailable}
+	ErrModelNotConfigured = &Error{Code: "MODEL_NOT_CONFIGURED", Message: "还未配置所需的模型，请先完成模型配置", HTTPStatus: http.StatusServiceUnavailable}
 	// ErrEmbeddingNotConfigured 表示向量模型没配。
 	//
 	// 问答不因此退化成纯全文检索：中文全文在 simple 配置下基本召回不了东西，
 	// 退化只会给用户"能答但不准"的假象，比直接说"还不能用"更糟。
-	ErrEmbeddingNotConfigured = &Error{Code: "EMBEDDING_NOT_CONFIGURED", Message: "embedding model is not configured", HTTPStatus: http.StatusServiceUnavailable}
+	ErrEmbeddingNotConfigured = &Error{Code: "EMBEDDING_NOT_CONFIGURED", Message: "还未配置向量模型，请完成配置后重试", HTTPStatus: http.StatusServiceUnavailable}
 	// ErrModelNotSelected 表示有多条对话模型配置，但没有任何一条被设为默认，
 	// 请求也没指定用哪条。
 	// 用 400 而不是 503：服务是好的，缺的是"用哪个"这个参数。
-	ErrModelNotSelected = &Error{Code: "MODEL_NOT_SELECTED", Message: "multiple chat models exist, none is the default", HTTPStatus: http.StatusBadRequest}
+	ErrModelNotSelected = &Error{Code: "MODEL_NOT_SELECTED", Message: "请选择本次使用的模型，或在设置中指定默认模型", HTTPStatus: http.StatusBadRequest}
 	// ErrChatModelNotFound 表示指定的对话模型配置不存在。
-	ErrChatModelNotFound = &Error{Code: "CHAT_MODEL_NOT_FOUND", Message: "chat model does not exist", HTTPStatus: http.StatusNotFound}
+	ErrChatModelNotFound = &Error{Code: "CHAT_MODEL_NOT_FOUND", Message: "模型配置不存在，请刷新模型列表后重新选择", HTTPStatus: http.StatusNotFound}
 	// ErrChatModelNameConflict 表示配置重名。
-	ErrChatModelNameConflict = &Error{Code: "MODEL_NAME_CONFLICT", Message: "a chat model with this name already exists", HTTPStatus: http.StatusConflict}
+	ErrChatModelNameConflict = &Error{Code: "MODEL_NAME_CONFLICT", Message: "已有同名的模型配置，请换个名称", HTTPStatus: http.StatusConflict}
 	// ErrMasterKeyMismatch 表示已存的 API Key 解不开（主密钥换了、文件被删）。
 	//
 	// 用 500 而不是 401：这不是"用户没权限"，是这台机器上的加密材料对不上，
 	// 只能重新填一次 Key，或者把备份的主密钥放回去。
-	ErrMasterKeyMismatch = &Error{Code: "MASTER_KEY_MISMATCH", Message: "stored credential cannot be decrypted; please re-enter the API key", HTTPStatus: http.StatusInternalServerError}
+	ErrMasterKeyMismatch = &Error{Code: "MASTER_KEY_MISMATCH", Message: "无法读取已保存的 API Key，请在设置中重新填写", HTTPStatus: http.StatusInternalServerError}
 	// ErrUpstreamFailed 表示外部模型服务返回了失败（凭据错、参数错、限流、超时）。
 	// 用 502：错误发生在我们之外，客户端重试可能有用也可能没用，
 	// 具体原因在 message 里，code 不再细分——细分留给任务表里的 error_code。
-	ErrUpstreamFailed = &Error{Code: "UPSTREAM_FAILED", Message: "upstream model service failed", HTTPStatus: http.StatusBadGateway}
+	ErrUpstreamFailed = &Error{Code: "UPSTREAM_FAILED", Message: "模型服务暂时无法完成请求，请稍后重试", HTTPStatus: http.StatusBadGateway}
 
 	// —— 账号与登录态 ——
 	//
@@ -184,25 +185,25 @@ var (
 	// 的处理完全不同（一个跳登录页，一个提示输入错误），共用一个码就分不开。
 	//
 	// ErrAuthRequired 表示没带 Cookie，或会话已过期/被撤销。
-	ErrAuthRequired = &Error{Code: "AUTH_REQUIRED", Message: "authentication required", HTTPStatus: http.StatusUnauthorized}
+	ErrAuthRequired = &Error{Code: "AUTH_REQUIRED", Message: "请登录后继续", HTTPStatus: http.StatusUnauthorized}
 	// ErrInvalidCredentials 表示邮箱或密码不对。
 	// 文案不区分"用户不存在"与"密码错"：区分开就等于提供账号枚举接口。
-	ErrInvalidCredentials = &Error{Code: "AUTH_INVALID_CREDENTIALS", Message: "invalid email or password", HTTPStatus: http.StatusUnauthorized}
+	ErrInvalidCredentials = &Error{Code: "AUTH_INVALID_CREDENTIALS", Message: "邮箱或密码不正确", HTTPStatus: http.StatusUnauthorized}
 	// ErrAccountLocked 表示连续失败触发了临时锁定。用 429 而不是 401：
 	// 凭据可能是对的，是"现在不许试"，客户端应看 Retry-After 而不是清空表单。
-	ErrAccountLocked = &Error{Code: "AUTH_ACCOUNT_LOCKED", Message: "too many failed attempts; try again later", HTTPStatus: http.StatusTooManyRequests}
+	ErrAccountLocked = &Error{Code: "AUTH_ACCOUNT_LOCKED", Message: "尝试次数过多，请稍后重试", HTTPStatus: http.StatusTooManyRequests}
 	// ErrAccountDisabled 表示账号被管理员停用。
-	ErrAccountDisabled = &Error{Code: "AUTH_ACCOUNT_DISABLED", Message: "this account is disabled", HTTPStatus: http.StatusForbidden}
+	ErrAccountDisabled = &Error{Code: "AUTH_ACCOUNT_DISABLED", Message: "账号已停用，请联系管理员", HTTPStatus: http.StatusForbidden}
 	// ErrEmailTaken 表示注册的邮箱已存在。
-	ErrEmailTaken = &Error{Code: "AUTH_EMAIL_TAKEN", Message: "this email is already registered", HTTPStatus: http.StatusConflict}
+	ErrEmailTaken = &Error{Code: "AUTH_EMAIL_TAKEN", Message: "这个邮箱已经注册过了，请直接登录或换一个邮箱", HTTPStatus: http.StatusConflict}
 	// ErrWeakPassword 表示长度不符合策略。
-	ErrWeakPassword = &Error{Code: "AUTH_WEAK_PASSWORD", Message: "password does not meet the length requirement", HTTPStatus: http.StatusBadRequest}
+	ErrWeakPassword = &Error{Code: "AUTH_WEAK_PASSWORD", Message: "密码不符合要求，请检查密码长度", HTTPStatus: http.StatusBadRequest}
 	// ErrRegistrationClosed 表示部署关闭了自助注册。
-	ErrRegistrationClosed = &Error{Code: "AUTH_REGISTRATION_CLOSED", Message: "self-service registration is disabled", HTTPStatus: http.StatusForbidden}
+	ErrRegistrationClosed = &Error{Code: "AUTH_REGISTRATION_CLOSED", Message: "当前未开放自助注册，请联系管理员", HTTPStatus: http.StatusForbidden}
 	// ErrPasswordMismatch 表示修改密码时旧密码不对。
-	ErrPasswordMismatch = &Error{Code: "AUTH_PASSWORD_MISMATCH", Message: "current password is incorrect", HTTPStatus: http.StatusBadRequest}
+	ErrPasswordMismatch = &Error{Code: "AUTH_PASSWORD_MISMATCH", Message: "当前密码不正确，请重新输入", HTTPStatus: http.StatusBadRequest}
 	// ErrOriginMismatch 表示跨站写请求被拒（CSRF 防护）。
-	ErrOriginMismatch = &Error{Code: "AUTH_ORIGIN_MISMATCH", Message: "cross-site request rejected", HTTPStatus: http.StatusForbidden}
+	ErrOriginMismatch = &Error{Code: "AUTH_ORIGIN_MISMATCH", Message: "请求来源未获授权，请从 MindOS 页面重试", HTTPStatus: http.StatusForbidden}
 )
 
 // IsCode 判断 err 链上是否有指定错误码的 *Error。

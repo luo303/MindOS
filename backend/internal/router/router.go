@@ -9,8 +9,6 @@
 package router
 
 import (
-	"net/http"
-
 	"github.com/gin-gonic/gin"
 
 	"github.com/luo303/mindos/backend/internal/auth"
@@ -66,19 +64,13 @@ func Register(e *gin.Engine, deps Deps) {
 
 	// 404：路由不存在时也返回统一格式，而不是 gin 默认的纯文本。
 	e.NoRoute(func(c *gin.Context) {
-		httpx.Abort(c, httpx.ErrNotFound.WithMessage(
-			"route %s %s not found", c.Request.Method, c.Request.URL.Path,
-		))
+		httpx.Abort(c, httpx.ErrNotFound)
 	})
 
 	// 405：路径存在但方法不对。需要显式打开 HandleMethodNotAllowed。
 	e.HandleMethodNotAllowed = true
 	e.NoMethod(func(c *gin.Context) {
-		httpx.Abort(c, &httpx.Error{
-			Code:       "METHOD_NOT_ALLOWED",
-			Message:    "method " + c.Request.Method + " not allowed",
-			HTTPStatus: http.StatusMethodNotAllowed,
-		})
+		httpx.Abort(c, httpx.ErrMethodNotAllowed)
 	})
 
 	// 业务路由统一挂在 /api/v1 下，方便以后做版本演进。

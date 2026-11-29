@@ -32,7 +32,7 @@ func (h *Handler) Create(c *gin.Context) {
 	}
 	var req createRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("title is required"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请填写待办标题，并检查截止时间格式"))
 		return
 	}
 	t, err := h.svc.Create(c.Request.Context(), p.UserID, CreateInput{
@@ -60,7 +60,7 @@ func (h *Handler) List(c *gin.Context) {
 	if raw := c.Query("due_before"); raw != "" {
 		parsed, err := time.Parse(time.RFC3339, raw)
 		if err != nil {
-			httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("invalid due_before"))
+			httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("截止时间筛选格式不正确，请重新选择日期"))
 			return
 		}
 		filter.DueBefore = &parsed
@@ -95,7 +95,7 @@ func (h *Handler) Update(c *gin.Context) {
 	}
 	var req updateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("invalid body"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("待办修改内容格式不正确，请检查后重试"))
 		return
 	}
 	t, svcErr := h.svc.Update(c.Request.Context(), p.UserID, id, UpdateInput{
@@ -125,7 +125,7 @@ func (h *Handler) BatchDelete(c *gin.Context) {
 	}
 	var req batchDeleteRequest
 	if err := c.ShouldBindJSON(&req); err != nil || len(req.IDs) == 0 {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("ids are required"))
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请选择要删除的待办"))
 		return
 	}
 	deleted, err := h.svc.DeleteMany(c.Request.Context(), p.UserID, req.IDs)
@@ -157,7 +157,7 @@ func (h *Handler) Delete(c *gin.Context) {
 func todoID(c *gin.Context) (int64, error) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		return 0, httpx.ErrInvalidArgument.WithMessage("invalid todo id")
+		return 0, httpx.ErrInvalidArgument.WithMessage("待办编号不合法，请返回待办列表重试")
 	}
 	return id, nil
 }
@@ -165,13 +165,21 @@ func todoID(c *gin.Context) (int64, error) {
 func mapError(err error) *httpx.Error {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		return httpx.ErrNotFound.WithMessage("todo not found")
-	case errors.Is(err, ErrNoIDs), errors.Is(err, ErrTooManyIDs):
-		return httpx.ErrInvalidArgument.WithMessage("%s", err.Error())
-	case errors.Is(err, ErrInvalidTitle), errors.Is(err, ErrTitleTooLong),
-		errors.Is(err, ErrDescriptionTooLong), errors.Is(err, ErrInvalidPriority),
-		errors.Is(err, ErrInvalidStatus):
-		return httpx.ErrInvalidArgument.WithMessage("%s", err.Error())
+		return httpx.ErrNotFound.WithMessage("待办不存在，请刷新待办列表")
+	case errors.Is(err, ErrNoIDs):
+		return httpx.ErrInvalidArgument.WithMessage("请选择要删除的待办")
+	case errors.Is(err, ErrTooManyIDs):
+		return httpx.ErrInvalidArgument.WithMessage("每次最多删除 %d 条待办，请分批操作", maxBatchDelete)
+	case errors.Is(err, ErrInvalidTitle):
+		return httpx.ErrInvalidArgument.WithMessage("请填写待办标题")
+	case errors.Is(err, ErrTitleTooLong):
+		return httpx.ErrInvalidArgument.WithMessage("待办标题最多 %d 字，请缩短后重试", maxTitleRunes)
+	case errors.Is(err, ErrDescriptionTooLong):
+		return httpx.ErrInvalidArgument.WithMessage("待办描述最多 %d 字，请缩短后重试", maxDescriptionRunes)
+	case errors.Is(err, ErrInvalidPriority):
+		return httpx.ErrInvalidArgument.WithMessage("请选择有效的待办优先级")
+	case errors.Is(err, ErrInvalidStatus):
+		return httpx.ErrInvalidArgument.WithMessage("请选择有效的待办状态")
 	default:
 		return httpx.ErrInternal.Wrap(err)
 	}

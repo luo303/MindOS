@@ -136,14 +136,14 @@ describe('设置页', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () =>
-        jsonResponse({ code: 'INTERNAL', message: 'internal server error', request_id: 'req-500' }, 500),
+        jsonResponse({ code: 'INTERNAL', message: '系统暂时无法完成此操作，请稍后重试', request_id: 'req-500' }, 500),
       ),
     )
 
     renderApp('/settings')
 
     // 三个请求拿到同一份错误体，三块卡片都会展示（不是只报第一块）
-    expect(await screen.findAllByText(/internal server error（request_id: req-500）/)).toHaveLength(3)
+    expect(await screen.findAllByText(/系统暂时无法完成此操作，请稍后重试（request_id: req-500）/)).toHaveLength(3)
   })
 
   it('重试会重新请求并恢复正常展示', async () => {
