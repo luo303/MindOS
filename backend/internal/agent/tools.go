@@ -82,47 +82,50 @@ func newSearchTool(retriever Retriever, ownerID int64, registry *Registry, maxRe
 		if err := budget.take(); err != nil {
 			return nil, err
 		}
-		query := strings.TrimSpace(in.Query)
-		if query == "" {
-			// 空查询直接拒掉，不要浪费一次向量化 + 两路 SQL。
-			return nil, errors.New("query is required")
-		}
-		limit := in.Limit
-		if limit <= 0 {
-			limit = 5
-		}
-		if limit > maxResults {
-			limit = maxResults
-		}
-		if limit > maxToolLimit {
-			limit = maxToolLimit
-		}
+		return searchKnowledge(ctx, in, retriever, ownerID, registry, maxResults, onHits)
+	}
+	return utils.InferTool("search_knowledge", "查当前用户的文档或笔记正文，用于回答内容或找出处。返回片段及引用编号 n；空数组仅表示本次未命中。", invoke)
+}
 
-		hits, err := retriever.Search(ctx, ownerID, query, limit)
-		if err != nil {
-			return nil, err
-		}
-		if len(hits) == 0 {
-			// 返回空数组而不是错误：检索为空是正常结果，
-			// 报错会让模型以为工具坏了，转而用编造的内容填坑。
-			return []searchOutput{}, nil
-		}
-
-		numbered := registry.Register(hits)
-		reportRetrieval(ctx, numbered, onHits)
-		out := make([]searchOutput, 0, len(numbered))
-		for _, item := range numbered {
-			out = append(out, searchOutput{
-				N:       item.N,
-				Title:   item.Title,
-				Section: item.Seq,
-				Content: truncateRunes(item.Content, snippetRunes),
-			})
-		}
-		return out, nil
+func searchKnowledge(ctx context.Context, in searchInput, retriever Retriever, ownerID int64, registry *Registry, maxResults int, onHits func([]Numbered)) ([]searchOutput, error) {
+	query := strings.TrimSpace(in.Query)
+	if query == "" {
+		// 空查询直接拒掉，不要浪费一次向量化 + 两路 SQL。
+		return nil, errors.New("query is required")
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 5
+	}
+	if limit > maxResults {
+		limit = maxResults
+	}
+	if limit > maxToolLimit {
+		limit = maxToolLimit
 	}
 
-	return utils.InferTool("search_knowledge", "查当前用户的文档或笔记正文，用于回答内容或找出处。返回片段及引用编号 n；空数组仅表示本次未命中。", invoke)
+	hits, err := retriever.Search(ctx, ownerID, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	if len(hits) == 0 {
+		// 返回空数组而不是错误：检索为空是正常结果，
+		// 报错会让模型以为工具坏了，转而用编造的内容填坑。
+		return []searchOutput{}, nil
+	}
+
+	numbered := registry.Register(hits)
+	reportRetrieval(ctx, numbered, onHits)
+	out := make([]searchOutput, 0, len(numbered))
+	for _, item := range numbered {
+		out = append(out, searchOutput{
+			N:       item.N,
+			Title:   item.Title,
+			Section: item.Seq,
+			Content: truncateRunes(item.Content, snippetRunes),
+		})
+	}
+	return out, nil
 }
 
 // truncateRunes 按码点截断，不按字节。

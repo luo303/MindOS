@@ -35,31 +35,35 @@ func newListTodosTool(svc *todo.Service, ownerID int64, budget *toolBudget) (too
 		if err := budget.take(); err != nil {
 			return nil, err
 		}
-		limit := in.Limit
-		if limit <= 0 {
-			limit = 10
-		}
-		if limit > 20 {
-			limit = 20
-		}
-		items, err := svc.List(ctx, ownerID, todo.Filter{Status: in.Status, Limit: limit})
-		if err != nil {
-			return nil, err
-		}
-		out := make([]todoOutput, 0, len(items))
-		for _, t := range items {
-			item := todoOutput{
-				ID: t.ID, Title: t.Title, Description: t.Description,
-				Status: t.Status, Priority: t.Priority, Source: t.Source,
-			}
-			if t.DueAt != nil {
-				item.DueAt = t.DueAt.Format(time.RFC3339)
-			}
-			out = append(out, item)
-		}
-		return out, nil
+		return listTodos(ctx, in, svc, ownerID)
 	}
 	return utils.InferTool("list_todos", "查看当前用户的待办，可按状态筛选，返回 ID 和进度。无标题搜索或分页；有限列表不代表全量。", invoke)
+}
+
+func listTodos(ctx context.Context, in listTodosInput, svc *todo.Service, ownerID int64) ([]todoOutput, error) {
+	limit := in.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	if limit > 20 {
+		limit = 20
+	}
+	items, err := svc.List(ctx, ownerID, todo.Filter{Status: in.Status, Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]todoOutput, 0, len(items))
+	for _, t := range items {
+		item := todoOutput{
+			ID: t.ID, Title: t.Title, Description: t.Description,
+			Status: t.Status, Priority: t.Priority, Source: t.Source,
+		}
+		if t.DueAt != nil {
+			item.DueAt = t.DueAt.Format(time.RFC3339)
+		}
+		out = append(out, item)
+	}
+	return out, nil
 }
 
 type createTodoInput struct {

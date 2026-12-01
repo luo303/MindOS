@@ -64,36 +64,39 @@ func newSQLTool(runner SQLRunner, tenantID int64, budget *toolBudget, audits *au
 		if err := budget.take(); err != nil {
 			return sqlOutput{}, err
 		}
-		query := strings.TrimSpace(in.SQL)
-		start := time.Now()
+		return queryKnowledge(ctx, in, runner, tenantID, audits)
+	}
+	return utils.InferTool("query_knowledge", sqlToolDescription, invoke)
+}
 
-		result, err := runner.Run(ctx, tenantID, query)
-		audit := SQLAudit{
-			Kind:      "sql",
-			Digest:    sqlDigest(query),
-			LatencyMS: time.Since(start).Milliseconds(),
-		}
-		if err != nil {
-			// 失败也留痕：模型可能反复写错，审计里要看得到它试了什么形状。
-			audit.Error = truncateRunes(err.Error(), 200)
-			audits.add(audit)
-			return sqlOutput{}, err
-		}
+func queryKnowledge(ctx context.Context, in sqlInput, runner SQLRunner, tenantID int64, audits *auditLog) (sqlOutput, error) {
+	query := strings.TrimSpace(in.SQL)
+	start := time.Now()
 
-		audit.RowCount = len(result.Rows)
-		audit.Truncated = result.Truncated
+	result, err := runner.Run(ctx, tenantID, query)
+	audit := SQLAudit{
+		Kind:      "sql",
+		Digest:    sqlDigest(query),
+		LatencyMS: time.Since(start).Milliseconds(),
+	}
+	if err != nil {
+		// 失败也留痕：模型可能反复写错，审计里要看得到它试了什么形状。
+		audit.Error = truncateRunes(err.Error(), 200)
 		audits.add(audit)
-
-		return sqlOutput{
-			Columns:   result.Columns,
-			Rows:      result.Rows,
-			RowCount:  len(result.Rows),
-			Truncated: result.Truncated,
-			LatencyMS: result.Latency.Milliseconds(),
-		}, nil
+		return sqlOutput{}, err
 	}
 
-	return utils.InferTool("query_knowledge", sqlToolDescription, invoke)
+	audit.RowCount = len(result.Rows)
+	audit.Truncated = result.Truncated
+	audits.add(audit)
+
+	return sqlOutput{
+		Columns:   result.Columns,
+		Rows:      result.Rows,
+		RowCount:  len(result.Rows),
+		Truncated: result.Truncated,
+		LatencyMS: result.Latency.Milliseconds(),
+	}, nil
 }
 
 // 编译期确认执行器满足工具依赖。

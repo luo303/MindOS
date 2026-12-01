@@ -58,28 +58,39 @@ func newMemoryTool(reader MemorySearch, owner int64, meta RunMeta, question stri
 			outcome = "budget"
 			return nil, err
 		}
-		input.Query = strings.TrimSpace(input.Query)
-		if (question == "" && input.Query == "") || utf8.RuneCountInString(input.Query) > MemoryQueryMaxRunes || input.Limit < 0 || input.Limit > MemorySearchMaxHits {
-			outcome = "invalid"
-			return nil, errors.New("invalid memory search parameters")
-		}
-		if input.Limit == 0 {
-			input.Limit = memorySearchDefaultHits
-		}
-		query := question
-		if query == "" {
-			query = input.Query
-		} else if input.Query != "" && !strings.Contains(query, input.Query) && utf8.RuneCountInString(query)+utf8.RuneCountInString(input.Query)+1 <= MemoryQueryMaxRunes {
-			query += " " + input.Query
-		}
-		hits, err := reader.SearchMemories(ctx, owner, meta.ConversationID, query, input.Limit)
+		hits, err := searchMemories(ctx, input, reader, owner, meta.ConversationID, question)
 		if err != nil {
 			outcome = "unavailable"
-			return nil, errors.New("memory search unavailable")
+			if errors.Is(err, errInvalidMemoryQuery) {
+				outcome = "invalid"
+			}
 		}
-		if len(hits) == 0 {
-			return []MemoryHit{}, nil
-		}
-		return hits, nil
+		return hits, err
 	})
+}
+
+var errInvalidMemoryQuery = errors.New("invalid memory search parameters")
+
+func searchMemories(ctx context.Context, input memorySearchInput, reader MemorySearch, owner, conversation int64, question string) ([]MemoryHit, error) {
+	input.Query = strings.TrimSpace(input.Query)
+	if (question == "" && input.Query == "") || utf8.RuneCountInString(input.Query) > MemoryQueryMaxRunes || input.Limit < 0 || input.Limit > MemorySearchMaxHits {
+		return nil, errInvalidMemoryQuery
+	}
+	if input.Limit == 0 {
+		input.Limit = memorySearchDefaultHits
+	}
+	query := question
+	if query == "" {
+		query = input.Query
+	} else if input.Query != "" && !strings.Contains(query, input.Query) && utf8.RuneCountInString(query)+utf8.RuneCountInString(input.Query)+1 <= MemoryQueryMaxRunes {
+		query += " " + input.Query
+	}
+	hits, err := reader.SearchMemories(ctx, owner, conversation, query, input.Limit)
+	if err != nil {
+		return nil, errors.New("memory search unavailable")
+	}
+	if len(hits) == 0 {
+		return []MemoryHit{}, nil
+	}
+	return hits, nil
 }
