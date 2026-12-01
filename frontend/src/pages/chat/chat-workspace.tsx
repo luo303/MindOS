@@ -3,7 +3,7 @@ import { Menu, MessageSquare, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
-import type { Approval, BatchDecision, Decision } from '@/api/approvals'
+import type { Approval, BatchDecision } from '@/api/approvals'
 import type { Conversation } from '@/api/conversations'
 import { describeError } from '@/api/errors'
 import type { ChatModel } from '@/api/types'
@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { MemoryPanel } from './memory-panel'
-import { ApprovalPanel } from './approval-panel'
 import { ApprovalBatchPanel } from './approval-batch'
 import { ChatComposer } from './chat-composer'
 import type { Turn } from './format'
@@ -46,7 +45,7 @@ type Props = {
   pendingBatch: Approval[] | null
   awaitingApproval: boolean
   decisionError: string
-  decide: (decision: Decision | BatchDecision[]) => void
+  decide: (decision: BatchDecision[]) => void
   submit: (value: string) => void
   stop: () => void
   startNewConversation: () => void
@@ -255,13 +254,6 @@ export function ChatWorkspace({
             <div className="mx-auto w-full max-w-3xl">
               {pendingBatch ? (
                 <ApprovalBatchPanel items={pendingBatch} deciding={generating} error={decisionError} onSubmit={decide} />
-              ) : pendingApproval ? (
-                <ApprovalPanel
-                  approval={pendingApproval}
-                  deciding={generating}
-                  error={decisionError}
-                  onDecision={decide}
-                />
               ) : (
                 <ChatComposer
                   onSubmit={submit}

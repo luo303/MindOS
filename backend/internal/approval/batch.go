@@ -3,14 +3,10 @@ package approval
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"gorm.io/gorm"
 )
-
-// ErrBatchRequired 阻断任何通过旧单项接口处理批次的尝试。
-var ErrBatchRequired = errors.New("approval requires batch decisions")
 
 // InTransaction 将审批服务绑定到宿主的短事务，不改变共享服务实例。
 func (service *Service) InTransaction(tx *gorm.DB) *Service {

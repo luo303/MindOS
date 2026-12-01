@@ -10,7 +10,6 @@ import (
 	"strings"
 	"unicode"
 
-	einoopenai "github.com/cloudwego/eino-ext/components/model/openai"
 	openai "github.com/meguminnnnnnnnn/go-openai"
 
 	"github.com/luo303/mindos/backend/internal/chatmodel"
@@ -40,11 +39,6 @@ func normalizeModelError(err error, apiKey string) error {
 
 // vendorErrorInfo 只读结构化 message。代理的 HTML、纯文本错误页和其他 JSON 字段都不回传。
 func vendorErrorInfo(err error) (status int, message string, ok bool) {
-	var wrapped *einoopenai.APIError
-	if errors.As(err, &wrapped) {
-		return wrapped.HTTPStatusCode, wrapped.Message, true
-	}
-
 	var reqErr *openai.RequestError
 	if errors.As(err, &reqErr) {
 		var response struct {

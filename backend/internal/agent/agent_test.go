@@ -3,15 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"reflect"
-	"strings"
 	"testing"
-	"time"
-
-	"github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/schema"
 )
 
 func TestRegistryAllocatesSequentialNumbers(t *testing.T) {
@@ -114,14 +106,7 @@ func TestSearchToolRegistersHits(t *testing.T) {
 	retriever := &fakeRetriever{hits: []Hit{{ChunkID: 7, Title: "文档", Seq: 3, Content: "正文"}}}
 	registry := NewRegistry()
 	var pushed []Numbered
-	searchTool, err := newSearchTool(retriever, 42, registry, 8, newToolBudget(3), func(items []Numbered) {
-		pushed = append(pushed, items...)
-	})
-	if err != nil {
-		t.Fatalf("newSearchTool: %v", err)
-	}
-
-	out, err := searchTool.InvokableRun(context.Background(), `{"query":"  Redis 集群 ","limit":5}`)
+	out, err := searchKnowledge(t.Context(), searchInput{Query: "  Redis 集群 ", Limit: 5}, retriever, 42, registry, 8, func(items []Numbered) { pushed = append(pushed, items...) })
 	if err != nil {
 		t.Fatalf("InvokableRun: %v", err)
 	}
@@ -143,10 +128,7 @@ func TestSearchToolRegistersHits(t *testing.T) {
 		t.Fatalf("onHits = %+v, want one numbered hit", pushed)
 	}
 
-	var parsed []searchOutput
-	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
-		t.Fatalf("tool output is not JSON: %v (%s)", err, out)
-	}
+	parsed := out
 	if len(parsed) != 1 || parsed[0].N != 1 {
 		t.Fatalf("parsed output = %+v", parsed)
 	}
@@ -157,11 +139,7 @@ func TestSearchToolRegistersHits(t *testing.T) {
 
 func TestSearchToolRejectsEmptyQuery(t *testing.T) {
 	retriever := &fakeRetriever{}
-	searchTool, err := newSearchTool(retriever, 42, NewRegistry(), 8, newToolBudget(3), nil)
-	if err != nil {
-		t.Fatalf("newSearchTool: %v", err)
-	}
-	if _, err := searchTool.InvokableRun(context.Background(), `{"query":"   "}`); err == nil {
+	if _, err := searchKnowledge(t.Context(), searchInput{Query: "   "}, retriever, 42, NewRegistry(), 8, nil); err == nil {
 		t.Fatal("empty query should fail")
 	}
 	// 空查询不该浪费一次向量化 + 两路 SQL。
@@ -170,249 +148,13 @@ func TestSearchToolRejectsEmptyQuery(t *testing.T) {
 	}
 }
 
-func TestSearchToolEnforcesCallLimit(t *testing.T) {
-	retriever := &fakeRetriever{}
-	searchTool, err := newSearchTool(retriever, 42, NewRegistry(), 8, newToolBudget(2), nil)
-	if err != nil {
-		t.Fatalf("newSearchTool: %v", err)
-	}
-	for i := 0; i < 2; i++ {
-		if _, err := searchTool.InvokableRun(context.Background(), `{"query":"q"}`); err != nil {
-			t.Fatalf("call %d: %v", i+1, err)
-		}
-	}
-	_, err = searchTool.InvokableRun(context.Background(), `{"query":"q"}`)
-	if !errors.Is(err, ErrToolCallLimit) {
-		t.Fatalf("third call err = %v, want ErrToolCallLimit", err)
-	}
-	// 超限之后不能再调检索：否则限流只是"报错但照样烧钱"。
-	if retriever.calls != 2 {
-		t.Errorf("retriever called %d times, want 2", retriever.calls)
-	}
-}
-
 func TestSearchToolEmptyResultIsNotAnError(t *testing.T) {
-	searchTool, err := newSearchTool(&fakeRetriever{}, 42, NewRegistry(), 8, newToolBudget(3), nil)
-	if err != nil {
-		t.Fatalf("newSearchTool: %v", err)
-	}
-	out, err := searchTool.InvokableRun(context.Background(), `{"query":"找不到"}`)
+	out, err := searchKnowledge(t.Context(), searchInput{Query: "找不到"}, &fakeRetriever{}, 42, NewRegistry(), 8, nil)
 	if err != nil {
 		t.Fatalf("empty result should not be an error: %v", err)
 	}
 	// 返回空数组而不是错误：报错会让模型以为工具坏了，转而编内容填空。
-	if strings.TrimSpace(out) != "[]" {
-		t.Errorf("output = %q, want []", out)
+	if raw, err := json.Marshal(out); err != nil || string(raw) != "[]" {
+		t.Errorf("output = %q, want []: %v", raw, err)
 	}
-}
-
-// fakeChatModel 是最小的 ChatModel 实现：固定回一句、可选 usage。
-//
-// 必须实现 WithTools——ChatModelAgent 在有工具时会做类型断言，
-// 少了它构造阶段就失败，测不到 Ask 的流程。
-type fakeChatModel struct {
-	reply string
-	usage *schema.TokenUsage
-	err   error
-}
-
-func (f *fakeChatModel) Generate(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	return &schema.Message{
-		Role:         schema.Assistant,
-		Content:      f.reply,
-		ResponseMeta: &schema.ResponseMeta{Usage: f.usage},
-	}, nil
-}
-
-func (f *fakeChatModel) Stream(_ context.Context, _ []*schema.Message, _ ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	if f.err != nil {
-		return nil, f.err
-	}
-	return schema.StreamReaderFromArray([]*schema.Message{{
-		Role:         schema.Assistant,
-		Content:      f.reply,
-		ResponseMeta: &schema.ResponseMeta{Usage: f.usage},
-	}}), nil
-}
-
-func (f *fakeChatModel) GetType() string          { return "fake" }
-func (f *fakeChatModel) IsCallbacksEnabled() bool { return false }
-func (f *fakeChatModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatModel, error) {
-	return f, nil
-}
-
-var _ model.ToolCallingChatModel = (*fakeChatModel)(nil)
-
-type searchCallingModel struct{ fakeChatModel }
-
-func (searchCallingModel) WithTools([]*schema.ToolInfo) (model.ToolCallingChatModel, error) {
-	return &searchCallingModel{}, nil
-}
-
-func (searchCallingModel) Stream(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	for _, message := range input {
-		if message.Role == schema.Tool {
-			return schema.StreamReaderFromArray([]*schema.Message{schema.AssistantMessage("找到资料", nil)}), nil
-		}
-	}
-	index := 0
-	return schema.StreamReaderFromArray([]*schema.Message{schema.AssistantMessage("", []schema.ToolCall{{
-		ID: "call-1", Index: &index, Type: "function",
-		Function: schema.FunctionCall{Name: "search_knowledge", Arguments: `{"query":"资料"}`},
-	}})}), nil
-}
-
-func TestAskOrdersToolProgressRetrievalAndAnswer(t *testing.T) {
-	var received []string
-	ctx := WithProgress(context.Background(), func(progress ToolProgress) error {
-		received = append(received, progress.Kind+":"+progress.Tool+":"+progress.CallID)
-		return nil
-	})
-	agent := New(&searchCallingModel{}, &fakeRetriever{hits: []Hit{{ChunkID: 1}}}, nil, nil, nil, nil,
-		42, NewRegistry(), 8, DefaultLimits(), func([]Numbered) { received = append(received, "retrieval") }, nil)
-	_, err := agent.Ask(ctx, []HistoryMessage{{Role: "user", Content: "找资料"}}, func(text string) error {
-		received = append(received, text)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"tool_started:search_knowledge:call-1", "retrieval", "tool_ended:search_knowledge:call-1", "找到资料"}
-	if !reflect.DeepEqual(received, want) {
-		t.Fatalf("received %q, want %q", received, want)
-	}
-}
-
-type gatedRetriever struct{ release <-chan struct{} }
-
-func (retriever gatedRetriever) Search(ctx context.Context, _ int64, _ string, _ int) ([]Hit, error) {
-	select {
-	case <-retriever.release:
-		return []Hit{{ChunkID: 1}}, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-func TestAskReportsStartBeforeSlowToolReturns(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	started := make(chan ToolProgress, 1)
-	ctx = WithProgress(ctx, func(progress ToolProgress) error {
-		if progress.Kind == "tool_started" {
-			started <- progress
-		}
-		return nil
-	})
-	release := make(chan struct{})
-	agent := New(&searchCallingModel{}, gatedRetriever{release: release}, nil, nil, nil, nil,
-		42, NewRegistry(), 8, DefaultLimits(), nil, nil)
-	finished := make(chan error, 1)
-	go func() {
-		_, err := agent.Ask(ctx, []HistoryMessage{{Role: "user", Content: "找资料"}}, nil)
-		finished <- err
-	}()
-	select {
-	case progress := <-started:
-		if progress.Tool != "search_knowledge" {
-			t.Fatalf("unexpected progress %+v", progress)
-		}
-	case <-ctx.Done():
-		t.Fatal("no tool-start event while search was still blocked")
-	}
-	close(release)
-	if err := <-finished; err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestAskCollectsAnswerAndUsage(t *testing.T) {
-	registry := NewRegistry()
-	// 预置一条片段：模拟"宿主已经做过预检索并把编号给了模型"。
-	registry.Register([]Hit{{ChunkID: 5, Title: "文档", Content: "正文"}})
-
-	bot := &fakeChatModel{
-		reply: "多端共享靠 WebSocket 推送 [1]。",
-		usage: &schema.TokenUsage{PromptTokens: 100, CompletionTokens: 20},
-	}
-	a := New(bot, &fakeRetriever{}, nil, nil, nil, nil, 42, registry, 8, DefaultLimits(), nil, nil)
-
-	var streamed strings.Builder
-	result, err := a.Ask(context.Background(), []HistoryMessage{{Role: "user", Content: "多端共享怎么做的"}}, func(delta string) error {
-		streamed.WriteString(delta)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("Ask: %v", err)
-	}
-	if result.Answer == "" {
-		t.Fatal("answer is empty")
-	}
-	if streamed.String() != result.Answer {
-		t.Errorf("onDelta received %q, answer is %q", streamed.String(), result.Answer)
-	}
-	if result.PromptTokens != 100 || result.CompletionTokens != 20 {
-		t.Errorf("usage = %d/%d", result.PromptTokens, result.CompletionTokens)
-	}
-	if len(result.Hits) != 1 || result.Hits[0].N != 1 {
-		t.Errorf("hits = %+v", result.Hits)
-	}
-}
-
-func TestAskPropagatesModelError(t *testing.T) {
-	bot := &fakeChatModel{err: errors.New("upstream exploded")}
-	a := New(bot, &fakeRetriever{}, nil, nil, nil, nil, 42, NewRegistry(), 8, DefaultLimits(), nil, nil)
-	if _, err := a.Ask(context.Background(), []HistoryMessage{{Role: "user", Content: "q"}}, nil); err == nil {
-		t.Fatal("model error should be returned")
-	}
-}
-
-func TestAskStopsWhenDeltaHandlerFails(t *testing.T) {
-	bot := &fakeChatModel{reply: "答案 [1]"}
-	a := New(bot, &fakeRetriever{}, nil, nil, nil, nil, 42, NewRegistry(), 8, DefaultLimits(), nil, nil)
-
-	wantErr := errors.New("client gone")
-	_, err := a.Ask(context.Background(), []HistoryMessage{{Role: "user", Content: "q"}}, func(string) error { return wantErr })
-	// 客户端断开时 onDelta 返回错误，Ask 必须立刻停下并把错误带出去，
-	// 否则会继续读到模型说完，白白烧掉剩下的 token。
-	if !errors.Is(err, wantErr) {
-		t.Fatalf("err = %v, want the handler error", err)
-	}
-}
-
-func TestAskReportsBudgetExceeded(t *testing.T) {
-	bot := &fakeChatModel{
-		reply: "答案",
-		usage: &schema.TokenUsage{PromptTokens: 40000, CompletionTokens: 30000},
-	}
-	limits := DefaultLimits()
-	limits.MaxTokens = 60000
-	a := New(bot, &fakeRetriever{}, nil, nil, nil, nil, 42, NewRegistry(), 8, limits, nil, nil)
-
-	if _, err := a.Ask(context.Background(), []HistoryMessage{{Role: "user", Content: "q"}}, nil); !errors.Is(err, ErrBudgetExceeded) {
-		t.Fatalf("err = %v, want ErrBudgetExceeded", err)
-	}
-}
-
-// 工具在 registry 里登记的编号与 agent 返回的 Hits 必须是同一批：
-// 否则 chat 层拼引用时会指向别的片段。
-func TestToolAndResultShareRegistry(t *testing.T) {
-	retriever := &fakeRetriever{hits: []Hit{{ChunkID: 3, Title: "t", Content: "c"}}}
-	registry := NewRegistry()
-	searchTool, err := newSearchTool(retriever, 42, registry, 8, newToolBudget(3), nil)
-	if err != nil {
-		t.Fatalf("newSearchTool: %v", err)
-	}
-	if _, err := searchTool.InvokableRun(context.Background(), `{"query":"q"}`); err != nil {
-		t.Fatalf("InvokableRun: %v", err)
-	}
-
-	hits := registry.All()
-	if len(hits) != 1 || hits[0].ChunkID != 3 {
-		t.Fatalf("registry hits = %+v", hits)
-	}
-	var _ tool.InvokableTool = searchTool
 }

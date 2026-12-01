@@ -14,7 +14,31 @@ import (
 
 	"github.com/luo303/mindos/backend/internal/httpx"
 	"github.com/luo303/mindos/backend/internal/middleware"
+	"github.com/luo303/mindos/backend/internal/migrate"
+	"github.com/luo303/mindos/backend/internal/testsupport"
+	"github.com/luo303/mindos/backend/migrations"
 )
+
+func TestAgentSchemaRejectsMissingRetirementGuard(t *testing.T) {
+	db := testsupport.NewDatabase(t, "agent_schema")
+	runner := migrate.New(db, migrations.FS)
+	if err := runner.Up(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	status, err := runner.Version(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyAgentSchema(t.Context(), db, status); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(t.Context(), `ALTER TABLE agent_approvals DISABLE TRIGGER agent_approvals_native_writes_only`); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyAgentSchema(t.Context(), db, status); err == nil {
+		t.Fatal("clean migration version without an enabled guard must not start")
+	}
+}
 
 // TestPanicRequestStillWritesAccessLog 守住中间件装配顺序。
 //

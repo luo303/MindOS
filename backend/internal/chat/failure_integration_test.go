@@ -18,7 +18,6 @@ func TestAskFailurePersistsAssistantMessage(t *testing.T) {
 		nil,
 		nil,
 		nil,
-		nil,
 	)
 	conv, err := svc.CreateConversation(ctx, owner, "")
 	if err != nil {
@@ -55,7 +54,6 @@ func TestStopPersistsNormalAssistantMessage(t *testing.T) {
 		&fakeRunStore{},
 		&fakeBuilder{runner: &fakeRunner{err: context.Canceled}},
 		repo,
-		nil,
 		nil,
 		nil,
 		nil,

@@ -2,7 +2,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useSearchParams } from 'react-router'
 
-import { approvalKeys, fetchConversationApprovals, streamApprovalBatch, streamApprovalDecision, type BatchDecision, type Decision } from '@/api/approvals'
+import { approvalKeys, fetchConversationApprovals, streamApprovalBatch, type BatchDecision } from '@/api/approvals'
 import type { AskHandlers } from '@/api/ask'
 import { authQueryKeys, type AuthUser } from '@/api/auth'
 import { chatModelKeys, fetchChatModels } from '@/api/chat-models'
@@ -146,9 +146,8 @@ export function ChatPage() {
     refetchInterval: ({ state }) => state.data?.some((item) => item.batch_status === 'resuming') ? 3_000 : false,
   })
   const approvals = useMemo(() => approvalsQuery.data ?? [], [approvalsQuery.data])
-  const pendingApproval = approvals.find((item) => item.batch_id
-    ? item.batch_status === 'pending' || item.batch_status === 'resuming' || item.batch_status === 'retryable'
-    : item.status === 'pending') ?? null
+  const pendingApproval = approvals.find((item) => item.batch_id &&
+    (item.batch_status === 'pending' || item.batch_status === 'resuming' || item.batch_status === 'retryable')) ?? null
   const pendingBatch = pendingApproval?.batch_id
     ? approvals.filter((item) => item.batch_id === pendingApproval.batch_id)
       .sort((first, second) => (first.batch_position ?? 0) - (second.batch_position ?? 0))
@@ -179,8 +178,9 @@ export function ChatPage() {
     clearLive(conversationId, controller)
   }
 
-  const decide = async (decision: Decision | BatchDecision[]) => {
-    if (!pendingApproval) {
+  const decide = async (decisions: BatchDecision[]) => {
+    const batchId = pendingApproval?.batch_id
+    if (!pendingApproval || !batchId) {
       return
     }
     const conversationId = pendingApproval.conversation_id ?? activeId
@@ -189,7 +189,6 @@ export function ChatPage() {
     }
     if (liveTurnOf(conversationId)?.phase === 'streaming') return
     const approvalId = pendingApproval.id
-    const batchId = pendingApproval.batch_id
     const previousPause = liveTurnOf(conversationId)
     const messageId = pendingApproval.user_message_id ?? undefined
     const partial = pendingApproval.partial_answer ?? ''
@@ -241,7 +240,7 @@ export function ChatPage() {
           onDone: (payload) => {
             receivedTerminal = true
             awaitingApproval = payload.awaiting_approval === true
-            if (batchId) clearApprovalDraft(batchId)
+            clearApprovalDraft(batchId)
             patch((turn) => ({
               ...(awaitingApproval ? pauseToolSteps(turn) : turn),
               messageId: payload.user_message_id ?? turn.messageId,
@@ -264,15 +263,11 @@ export function ChatPage() {
             }
           },
       }
-      if (batchId && Array.isArray(decision)) {
-        await streamApprovalBatch(batchId, decision, handlers, controller.signal)
-        if (!receivedTerminal) throw new Error('审批连接已断开，请刷新状态后重试')
-      } else if (!batchId && typeof decision === 'string') {
-        await streamApprovalDecision(approvalId, decision, handlers, controller.signal)
-      }
+      await streamApprovalBatch(batchId, decisions, handlers, controller.signal)
+      if (!receivedTerminal) throw new Error('审批连接已断开，请刷新状态后重试')
     } catch (error) {
       const aborted = error instanceof ApiError && error.kind === 'aborted'
-      if (batchId && !receivedTerminal) {
+      if (!receivedTerminal) {
         // 断流后以持久化批次为准，不能先把轮次收成失败或重发一次聊天。
         if (previousPause?.done?.awaiting_approval) {
           publishLive(conversationId, previousPause, controller)
@@ -280,20 +275,6 @@ export function ChatPage() {
         } else {
           clearLive(conversationId, controller)
         }
-      } else {
-      patch((turn) =>
-        aborted
-          ? {
-              ...turn,
-              phase: 'settled',
-              answer: turn.answer === '' ? STOPPED_TEXT : turn.answer,
-            }
-          : {
-              ...turn,
-              phase: 'failed',
-              error: { code: 'approval', message: describeError(error) },
-            },
-      )
       }
       if (!aborted && activeIdRef.current === conversationId) {
         setDecisionError({ conversationId, message: describeError(error) })
@@ -301,7 +282,7 @@ export function ChatPage() {
     } finally {
       if (!awaitingApproval) {
         finishTurn(conversationId, current, controller)
-        if (batchId) void queryClient.invalidateQueries({ queryKey: conversationKeys.messages(conversationId) })
+        void queryClient.invalidateQueries({ queryKey: conversationKeys.messages(conversationId) })
       }
       void queryClient.invalidateQueries({ queryKey: approvalKeys.conversation(conversationId) })
     }
@@ -355,15 +336,12 @@ export function ChatPage() {
   // 审批也可能在任务页/另一个标签页被处理；当 approval 已不再 pending 时，
   // 清掉聊天页里停留的审批前 live turn，避免回来看到过期的“待审批”正文。
   useEffect(() => {
-    const approvalId = liveTurn?.done?.approval_id
     const batchId = liveTurn?.done?.approval_batch_id
-    if ((!approvalId && !batchId) || activeId === null || !liveTurn?.done?.awaiting_approval) {
+    if (!batchId || activeId === null || !liveTurn?.done?.awaiting_approval) {
       return
     }
-    const approval = approvals.find((item) => batchId ? item.batch_id === batchId : item.id === approvalId)
-    if (!approval || (batchId
-      ? ['pending', 'resuming', 'retryable'].includes(approval.batch_status ?? '')
-      : approval.status === 'pending' || approval.status === 'approved')) {
+    const approval = approvals.find((item) => item.batch_id === batchId)
+    if (!approval || ['pending', 'resuming', 'retryable'].includes(approval.batch_status ?? '')) {
       return
     }
     const controller = liveControllerOf(activeId)
@@ -371,7 +349,7 @@ export function ChatPage() {
       return
     }
     clearLive(activeId, controller)
-    if (batchId) clearApprovalDraft(batchId)
+    clearApprovalDraft(batchId)
     // 当前页面还在看这个会话，直接取回审批后的最终消息；
     // 若这里只标脏，live 被清掉后会短暂只剩审批前正文。
     void queryClient.invalidateQueries({

@@ -50,7 +50,7 @@ POST /api/v1/ask
 
 ### 实时执行状态
 
-普通问答与审批续跑使用相同的 ADK Runner 事件消费者。`ChatModelAgentMiddleware` 在同步工具实际调用前后发送业务状态；工具内登记后的检索依据也进入 Runner，避免工具与事件消费者并发写 SSE。工具失败和审批中断沿用 Runner 原生事件；未正常返回时不会发 `tool_ended`。
+普通问答与审批续跑复用原生 Go 循环。它在工具尝试执行前后同步发送进度，检索依据在同一请求内登记并推给前端。暂停只在审批批次持久化后发送 `done.awaiting_approval`。
 
 `agent_status` 的 payload 仅包含 `kind`（`tool_started` / `tool_ended`）、`tool`、`call_id`。`call_id` 关联工具步骤；`seq` 仍只在当前 SSE 请求内递增。`delta`、`done.awaiting_approval`、`error` 保持原语义。前端在会话级 live 快照中展示工具步骤，站内切页可恢复；整页刷新不回放步骤，不影响已持久化的审批。
 
@@ -58,9 +58,9 @@ POST /api/v1/ask
 
 | 组件 | 调整后的职责 | 不认识 |
 |---|---|---|
-| `chat/handler.go` | SSE 协议、启动期错误映射 | eino、检索 |
-| `chat/service.go` | 选模型、创建 registry、调 agent、发 citation、落库 | 检索细节、eino 内部 |
-| `agent/agent.go` | Eino ChatModelAgent + Runner；收集正文与 usage；持有 registry | gin、knowledge |
+| `chat/handler.go` | SSE 协议、启动期错误映射 | 模型 SDK、检索 |
+| `chat/service.go` | 选模型、创建 registry、调 agent、发 citation、落库 | 检索细节、模型 SDK |
+| `agent/runtime.go` | 原生 Go 模型／工具循环；收集正文与 usage；持有 registry | gin、knowledge |
 | `agent/tools.go` | `search_knowledge`：调 Retriever、登记编号、回调 onHits；可选 `query_knowledge`（独立只读角色 + RLS） | gin、chat |
 | `agent/hit.go` | `Registry`：编号分配、按 chunk 去重、按号取回 | HTTP |
 | `knowledge/Searcher` | 混合检索（owner 隔离） | 模型、会话 |
@@ -86,7 +86,7 @@ Lore 是 MindOS 的个人知识与行动助手。自我介绍、产品帮助、�
 
 `list_todos` 用于读取当前待办或定位目标，不是全量清单。明确的创建、修改和删除才调用相应写工具；无会话的单轮 `/ask` 不注册写工具。写操作首次调用会暂停等待界面审批，只有恢复且工具实际成功后才算完成，用户在聊天里说「批准」不能绕过审批。
 
-系统提示词在 `backend/internal/agent/prompt.go`，工具参数和 SQL 可见列只在对应工具定义维护。新问答和审批恢复共用装配：提示词只提及已启用的工具。对外身份为 Lore，ADK 的内部标识保持不变以兼容已有 checkpoint。产品话术、取证、引用属于提示词要求；租户隔离、预算和写审批仍由代码强制。
+系统提示词在 `backend/internal/agent/prompt.go`，工具参数和 SQL 可见列只在对应工具定义维护。新问答和审批恢复共用装配：提示词只提及已启用的工具。对外身份为 Lore。产品话术、取证、引用属于提示词要求；租户隔离、预算和写审批仍由代码强制。
 
 ## 6. 数据与配置
 

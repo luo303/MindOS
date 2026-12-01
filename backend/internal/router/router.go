@@ -138,7 +138,6 @@ func Register(e *gin.Engine, deps Deps) {
 
 	// AI 写操作的持久化审批。
 	authed.GET("/approvals", deps.Ask.ListApprovals)
-	authed.POST("/approvals/:id/decision", deps.Ask.DecideApproval)
 	authed.POST("/approval-batches/:id/decisions", deps.Ask.DecideApprovalBatch)
 
 	// 用户待办：手动 CRUD；AI 写工具复用 service，但先过审批。

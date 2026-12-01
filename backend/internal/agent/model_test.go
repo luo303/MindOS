@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/luo303/mindos/backend/internal/chatmodel"
 )
 
@@ -56,19 +54,12 @@ func TestStreamProviderFailureAfterFirstChunk(t *testing.T) {
 		_, _ = fmt.Fprint(writer, "data: {\"error\":{\"message\":\"Token my.provider.secret expired\"}}\n\n")
 	}))
 	defer server.Close()
-	client, err := NewChatModel(t.Context(), ChatModelConfig{BaseURL: server.URL, Model: "test", APIKey: secret})
-	if err != nil {
-		t.Fatal(err)
+	client := newModelClient(ChatModelConfig{BaseURL: server.URL, Model: "test", APIKey: secret})
+	var streamed strings.Builder
+	_, err := client.stream(t.Context(), []ModelMessage{{Role: "user", Content: "test"}}, nil, 0, func(text string) error { streamed.WriteString(text); return nil })
+	if streamed.String() != "hello" {
+		t.Fatalf("first chunk: %q", streamed.String())
 	}
-	stream, err := client.Stream(context.Background(), []*schema.Message{schema.UserMessage("test")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stream.Close()
-	if msg, err := stream.Recv(); err != nil || msg.Content != "hello" {
-		t.Fatalf("first chunk: %+v, %v", msg, err)
-	}
-	_, err = stream.Recv()
 	var failure *chatmodel.CallError
 	if !errors.As(err, &failure) || failure.Message != "Token *** expired" {
 		t.Fatalf("unexpected stream failure: %+v, category=%v", failure, err)

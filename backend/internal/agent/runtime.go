@@ -10,12 +10,15 @@ import (
 
 // Native 执行一个有界模型循环；每次问答或恢复使用独立实例。
 type Native struct {
-	stream      func(context.Context, []ModelMessage, []ModelTool, int, func(string) error) (ModelTurn, error)
-	limits      Limits
-	registry    *Registry
-	audits      *auditLog
-	tools       []runtimeTool
-	instruction string
+	stream          func(context.Context, []ModelMessage, []ModelTool, int, func(string) error) (ModelTurn, error)
+	limits          Limits
+	registry        *Registry
+	audits          *auditLog
+	tools           []runtimeTool
+	instruction     string
+	modelIdentity   string
+	visibleChunks   func(context.Context, []int64) ([]int64, error)
+	visibleMemories func(context.Context, []int64) (map[int64]int, error)
 }
 
 type runtimeTool struct {
@@ -45,6 +48,8 @@ type Step struct {
 // State 是版本化快照，不含凭证、客户端或工具执行函数。
 type State struct {
 	Version          int
+	ModelIdentity    string
+	LastCitation     int
 	Question         string
 	Messages         []ModelMessage
 	Steps            []Step
@@ -87,9 +92,9 @@ type Journal struct {
 
 // Run 从构建好的会话上下文开始；result 为 nil 且无错误表示等待审批。
 func (runner *Native) Run(ctx context.Context, history []HistoryMessage, journal Journal, emit func(string) error) (*State, *Result, error) {
-	state := &State{Version: 1, Messages: []ModelMessage{{Role: "system", Content: runner.instruction}}}
+	state := &State{Version: 1, ModelIdentity: runner.modelIdentity, Messages: []ModelMessage{{Role: "system", Content: runner.instruction}}}
 	for _, message := range history {
-		state.Messages = append(state.Messages, ModelMessage{Role: message.Role, Content: message.Content})
+		state.Messages = append(state.Messages, ModelMessage{Role: message.Role, Content: message.Content, MemoryDefaults: message.MemoryDefaults})
 		if message.Role == "user" {
 			state.Question = message.Content
 		}
@@ -103,8 +108,8 @@ func (runner *Native) Resume(ctx context.Context, state *State, journal Journal,
 	if state.Version != 1 || state.Cursor < 0 || state.Cursor > len(state.Steps) || state.Iterations < 1 || len(state.Messages) < 2 {
 		return nil, errors.New("invalid agent checkpoint")
 	}
-	for _, entry := range state.Hits {
-		runner.registry.Register([]Hit{entry.Hit})
+	if err := runner.refreshContext(ctx, state); err != nil {
+		return nil, err
 	}
 	for _, audit := range state.SQLAudits {
 		if runner.audits != nil {
@@ -260,6 +265,7 @@ func (runner *Native) execute(ctx context.Context, state *State, step Step, tool
 		state.Messages = append(state.Messages, ModelMessage{Role: "tool", ToolCallID: step.Call.ID, Content: result.Content})
 		state.Cursor++
 		state.Hits = runner.registry.All()
+		state.LastCitation = runner.registry.last
 		if runner.audits != nil {
 			state.SQLAudits = runner.audits.all()
 		}

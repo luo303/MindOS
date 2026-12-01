@@ -31,16 +31,16 @@
 |---|---|---|
 | 多格式文档要能被语义召回 | 解析 → 切分 → embedding → 向量与全文混合检索 | 幂等入库、分块策略、RRF 融合、引用定位 |
 | 记忆会重复、冲突、过期 | 显式提炼 + 版本链 + 合并 | 相似度阈值、supersede 链、来源追溯 |
-| Agent 不能失控、不能烧钱、要能中断恢复 | 步数 / token / 单次调用超时 + checkpoint | Eino ADK Runner、审批门、事件全量落库 |
+| Agent 不能失控、不能烧钱、要能中断恢复 | 步数 / token / 单次调用超时 + checkpoint | 原生 Go 循环、批量审批、版本化快照与工具审计 |
 | 长任务不能与 HTTP 生命周期绑死 | outbox + RabbitMQ 派发 + tasks 对账 | 死信重投、积压观测、断连取消 |
 
 **多租户是硬边界**：一个账号就是一个隔离域。业务表必须有 `owner_id`（指向 `users.id`），
 所有面向用户的查询必须带它，且条件**不可选**——写成 `if ownerID > 0` 视同越权漏洞。
 组织/团队空间、角色权限矩阵仍是后置能力；提前引入 `workspace_id` 与成员表算越界。
 
-技术主线：Go + Gin + GORM + PostgreSQL 16（pgvector）+ Elasticsearch（检索读模型）+ RabbitMQ + Redis（按需）+ Eino ADK；前端 React + TypeScript + Vite + Tailwind + shadcn/ui。
+技术主线：Go + Gin + GORM + PostgreSQL 16（pgvector）+ Elasticsearch（检索读模型）+ RabbitMQ + Redis（按需）+ 原生 Agent Runtime；前端 React + TypeScript + Vite + Tailwind + shadcn/ui。
 
-**当前状态（2026-11-24）：文档入库、异步任务链路、分块向量化、ReAct 自主检索问答、多轮会话（阶段 1/2/3：热层 + 滚动摘要 + ES 冷层召回），以及注册登录与按用户隔离已完成并验证。** 原文只存 MinIO；PG 是事实库，Elasticsearch 是检索读模型（`mindos-chunks` / `mindos-messages`，BM25 + kNN + 应用侧 RRF）；文档切分/向量化/删除经 outbox → RabbitMQ → indexer 写 ES，消息落库后排 upsert + 异步 embedding，冷层按 `seq < hotStart` 召回原文并补相邻消息；摘要每 12 条积压触发，认领/提交/释放防并发。`POST /ask` 走 Eino ADK Agent（ReAct 循环，模型自主调用 `search_knowledge`，可选 `query_knowledge` 走独立只读角色 + RLS）+ SSE 流式回答；引用只做展示映射，对话模型配置存库（AES-256-GCM 加密），问答落 `qa_runs`。**2026-11-20 追加：** 用户待办（todos）与 AI 写工具已完成；create/update/delete_todo 通过 Eino StatefulInterrupt + PG agent_checkpoints 暂停，审批后 ResumeWithParams 恢复模型继续生成；待审批记录在 agent_approvals，任务页可跨刷新处理。前端已支持亮/暗主题、Markdown 回答与知识库正文、会话级流式状态和失败诊断（SSE 带 `request_id` / `detail`）。**不预设路线**：接下来做什么由使用者决定，已做过的事、设计取舍与已知限制见 `docs/history.md`，设计见 `docs/design/overview.md`、`docs/design/embedding.md`、`docs/design/rag.md`、`docs/design/search-architecture.md` 与 `docs/design/conversation-memory.md`。
+**当前状态（2026-11-24）：文档入库、异步任务链路、分块向量化、ReAct 自主检索问答、多轮会话（阶段 1/2/3：热层 + 滚动摘要 + ES 冷层召回），以及注册登录与按用户隔离已完成并验证。** 原文只存 MinIO；PG 是事实库，Elasticsearch 是检索读模型（`mindos-chunks` / `mindos-messages`，BM25 + kNN + 应用侧 RRF）；文档切分/向量化/删除经 outbox → RabbitMQ → indexer 写 ES，消息落库后排 upsert + 异步 embedding，冷层按 `seq < hotStart` 召回原文并补相邻消息；摘要每 12 条积压触发，认领/提交/释放防并发。`POST /ask` 走原生 Go Agent（ReAct 循环，模型自主调用 `search_knowledge`，可选 `query_knowledge` 走独立只读角色 + RLS）+ SSE 流式回答；引用只做展示映射，对话模型配置存库（AES-256-GCM 加密），问答落 `qa_runs`。**2026-12-01 更新：** Agent 全部走原生 Go 循环；写待办按同一次模型响应组成审批批次，前端收齐决定后一次提交，从 PostgreSQL 的 `agent_approval_batches` JSON 快照恢复。同一会话在审批结束前不能继续提问，已提交的工具写入不重做。启动要求迁移 `0031`，退役不删除历史审批与旧快照。详见 `docs/design/native-agent-runtime.md`。前端已支持亮/暗主题、Markdown 回答与知识库正文、会话级流式状态和失败诊断（SSE 带 `request_id` / `detail`）。**不预设路线**：接下来做什么由使用者决定，已做过的事、设计取舍与已知限制见 `docs/history.md`，设计见 `docs/design/overview.md`、`docs/design/embedding.md`、`docs/design/rag.md`、`docs/design/search-architecture.md` 与 `docs/design/conversation-memory.md`。
 
 ## 2. 仓库结构与命令
 
@@ -94,8 +94,8 @@ agent  → 各模块 service（受控读写）      worker → 各模块 service
 | `internal/knowledge` | 文档、分块、解析、检索 | HTTP 细节、模型调用之外的编排 |
 | `internal/memory` | 提炼、去重合并、召回 | 直接改别人的表 |
 | `internal/action` | 目标、计划、任务、依赖 | 直接调模型 |
-| `internal/chat` | 会话、消息、SSE 推送 | 认识 eino |
-| `internal/agent` | Eino 封装、工具、预算、审批、checkpoint | 认识 gin、写 HTTP 响应 |
+| `internal/chat` | 会话、消息、SSE 推送 | 认识模型 SDK 或执行工具 |
+| `internal/agent` | 原生循环、工具、预算、审批提案、快照契约 | 认识 gin、写 HTTP 响应 |
 | `internal/ctxbuild` | 上下文组装与 token 预算 | 发起模型调用 |
 | `internal/insight` | 周期总结与分析 | 修改知识/记忆原文 |
 | `internal/job` `internal/worker` | 任务表、派发、消费 | 写 HTTP 响应 |
@@ -103,7 +103,7 @@ agent  → 各模块 service（受控读写）      worker → 各模块 service
 | `internal/platform` | 连接、健康检查、客户端封装 | 任何业务语义 |
 | `internal/httpx` | 响应结构、错误类型 | **引用项目内任何包**（叶子包） |
 
-五条最容易破的边界：① `httpx` 不 import 任何 `internal/*`，否则 main、中间件、handler 会形成环；② 跨模块只能调对方 service 的导出方法，**不许 import 对方的 repository 与 model**；③ `agent` / `worker` 里不出现 `gin`，`chat/handler` 里不出现 `eino`；④ `platform` 里不出现 `document` / `memory` / `task` 之类的业务词；⑤ `auth` 只认识 `users` / `sessions`，不 import 任何业务模块。
+五条最容易破的边界：① `httpx` 不 import 任何 `internal/*`，否则 main、中间件、handler 会形成环；② 跨模块只能调对方 service 的导出方法，**不许 import 对方的 repository 与 model**；③ `agent` / `worker` 里不出现 `gin`，`chat/handler` 里不出现模型 SDK；④ `platform` 里不出现 `document` / `memory` / `task` 之类的业务词；⑤ `auth` 只认识 `users` / `sessions`，不 import 任何业务模块。
 
 ## 4. 硬性约束（必须）
 
@@ -201,7 +201,7 @@ agent  → 各模块 service（受控读写）      worker → 各模块 service
 - SPA 内切换页面不应 abort 正在进行的 SSE；路由卸载只解除 UI 订阅，后台流继续。只有整页刷新/关闭浏览器才会断开 HTTP 连接。不要在没有产品决策时添加“卸载即 abort”。
 - 历史、已结束的 SSE 快照和 live 流按会话合并：结束时先缓存轮次，再清掉 live；把 messages 查询标脏（`refetchType: 'none'`），下次进入用消息 ID 合并回读结果。
 - 多个会话可以各自生成，controller 必须按会话保存；停止按钮只停止当前会话。
-- 写工具审批中断时，审批前已流出的正文必须落 `agent_approvals.partial_answer`；pending 时不要把 live turn 清掉，审批恢复流也必须按会话接入 live，最终 assistant 消息要合并 partial + resumed。
+- 写工具审批中断时，审批前已流出的正文必须落 `agent_approval_batches.partial_answer`；pending 时不要把 live turn 清掉，审批恢复流也必须按会话接入 live，最终 assistant 消息要合并 partial + resumed。同批逐项决策，全部选定后只发一次批量请求。
 - 长文本统一使用 `components/markdown.tsx`，不要在页面里重新写一套 Markdown 解析；HTML 默认转义。
 - 由用户触发的一次性操作结果使用共享 Toast，不长期占据页面；需修正输入或现场重试的错误留在 Alert 或失败态，不同时弹 Toast。提示不展示请求编号等诊断信息。
 - 更完整的状态分层与两次流式 bug 复盘见 `docs/design/frontend-state.md`。

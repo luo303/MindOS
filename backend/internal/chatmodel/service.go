@@ -1,6 +1,6 @@
 // 本文件是对话模型配置的业务层：校验、加密、默认项规则、取用哪一条。
 //
-// 它不认识 HTTP（handler 负责），也不认识 Eino（agent 负责）：连通性测试通过
+// 它不认识 HTTP（handler 负责），也不认识模型 SDK（agent 负责）：连通性测试通过
 // 注入进来的 Prober 完成，这样"配置怎么存"和"模型怎么调"两件事不绑在一起。
 package chatmodel
 
@@ -99,7 +99,7 @@ type Probe struct {
 
 // Prober 由 cmd/server 注入：拿一条已解密的配置真发一次请求。
 //
-// 定义在这里而不是让 chatmodel 依赖 Eino：配置管理与模型调用是两件事，
+// 定义在这里而不是让 chatmodel 依赖模型 SDK：配置管理与模型调用是两件事，
 // 混在一起会让这个包为了一个测试接口背上整个模型框架。
 type Prober func(ctx context.Context, target *Resolved) (Probe, error)
 

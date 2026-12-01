@@ -19,7 +19,7 @@ func TestAskPreferencesAndSchedulingIntegration(t *testing.T) {
 	}
 	runner := &fakeRunner{answer: "知道了。"}
 	svc := NewService(&fakeResolver{resolved: &chatmodel.Resolved{ID: 1, Model: "fake"}}, &fakeRunStore{},
-		&fakeBuilder{runner: runner}, repo, nil, nil, nil, nil).WithPreferences(preferences)
+		&fakeBuilder{runner: runner}, repo, nil, nil, nil).WithPreferences(preferences)
 	conv, err := svc.CreateConversation(ctx, owner, "")
 	if err != nil {
 		t.Fatal(err)

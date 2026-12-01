@@ -9,8 +9,11 @@ import (
 type memoryToolStub struct {
 	owner, conversation int64
 	limit               int
-	audit               string
 	query               string
+}
+
+func (*memoryToolStub) VisibleMemoryVersions(context.Context, int64, []int64) (map[int64]int, error) {
+	return nil, nil
 }
 
 func (stub *memoryToolStub) SearchMemories(_ context.Context, owner, conversation int64, query string, limit int) ([]MemoryHit, error) {
@@ -19,27 +22,24 @@ func (stub *memoryToolStub) SearchMemories(_ context.Context, owner, conversatio
 	return []MemoryHit{{ID: 1, Text: "使用 Go"}}, nil
 }
 
-func (stub *memoryToolStub) AuditMemorySearch(_ context.Context, _, _ int64, _, outcome string, _ int) error {
-	stub.audit = outcome
-	return nil
-}
-
 func TestMemoryToolValidatesAndUsesHostTenant(t *testing.T) {
 	stub := &memoryToolStub{}
-	search, err := newMemoryTool(stub, 17, RunMeta{ConversationID: 22, CheckpointID: "checkpoint"}, "", newToolBudget(4))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := search.InvokableRun(context.Background(), `{"query":" ","limit":11}`); err == nil || stub.owner != 0 || stub.audit != "invalid" {
+	search := readTool("search_memory", "", `{}`, nil, func(ctx context.Context, input memorySearchInput) ([]MemoryHit, error) {
+		return searchMemories(ctx, input, stub, 17, 22, "")
+	})
+	if _, err := search.read(context.Background(), `{"query":" ","limit":11}`); err == nil || stub.owner != 0 {
 		t.Fatalf("invalid arguments reached retrieval: %+v, %v", stub, err)
 	}
-	if _, err := search.InvokableRun(context.Background(), `{}`); err == nil || stub.owner != 0 || stub.audit != "invalid" {
+	if _, err := search.read(context.Background(), `{}`); err == nil || stub.owner != 0 {
 		t.Fatalf("search with no usable query reached retrieval: %+v, %v", stub, err)
 	}
-	if _, err := search.InvokableRun(context.Background(), `{"query":"之前的技术方案","owner_id":99}`); err != nil || stub.owner != 17 || stub.conversation != 22 || stub.limit != 6 || stub.audit != "ok" || stub.query != "之前的技术方案" {
-		t.Fatalf("unexpected retrieval/audit: %+v, %v", stub, err)
+	if _, err := search.read(context.Background(), `{"query":"之前的技术方案","owner_id":99}`); err == nil || stub.owner != 0 {
+		t.Fatalf("model supplied tenant reached retrieval: %+v, %v", stub, err)
 	}
-	if _, err := search.InvokableRun(t.Context(), `{"query":"技术背景、偏好与项目决定","limit":10}`); err != nil || stub.limit != 10 {
+	if _, err := search.read(context.Background(), `{"query":"之前的技术方案"}`); err != nil || stub.owner != 17 || stub.conversation != 22 || stub.limit != 6 || stub.query != "之前的技术方案" {
+		t.Fatalf("unexpected retrieval: %+v, %v", stub, err)
+	}
+	if _, err := search.read(t.Context(), `{"query":"技术背景、偏好与项目决定","limit":10}`); err != nil || stub.limit != 10 {
 		t.Fatalf("broader query did not receive the extended budget: %+v, %v", stub, err)
 	}
 }
@@ -53,16 +53,14 @@ func TestMemoryToolPreservesOriginalQuestion(t *testing.T) {
 		{"default", question, `{}`, question},
 		{"query supplement", question, `{"query":"项目决策"}`, question + " 项目决策"},
 		{"no duplicate", question, `{"query":"里程碑"}`, question},
-		{"legacy scope ignored", question, `{"scope":"另一个项目"}`, question},
 		{"question keeps full length", longQuestion, `{"query":"额外词"}`, longQuestion},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			stub := &memoryToolStub{}
-			search, err := newMemoryTool(stub, 17, RunMeta{ConversationID: 22}, test.question, newToolBudget(1))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := search.InvokableRun(t.Context(), test.input); err != nil || stub.query != test.expected {
+			search := readTool("search_memory", "", `{}`, nil, func(ctx context.Context, input memorySearchInput) ([]MemoryHit, error) {
+				return searchMemories(ctx, input, stub, 17, 22, test.question)
+			})
+			if _, err := search.read(t.Context(), test.input); err != nil || stub.query != test.expected {
 				t.Fatalf("query=%q, err=%v", stub.query, err)
 			}
 		})

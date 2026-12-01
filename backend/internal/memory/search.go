@@ -60,6 +60,19 @@ func mergeSearchRows(words, semantic []searchRow, limit int) []searchRow {
 
 const visibleMemorySQL = `m.owner_id = ? AND m.status = 'active' AND (m.expires_at IS NULL OR m.expires_at > now())`
 
+// VisibleMemoryVersions 只返回当前账号仍可用于模型上下文的记忆及版本。
+func (service *Service) VisibleMemoryVersions(ctx context.Context, owner int64, ids []int64) (map[int64]int, error) {
+	var current []searchRow
+	if err := service.repo.db.WithContext(ctx).Raw(`SELECT m.id, m.version FROM memories m WHERE `+visibleMemorySQL+` AND m.id IN ?`, owner, ids).Scan(&current).Error; err != nil {
+		return nil, err
+	}
+	versions := make(map[int64]int, len(current))
+	for _, item := range current {
+		versions[item.ID] = item.Version
+	}
+	return versions, nil
+}
+
 func (repo *Repository) findWords(ctx context.Context, owner int64, query string) ([]searchRow, error) {
 	terms := searchTerms(query)
 	words := make([]string, 0, len(terms))
@@ -138,14 +151,9 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 	if len(ids) == 0 {
 		return result, nil
 	}
-	var current []searchRow
-	err = service.repo.db.WithContext(checkCtx).Raw(`SELECT m.id, m.version FROM memories m WHERE `+visibleMemorySQL+` AND m.id IN ?`, owner, ids).Scan(&current).Error
+	versions, err := service.VisibleMemoryVersions(checkCtx, owner, ids)
 	if err != nil {
 		return nil, err
-	}
-	versions := make(map[int64]int, len(current))
-	for _, item := range current {
-		versions[item.ID] = item.Version
 	}
 	remaining := searchTextBudget
 	for _, item := range selected {
@@ -158,13 +166,7 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 			continue
 		}
 		remaining -= length
-		result = append(result, agent.MemoryHit{ID: item.ID, Category: item.Category, Scope: item.Scope, Text: text})
+		result = append(result, agent.MemoryHit{ID: item.ID, Version: item.Version, Category: item.Category, Scope: item.Scope, Text: text})
 	}
 	return result, nil
-}
-
-// AuditMemorySearch 仅记录工具状态与结果数，不保存私密查询或命中的正文。
-func (service *Service) AuditMemorySearch(ctx context.Context, owner, conversation int64, checkpoint, outcome string, count int) error {
-	return service.repo.db.WithContext(ctx).Exec(`INSERT INTO tool_audits(owner_id, conversation_id, checkpoint_id, tool_name, outcome, result_count)
-		VALUES (?, ?, ?, 'search_memory', ?, ?)`, owner, conversation, checkpoint, outcome, count).Error
 }

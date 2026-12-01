@@ -13,10 +13,16 @@ import (
 	"github.com/luo303/mindos/backend/internal/todo"
 )
 
-// BuildNative 装配本次运行允许使用的工具。恢复时会重新应用当前账号策略。
-func (builder *Builder) BuildNative(target *chatmodel.Resolved, meta RunMeta, registry *Registry, question string, onHits func([]Numbered)) *Native {
+// Build 装配本次运行允许使用的工具。恢复时会重新应用当前账号策略。
+func (builder *Builder) Build(target *chatmodel.Resolved, meta RunMeta, registry *Registry, question string, onHits func([]Numbered)) Runner {
 	client := newModelClient(FromResolved(target, 0))
 	runner := &Native{stream: client.stream, registry: registry, audits: &auditLog{}, limits: builder.limits}
+	runner.modelIdentity = modelIdentity(target)
+	if builder.visibleChunks != nil {
+		runner.visibleChunks = func(ctx context.Context, ids []int64) ([]int64, error) {
+			return builder.visibleChunks(ctx, meta.OwnerID, ids)
+		}
+	}
 	canWrite := builder.todos != nil && meta.ConversationID > 0 && meta.CheckpointID != ""
 	runner.instruction = lorePrompt(builder.sqlRunner != nil, builder.todos != nil, canWrite)
 	if builder.retriever != nil {
@@ -34,6 +40,9 @@ func (builder *Builder) BuildNative(target *chatmodel.Resolved, meta RunMeta, re
 			}))
 	}
 	if builder.memory != nil && meta.MemoryEnabled && meta.ConversationID > 0 {
+		runner.visibleMemories = func(ctx context.Context, ids []int64) (map[int64]int, error) {
+			return builder.memory.VisibleMemoryVersions(ctx, meta.OwnerID, ids)
+		}
 		runner.instruction += memoryToolInstruction
 		runner.tools = append(runner.tools, readTool("search_memory", "按需查当前用户确认或自动保存的跨会话记忆，不查原始聊天记录。",
 			`{"query":{"type":"string","description":"默认检索当前用户问题，仅在需要时补充简短关键词"},"limit":{"type":"integer","description":"默认 6，最多 10"}}`, nil,

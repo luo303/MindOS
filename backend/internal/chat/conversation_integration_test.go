@@ -98,7 +98,6 @@ func TestAskInConversationIntegration(t *testing.T) {
 		nil,
 		nil,
 		nil,
-		nil,
 	)
 
 	conv, err := svc.CreateConversation(ctx, owner, "")
@@ -156,7 +155,6 @@ func TestAskInConversationIntegration(t *testing.T) {
 		&fakeRunStore{},
 		&fakeBuilder{runner: &fakeRunner{answer: "x"}},
 		repo,
-		nil,
 		nil,
 		nil,
 		nil,

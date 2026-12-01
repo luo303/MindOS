@@ -111,7 +111,6 @@ func (f *fakeRunStore) Create(_ context.Context, run *Run) error {
 type fakeRunner struct {
 	answer   string
 	partial  string
-	pending  *agent.PendingApproval
 	err      error
 	hit      *agent.Hit
 	registry *agent.Registry
@@ -120,18 +119,15 @@ type fakeRunner struct {
 	gotHistory []agent.HistoryMessage
 }
 
-func (f *fakeRunner) Ask(_ context.Context, history []agent.HistoryMessage, onDelta func(string) error) (*agent.Result, error) {
+func (f *fakeRunner) Run(_ context.Context, history []agent.HistoryMessage, _ agent.Journal, onDelta func(string) error) (*agent.State, *agent.Result, error) {
 	f.gotHistory = history
 	if f.partial != "" {
 		if err := onDelta(f.partial); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	if f.pending != nil {
-		return &agent.Result{Pending: f.pending}, nil
-	}
 	if f.err != nil {
-		return nil, f.err
+		return nil, nil, f.err
 	}
 	if f.hit != nil {
 		numbered := f.registry.Register([]agent.Hit{*f.hit})
@@ -148,10 +144,10 @@ func (f *fakeRunner) Ask(_ context.Context, history []agent.HistoryMessage, onDe
 			continue
 		}
 		if err := onDelta(part); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return &agent.Result{
+	return nil, &agent.Result{
 		Answer:           f.answer,
 		PromptTokens:     100,
 		CompletionTokens: 20,
@@ -159,23 +155,23 @@ func (f *fakeRunner) Ask(_ context.Context, history []agent.HistoryMessage, onDe
 	}, nil
 }
 
+func (*fakeRunner) Resume(context.Context, *agent.State, agent.Journal, func(string) error) (*agent.Result, error) {
+	return nil, errors.New("unexpected resume")
+}
+
 type fakeBuilder struct {
 	runner *fakeRunner
-	err    error
 	calls  int
 	// gotOwner 断言问答执行体也带上了当前用户（工具检索要用它）。
 	gotOwner int64
 }
 
-func (b *fakeBuilder) Build(_ context.Context, ownerID int64, _ *chatmodel.Resolved, registry *agent.Registry, onHits func([]agent.Numbered)) (agent.Runner, error) {
-	b.gotOwner = ownerID
+func (b *fakeBuilder) Build(_ *chatmodel.Resolved, meta agent.RunMeta, registry *agent.Registry, _ string, onHits func([]agent.Numbered)) agent.Runner {
+	b.gotOwner = meta.OwnerID
 	b.calls++
-	if b.err != nil {
-		return nil, b.err
-	}
 	b.runner.registry = registry
 	b.runner.onHits = onHits
-	return b.runner, nil
+	return b.runner
 }
 
 // testDeps 把可选的替身收成一个结构体：调用处只写关心的那几项。
@@ -193,7 +189,7 @@ func newTestService(t *testing.T, opts testDeps) *Service {
 	if opts.runs == nil {
 		opts.runs = &fakeRunStore{}
 	}
-	return NewService(opts.models, opts.runs, opts.builder, nil, nil, nil, nil, nil)
+	return NewService(opts.models, opts.runs, opts.builder, nil, nil, nil, nil)
 }
 
 func hitFixture() *agent.Hit {
@@ -384,16 +380,6 @@ func TestAskStopsWhenClientDisconnects(t *testing.T) {
 	}
 }
 
-// builder 在流开始前失败：Ask 返回错误，交给 handler 出 JSON。
-func TestAskReturnsBuilderErrorBeforeStream(t *testing.T) {
-	boom := errors.New("build failed")
-	svc := newTestService(t, testDeps{builder: &fakeBuilder{err: boom}})
-
-	if err := svc.Ask(context.Background(), testOwner, AskInput{Question: "q"}, &fakeEmitter{}); !errors.Is(err, boom) {
-		t.Fatalf("err = %v, want build error", err)
-	}
-}
-
 func TestParseCitations(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -455,14 +441,11 @@ func TestErrorDetailDoesNotExposeInternalError(t *testing.T) {
 	}
 }
 
-func TestCombineAnswerKeepsPartial(t *testing.T) {
-	if got := combineAnswer(" 先看文档。 ", " 已创建。 "); got != "先看文档。\n\n已创建。" {
-		t.Fatalf("combine = %q", got)
+func TestApprovalSnapshotRejectsOversizedState(t *testing.T) {
+	if _, err := encodeBatchState(&agent.State{Answer: strings.Repeat("x", 4<<20)}); !errors.Is(err, agent.ErrBudgetExceeded) {
+		t.Fatalf("oversized snapshot accepted: %v", err)
 	}
-	if got := combineAnswer("", "已创建。"); got != "已创建。" {
-		t.Fatalf("empty partial = %q", got)
-	}
-	if got := combineAnswer("先看。", "先看。\n\n已创建。"); got != "先看。\n\n已创建。" {
-		t.Fatalf("already-prefixed = %q", got)
+	if data, err := encodeBatchState(&agent.State{Version: 1}); err != nil || len(data) == 0 {
+		t.Fatalf("normal snapshot rejected: %v", err)
 	}
 }

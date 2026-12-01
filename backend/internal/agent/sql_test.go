@@ -2,8 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 )
@@ -67,16 +65,6 @@ func TestFormatSQLCell(t *testing.T) {
 	}
 }
 
-func TestToolBudgetIsShared(t *testing.T) {
-	b := newToolBudget(1)
-	if err := b.take(); err != nil {
-		t.Fatalf("first take: %v", err)
-	}
-	if err := b.take(); !errors.Is(err, ErrToolCallLimit) {
-		t.Fatalf("second take = %v, want ErrToolCallLimit", err)
-	}
-}
-
 type fakeSQLRunner struct {
 	result    SQLResult
 	err       error
@@ -98,12 +86,8 @@ func TestSQLToolRunsWithTenantAndAudits(t *testing.T) {
 		Rows:    [][]string{{"12"}},
 	}}
 	audits := &auditLog{}
-	tool, err := newSQLTool(runner, 7, newToolBudget(3), audits)
-	if err != nil {
-		t.Fatalf("newSQLTool: %v", err)
-	}
 
-	out, err := tool.InvokableRun(context.Background(), `{"sql":"SELECT count(*) FROM documents"}`)
+	parsed, err := queryKnowledge(t.Context(), sqlInput{SQL: "SELECT count(*) FROM documents"}, runner, 7, audits)
 	if err != nil {
 		t.Fatalf("InvokableRun: %v", err)
 	}
@@ -114,10 +98,6 @@ func TestSQLToolRunsWithTenantAndAudits(t *testing.T) {
 		t.Errorf("query = %q", runner.gotQuery)
 	}
 
-	var parsed sqlOutput
-	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
-		t.Fatalf("output not json: %v", err)
-	}
 	if parsed.RowCount != 1 || parsed.Rows[0][0] != "12" {
 		t.Errorf("output = %+v", parsed)
 	}
@@ -133,11 +113,7 @@ func TestSQLToolRunsWithTenantAndAudits(t *testing.T) {
 func TestSQLToolRecordsFailure(t *testing.T) {
 	runner := &fakeSQLRunner{err: ErrSQLDenied}
 	audits := &auditLog{}
-	tool, err := newSQLTool(runner, 7, newToolBudget(3), audits)
-	if err != nil {
-		t.Fatalf("newSQLTool: %v", err)
-	}
-	if _, err := tool.InvokableRun(context.Background(), `{"sql":"SELECT * FROM users"}`); err == nil {
+	if _, err := queryKnowledge(t.Context(), sqlInput{SQL: "SELECT * FROM users"}, runner, 7, audits); err == nil {
 		t.Fatal("want error")
 	}
 	items := audits.all()

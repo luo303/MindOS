@@ -15,10 +15,11 @@ import (
 
 // ModelMessage 是不依赖请求 SDK 的模型消息；工具结果沿用模型分配的调用 ID。
 type ModelMessage struct {
-	Role       string      `json:"role"`
-	Content    string      `json:"content,omitempty"`
-	Calls      []ModelCall `json:"tool_calls,omitempty"`
-	ToolCallID string      `json:"tool_call_id,omitempty"`
+	Role           string      `json:"role"`
+	Content        string      `json:"content,omitempty"`
+	Calls          []ModelCall `json:"tool_calls,omitempty"`
+	ToolCallID     string      `json:"tool_call_id,omitempty"`
+	MemoryDefaults bool        `json:"memory_defaults,omitempty"`
 }
 
 // ModelCall 表示已收齐 ID、名称和参数的工具调用。

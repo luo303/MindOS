@@ -369,6 +369,16 @@ func (r *Repository) ListChunks(ctx context.Context, ownerID, documentID int64, 
 	return chunks, nil
 }
 
+// VisibleChunkIDs 在事实库确认可检索的片段，避免重用 ES 尚未下架的证据。
+func (r *Repository) VisibleChunkIDs(ctx context.Context, ownerID int64, ids []int64) ([]int64, error) {
+	var visible []int64
+	err := r.db.WithContext(ctx).Table("document_chunks AS c").
+		Joins("JOIN documents AS d ON d.id = c.document_id").
+		Where("d.owner_id = ? AND d.status = ? AND c.id IN ?", ownerID, StatusReady, ids).
+		Pluck("c.id", &visible).Error
+	return visible, err
+}
+
 // CountChunks 返回某个文档的分块数。
 func (r *Repository) CountChunks(ctx context.Context, ownerID, documentID int64) (int64, error) {
 	var total int64

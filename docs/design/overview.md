@@ -75,8 +75,8 @@ MindOS 是一个**多用户、本地优先的 AI 个人知识与行动工作空�
 | `knowledge` | 文档、解析、切分、向量化、混合检索 | 只管"内容"，不认识会话与目标 |
 | `memory` | 记忆提炼、去重合并、召回打分 | 写入必须带来源；禁止整段对话入库 |
 | `action` | 目标、计划、任务、依赖、进度 | 只存结构与状态，计划内容由 agent 生成 |
-| `chat` | 会话、消息、SSE 推送 | 不认识 eino；只负责传输与存储 |
-| `agent` | Eino 运行时封装、工具、预算、审批、checkpoint | 不认识 gin；只调 service |
+| `chat` | 会话、消息、SSE 推送 | 不认识模型 SDK；负责编排、传输与存储 |
+| `agent` | 原生运行时、工具、预算、审批、checkpoint | 不认识 gin；只调 service |
 | `ctxbuild` | 上下文组装、token 预算、摘要压缩 | 不发起模型调用 |
 | `insight` | 周期总结与分析 | 只读知识/记忆/任务，不反向写入 |
 | `job` / `worker` | 异步任务表、派发、消费 | 不写 HTTP 响应 |
@@ -118,9 +118,9 @@ MindOS 是一个**多用户、本地优先的 AI 个人知识与行动工作空�
 用户发消息（POST /conversations/:id/messages，SSE 响应）
   → chat/service 落库 user message，创建 agent_runs(status=running)
   → ctxbuild 组装上下文：system + 记忆召回 + 知识检索 + 最近对话 + 摘要
-  → agent/runtime 启动 Eino Runner，逐事件写 agent_events 并推 SSE
+  → agent/runtime 顺序调用模型和工具，记录工具审计并推 SSE
   → 模型决定调用工具：读工具直接执行；写工具先发 approval_request 并挂起
-  → 审批通过后 runner.Resume，从 checkpoint 继续
+  → 审批决定收齐后，原生循环从 JSON 快照继续
   → 结束：写 assistant message、usage_ledger，run 置 succeeded
   → 异步 job(memory_extract) 从本轮对话提炼记忆
 ```
@@ -265,8 +265,7 @@ AAD 绑定 `owner_id`（密文被搬到别人的行上会解不开，而不是�
 `type` 为开放枚举：`thought` / `message` / `tool_call` / `tool_result` / `approval_request` / `error` / `final`。
 SSE 的推送源与事后回放源是同一张表——**先落库再推送**，断线重连用 `?since_seq=` 补齐。
 
-**agent_checkpoints**：`key text PK / run_id / state bytea / updated_at`。
-Eino 的 `CheckPointStore` 接口就是 `Set/Get(ctx, key, []byte)`，状态用 gob 序列化；不拆成列，因为它的结构随框架版本变化，拆列等于把框架内部结构焊进数据库。
+**agent_approval_batches**：保存批次、恢复租约与版本化 JSON 快照，成员在 `agent_approvals`。旧 `agent_checkpoints` 仅保留历史行。
 
 **agent_approvals**：`id / run_id / event_id / tool_name / arguments jsonb / risk_level / status(pending|approved|rejected|expired) / decided_at / note / created_at`
 **tool_audits**：`id / run_id / tool_name / arguments jsonb / status / duration_ms / result_digest / error_message / created_at`——参数全量、结果只存摘要（避免把整篇文档复制一遍）。
@@ -399,13 +398,7 @@ recency = exp(-days_since_last_recall / 30)
 
 ### 8.1 选型
 
-用 **Eino ADK**（`github.com/cloudwego/eino/adk`）而不是手写循环：
-
-- `ChatModelAgent` 已经实现 ReAct 循环、工具调用、Middleware 扩展点。
-- `Runner` 提供事件流、`CheckPointStore`、`Interrupt/Resume`、取消（`CancelMode`），这几样手写每个都要几百行且容易错。
-- `Runner` 的事件流形态（`AsyncIterator[*AgentEvent]`）天然适配 SSE。
-
-我们做的封装集中在 `internal/agent`：把 Eino 的 Agent/Event 翻译成我们自己的领域事件（落 `agent_events`），并注入预算、审批、审计三道横切逻辑。**上层代码不直接依赖 eino 的类型**——换框架时只改这一个包。
+原生 Go 循环负责模型、工具、暂停与恢复，复用 OpenAI 兼容请求 SDK 和 PostgreSQL。详见 [原生 Agent Runtime](native-agent-runtime.md)。
 
 ### 8.2 执行模式
 
@@ -445,13 +438,11 @@ recency = exp(-days_since_last_recall / 30)
 ### 8.5 人工介入（HITL）
 
 ```text
-模型发起写工具调用
-  → agent 生成 approval_request 事件（含工具名、参数、风险说明）
-  → run 状态置 waiting_approval，checkpoint 落库
-  → SSE 推给前端，展示"待确认卡片"
-  → 用户批准 → runner.Resume(checkpoint_id, 决策) → 继续执行
-  → 用户拒绝 → 事件写 rejected，模型收到"用户拒绝"的观察结果，自行调整
-  → 5 分钟未决策 → 置 expired，run 终止
+模型发起同一响应内的一组写工具调用
+  → 保存整批审批与 JSON 快照，SSE 通知前端等待
+  → 用户逐项决定，齐全后一次提交，后端按游标处理
+  → 拒绝项不执行；批准项事务提交写入、审计和游标
+  → 恢复模型续写，若有新提案则生成下一批
 ```
 
 **为什么用 checkpoint 而不是内存里挂个 channel 等**：进程重启、浏览器刷新都会让内存态消失；挂起的 run 必须能从数据库恢复。
@@ -511,7 +502,7 @@ draft ──用户确认──> approved ──开始执行──> active ──
 - 阈值：历史原文超过预算 30% 时触发。
 - 方式：把最早的一半消息交给模型摘要，写 `conversation_summaries`，原文保留但不进上下文。
 - 摘要要保留：用户明确表达的目标、约束、否定项（"不要用 X"）。这些丢了，后面的回答就会反复踩坑。
-- Eino 自带 `Summarization` 中间件，Phase 19 会先评估直接复用，不够再自建。
+- 滚动摘要由会话层与独立模型请求入口实现。
 
 ### 10.3 Token 估算
 
@@ -637,7 +628,7 @@ draft ──用户确认──> approved ──开始执行──> active ──
 | 全文检索（tsvector） | 专名、错误码、版本号精确命中 | 向量检索对这些词几乎无效 |
 | RabbitMQ | 长任务与请求解耦、失败重试、死信 | 文档解析卡住 HTTP 请求，重试靠重启 |
 | jobs 表 | 任务真相与可观测性 | 消息丢失即任务丢失，无法对账 |
-| Eino ADK | ReAct 循环、checkpoint、取消、事件流 | 手写循环，状态恢复与取消每个都是坑 |
+| 原生 Go Agent + 请求 SDK | 显式 ReAct 循环、工具、快照和恢复 | 避免运行时黑盒，模型协议仍复用 SDK |
 | SSE | 流式回答与执行轨迹 | 只能轮询，用户体验差一个量级 |
 | Redis（按需） | 缓存与限流 | 单用户本地场景可以先用进程内缓存，暂不引入 |
 | MinIO（S3 协议） | 原始文件存储（唯一后端） | 原文跟应用容器的磁盘绑在一起：重建、换机器、多实例都会让"重索引/重算向量"失去依据。因此不做成本地目录可切换的配置项 |

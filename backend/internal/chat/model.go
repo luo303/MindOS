@@ -1,6 +1,6 @@
 // Package chat 是问答模块：一次 ask 请求的编排、SSE 事件、运行记录。
 //
-// 它不认识 Eino（模型与会话由 internal/agent 提供），也不认识检索细节
+// 它不认识模型 SDK，也不认识检索细节
 // （检索发生在 agent 的 search_knowledge 工具里）。这样 SSE 协议、
 // 引用映射、落库这几件事可以脱离模型单独测试。
 package chat

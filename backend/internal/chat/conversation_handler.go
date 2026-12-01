@@ -138,42 +138,6 @@ type approvalDecisionRequest struct {
 	Decision string `json:"decision" binding:"required"`
 }
 
-// DecideApproval 是 POST /approvals/:id/decision。
-//
-// 响应是 SSE：批准后 Resume 的每个 delta 直接推给前端，不再等整段回答。
-func (h *Handler) DecideApproval(c *gin.Context) {
-	p, ok := auth.PrincipalFrom(c)
-	if !ok {
-		httpx.Fail(c, httpx.ErrAuthRequired)
-		return
-	}
-	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("审批编号不合法，请刷新审批列表"))
-		return
-	}
-	var req approvalDecisionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请选择批准或拒绝"))
-		return
-	}
-	if req.Decision != "approve" && req.Decision != "reject" {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请选择批准或拒绝"))
-		return
-	}
-	writer := &sseWriter{c: c}
-	_, err = h.svc.DecideApproval(c.Request.Context(), p.UserID, id, req.Decision == "approve", writer)
-	if err == nil {
-		return
-	}
-	if writer.started {
-		code, message, retryable := classifyRunError(err)
-		_ = writer.ErrorDetail(code, message, errorDetail(err), retryable)
-		return
-	}
-	httpx.Fail(c, mapAskError(err))
-}
-
 // ListMessages 是 GET /conversations/:id/messages。
 func (h *Handler) ListMessages(c *gin.Context) {
 	p, ok := auth.PrincipalFrom(c)

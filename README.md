@@ -19,7 +19,7 @@ MindOS 是一个多用户、本地优先的 AI 个人工作空间：每个账号
 | 账号 | 注册、登录、登出、改密码；按用户隔离知识、问答与模型配置 | 已实现 |
 | Knowledge | 文档/笔记入库、解析、切分、分块向量化、管理、异步任务链路、混合检索与带引用问答 | 已实现 |
 | Memory | 回复语言、详略、代码示例语言三种跨会话偏好；手动维护、显式提议确认、历史与来源 | 首版已实现 |
-| Agent | Eino ADK 运行时、工具调用、预算闸门、checkpoint、人工审批、事件回放 | 未开始 |
+| Agent | Go 原生循环、工具调用、预算闸门、版本化快照、批量审批 | 已实现 |
 | Action | 目标 → 计划 → 任务三级结构，依赖与进度，Agent 拆解 + 人工确认 | 未开始 |
 | Context | 分段 token 预算、记忆与知识编排、历史摘要压缩 | 未开始 |
 | Insights | 周期总结、学习进度、知识关联发现 | 未开始 |
@@ -32,7 +32,7 @@ MindOS 是一个多用户、本地优先的 AI 个人工作空间：每个账号
 | 数据访问 | GORM（链式 API）+ pgx |
 | 主库 | PostgreSQL 16 + pgvector（业务数据、向量、全文检索同库） |
 | 异步 | RabbitMQ（派发）+ `jobs` 表（状态真相） |
-| Agent | Eino / Eino ADK（ReAct、checkpoint、interrupt/resume） |
+| Agent | Go 原生 ReAct、PostgreSQL JSON 快照、OpenAI 兼容请求 SDK |
 | 实时 | SSE（流式回答与执行轨迹） |
 | 模型 | OpenAI 兼容 API，LLM 与 Embedding 均可替换 |
 | 前端 | React + TypeScript + Vite + Tailwind CSS + shadcn/ui |
@@ -54,7 +54,7 @@ mindos/
 │   │   ├── platform/        PostgreSQL、文件存储、MQ、模型客户端
 │   │   ├── knowledge/       文档、解析、切分、检索
 │   │   ├── memory/          记忆提炼、合并、召回
-│   │   ├── agent/           Eino 封装、工具、预算、审批、审计
+│   │   ├── agent/           原生循环、工具、预算、审批、审计
 │   │   ├── chat/            会话、消息、SSE
 │   │   ├── action/          目标、计划、任务
 │   │   ├── ctxbuild/        上下文组装与 token 预算
@@ -167,7 +167,7 @@ docker compose --env-file backend/.env -f deployments/docker-compose.yml down -v
 
 ## 数据库迁移
 
-迁移文件在 `backend/migrations/`，命名对齐 golang-migrate（`0001_xxx.up.sql` / `0001_xxx.down.sql`），由 `cmd/migrate` 执行。**`server` 启动时不会自动迁移**：部署与数据结构变更分开，误重启不会动到库。
+迁移文件在 `backend/migrations/`，命名对齐 golang-migrate（`0001_xxx.up.sql` / `0001_xxx.down.sql`），由 `cmd/migrate` 执行。**`server` 启动时不会自动迁移**：部署与数据结构变更分开，误重启不会动到库。原生 Agent 要求数据库已完成 `0031`：有旧实例时先在兼容版本停止新问答、处理遗留审批，再停旧实例、执行迁移并启动新版本。迁移保留历史审批和旧快照，不向已退役格式写入。
 
 | 命令（工作目录 `backend/`） | 作用 |
 |---|---|

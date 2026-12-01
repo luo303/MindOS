@@ -9,10 +9,8 @@ import (
 
 const (
 	StatusPending   = "pending"
-	StatusApproved  = "approved"
 	StatusRejected  = "rejected"
 	StatusCompleted = "completed"
-	StatusExpired   = "expired"
 	StatusFailed    = "failed"
 )
 
@@ -68,15 +66,14 @@ type Request struct {
 	ToolName       string     `gorm:"column:tool_name" json:"tool_name"`
 	Arguments      JSON       `gorm:"column:arguments;type:jsonb" json:"arguments"`
 	Summary        string     `gorm:"column:summary" json:"summary"`
-	CheckpointID   *string    `gorm:"column:checkpoint_id" json:"checkpoint_id,omitempty"`
-	InterruptID    *string    `gorm:"column:interrupt_id" json:"interrupt_id,omitempty"`
-	PartialAnswer  string     `gorm:"column:partial_answer" json:"partial_answer,omitempty"`
-	Status         string     `gorm:"column:status" json:"status"`
-	ExpiresAt      time.Time  `gorm:"column:expires_at" json:"expires_at"`
-	DecidedAt      *time.Time `gorm:"column:decided_at" json:"decided_at,omitempty"`
-	Result         JSON       `gorm:"column:result;type:jsonb" json:"result"`
-	CreatedAt      time.Time  `gorm:"column:created_at" json:"created_at"`
-	UpdatedAt      time.Time  `gorm:"column:updated_at" json:"updated_at"`
+
+	PartialAnswer string     `gorm:"column:partial_answer" json:"partial_answer,omitempty"`
+	Status        string     `gorm:"column:status" json:"status"`
+	ExpiresAt     time.Time  `gorm:"column:expires_at" json:"expires_at"`
+	DecidedAt     *time.Time `gorm:"column:decided_at" json:"decided_at,omitempty"`
+	Result        JSON       `gorm:"column:result;type:jsonb" json:"result"`
+	CreatedAt     time.Time  `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt     time.Time  `gorm:"column:updated_at" json:"updated_at"`
 }
 
 func (Request) TableName() string { return "agent_approvals" }

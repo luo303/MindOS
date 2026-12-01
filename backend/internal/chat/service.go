@@ -1,6 +1,6 @@
-// 本文件是问答的编排层：检索 → 阈值闸门 → 编号 → 跑 agent → 裁决 → 落库。
+// 本文件编排问答：组装已有上下文 → 运行 Agent → 发流式事件 → 保存轮次。
 //
-// 它不认识 gin，也不认识 Eino：事件通过 Emitter 出去，模型通过 agent.Runner 进来。
+// 它不认识 gin，也不认识模型 SDK：事件通过 Emitter 出去，模型通过 agent.Runner 进来。
 // 这样整个编排（包括"什么时候拒答""引用算不算合法"）可以在没有任何
 // HTTP 与模型的情况下测完。
 package chat
@@ -26,7 +26,6 @@ import (
 	"github.com/luo303/mindos/backend/internal/knowledge"
 	"github.com/luo303/mindos/backend/internal/memory"
 	"github.com/luo303/mindos/backend/internal/middleware"
-	"github.com/luo303/mindos/backend/internal/todo"
 )
 
 const (
@@ -69,7 +68,7 @@ type ModelResolver interface {
 // onHits 是工具检索后的回调：检索已移进 agent，chat 不再预检索，
 // 但"本次依据"仍要推给前端，所以由 builder 把它转交给工具。
 type AnswererBuilder interface {
-	Build(ctx context.Context, ownerID int64, target *chatmodel.Resolved, registry *agent.Registry, onHits func([]agent.Numbered)) (agent.Runner, error)
+	Build(target *chatmodel.Resolved, meta agent.RunMeta, registry *agent.Registry, question string, onHits func([]agent.Numbered)) agent.Runner
 }
 
 // Emitter 是事件出口：handler 实现它写 SSE，测试实现它收集事件序列。
@@ -123,7 +122,6 @@ type DonePayload struct {
 	AssistantMessageID int64 `json:"assistant_message_id,omitempty"`
 	// AwaitingApproval 为 true 时本轮停在 checkpoint，等待审批。
 	AwaitingApproval bool  `json:"awaiting_approval,omitempty"`
-	ApprovalID       int64 `json:"approval_id,omitempty"`
 	ApprovalBatchID  int64 `json:"approval_batch_id,omitempty"`
 }
 
@@ -151,10 +149,8 @@ type Service struct {
 	convs       *ConversationRepository
 	memory      *ConversationMemory
 	approvals   *approval.Service
-	todos       *todo.Service
 	log         *zap.Logger
 	preferences *memory.Service
-	native      *agent.Builder
 	batches     *batchRepository
 }
 
@@ -178,20 +174,23 @@ func (s *Service) ReadMemoryTurn(ctx context.Context, ownerID, conversationID, m
 }
 
 // NewService 组装编排层。依赖全部由 cmd/server 注入；memory 允许为 nil。
-func NewService(models ModelResolver, runs RunStore, builder AnswererBuilder, convs *ConversationRepository, memory *ConversationMemory, approvals *approval.Service, todos *todo.Service, log *zap.Logger) *Service {
+func NewService(models ModelResolver, runs RunStore, builder AnswererBuilder, convs *ConversationRepository, memory *ConversationMemory, approvals *approval.Service, log *zap.Logger) *Service {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &Service{
+	svc := &Service{
 		models:    models,
 		runs:      runs,
 		builder:   builder,
 		convs:     convs,
 		memory:    memory,
 		approvals: approvals,
-		todos:     todos,
 		log:       log,
 	}
+	if convs != nil {
+		svc.batches = &batchRepository{db: convs.db, approvals: approvals}
+	}
+	return svc
 }
 
 // historyLimit 是热层带进模型的最大消息条数。
@@ -236,15 +235,6 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 	if _, err := s.convs.Get(ctx, ownerID, conversationID); err != nil {
 		return err
 	}
-	if s.approvals != nil {
-		pending, err := s.approvals.HasPending(ctx, ownerID, conversationID)
-		if err != nil {
-			return err
-		}
-		if pending {
-			return ErrApprovalPending
-		}
-	}
 	resolved, err := s.models.Resolve(ctx, ownerID, in.ChatModelID)
 	if err != nil {
 		return err
@@ -256,15 +246,11 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 		extractModelID = resolved.ID
 	}
 	var userMsg *Message
-	if s.batches != nil {
-		err = s.batches.prepareAsk(ctx, ownerID, conversationID, func(ctx context.Context, tx *gorm.DB) error {
-			var appendErr error
-			userMsg, appendErr = NewConversationRepository(tx).appendMessage(ctx, ownerID, conversationID, RoleUser, strings.TrimSpace(in.Question), RawJSON("[]"), nil, nil, extractModelID)
-			return appendErr
-		})
-	} else {
-		userMsg, err = s.convs.appendMessage(ctx, ownerID, conversationID, RoleUser, strings.TrimSpace(in.Question), RawJSON("[]"), nil, nil, extractModelID)
-	}
+	err = s.batches.prepareAsk(ctx, ownerID, conversationID, func(ctx context.Context, tx *gorm.DB) error {
+		var appendErr error
+		userMsg, appendErr = NewConversationRepository(tx).appendMessage(ctx, ownerID, conversationID, RoleUser, strings.TrimSpace(in.Question), RawJSON("[]"), nil, nil, extractModelID)
+		return appendErr
+	})
 	if err != nil {
 		return err
 	}
@@ -295,7 +281,7 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 		} else if defaults != "" {
 			memoryGuidance += "\n" + defaults
 		}
-		history = append([]agent.HistoryMessage{{Role: "system", Content: memoryGuidance}}, history...)
+		history = append([]agent.HistoryMessage{{Role: "system", Content: memoryGuidance, MemoryDefaults: true}}, history...)
 	}
 
 	return s.execute(ctx, ownerID, in, resolved, history, &conversationID, userMsg.ID, usePreferences, emit)
@@ -364,12 +350,11 @@ func (s *Service) execute(
 
 	// 每次 run 一个 checkpoint：写工具中断后，审批 API 用它恢复。
 	checkpointID := uuid.NewString()
-	// 写工具需要知道当前会话/用户消息/模型；通过 context 传，不改 Runner 接口。
+	// 写工具使用宿主绑定的会话、账号和模型。
 	meta := agent.RunMeta{OwnerID: ownerID, CheckpointID: checkpointID, UserMessageID: userMessageID, ChatModelID: resolved.ID, MemoryEnabled: memoryEnabled}
 	if conversationID != nil {
 		meta.ConversationID = *conversationID
 	}
-	runCtx = agent.WithRunMeta(runCtx, meta)
 	runCtx = agent.WithProgress(runCtx, emit.AgentStatus)
 
 	// 本次 run 的编号表。检索已经移进 agent，这里只负责收集工具返回的片段。
@@ -388,68 +373,20 @@ func (s *Service) execute(
 		answer.WriteString(delta)
 		return emit.Delta(delta)
 	}
-	var result *agent.Result
-	var runErr error
-	if s.native != nil {
-		var state *agent.State
-		runner := s.native.BuildNative(resolved, meta, registry, question, onHits)
-		state, result, runErr = runner.Run(runCtx, msgs, s.batches.journal(meta, nil), onDelta)
-		if runErr == nil && result == nil {
-			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			done, pauseErr := s.batches.pause(persistCtx, meta, nil, state)
-			if pauseErr == nil {
-				return emit.Done(done)
-			}
-			runErr = pauseErr
+	runner := s.builder.Build(resolved, meta, registry, question, onHits)
+	state, result, runErr := runner.Run(runCtx, msgs, s.batches.journal(meta, nil), onDelta)
+	if runErr == nil && result == nil {
+		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		done, err := s.batches.pause(persistCtx, meta, nil, state)
+		if err == nil {
+			return emit.Done(done)
 		}
-	} else {
-		answerer, err := s.builder.Build(runCtx, ownerID, resolved, registry, onHits)
-		if err != nil {
-			if conversationID != nil {
-				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-				defer cancel()
-				if cleanupErr := s.convs.abandonMemoryTurn(cleanupCtx, ownerID, *conversationID, userMessageID); cleanupErr != nil {
-					s.log.Warn("clear incomplete memory turn failed", zap.Error(cleanupErr))
-				}
-			}
-			return err
-		}
-		result, runErr = answerer.Ask(runCtx, msgs, onDelta)
+		runErr = err
 	}
 	if runErr != nil {
 		return s.finishFailed(ctx, ownerID, emit, start, question, resolved, answer.String(), runErr, conversationID, userMessageID)
 	}
-	if result != nil && result.Pending != nil {
-		// 工具已创建 pending 审批，checkpoint 已由 Runner 写入 PG。
-		// partial answer 是中断前已经推给用户的正文；它必须落库，否则切页/刷新后
-		// 这段内容只剩前端内存，Resume 也无法拼回最终 assistant 消息。
-		partial := answer.String()
-		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer persistCancel()
-		if s.approvals != nil {
-			_ = s.approvals.SetInterrupt(persistCtx, checkpointID, result.Pending.InterruptID)
-			if err := s.approvals.SetPartialAnswer(persistCtx, ownerID, result.Pending.ApprovalID, partial); err != nil {
-				s.log.Warn("save approval partial answer failed",
-					zap.Int64("approval_id", result.Pending.ApprovalID), zap.Error(err))
-			}
-		}
-		result.Pending.PartialAnswer = partial
-		payload := DonePayload{
-			ChatModelID:      resolved.ID,
-			AwaitingApproval: true,
-			ApprovalID:       result.Pending.ApprovalID,
-		}
-		if conversationID != nil {
-			payload.ConversationID = *conversationID
-		}
-		payload.UserMessageID = userMessageID
-		if err := emit.Done(payload); err != nil {
-			return err
-		}
-		return nil
-	}
-
 	// 引用只做映射：正文里出现、且这次真的登记过的编号。
 	citations := citationsFromAnswer(result.Answer, registry)
 	finalAnswer := result.Answer

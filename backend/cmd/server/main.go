@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -169,20 +170,22 @@ func run() error {
 	// 5. HTTP 组件装配。
 	health := handler.NewHealthHandler(db, cfg.DB.PingTimeout, version)
 
-	// 迁移诊断依赖底层 *sql.DB（不是 GORM 会话）：migrate 包面向 database/sql
-	// 设计，与具体 ORM 解耦。server 自己不执行迁移，只读取版本做诊断。
+	// server 不执行迁移，只确认版本和旧审批写入保护已就绪。
 	sqlDB, err := db.DB()
 	if err != nil {
 		return fmt.Errorf("get sql.DB: %w", err)
 	}
 	runner := migrate.New(sqlDB, migrations.FS)
-	if st, err := runner.Version(context.Background()); err != nil {
-		log.Warn("query migration version", zap.Error(err))
-	} else {
-		log.Info("migration status",
-			zap.Int("version", st.Version),
-			zap.Bool("dirty", st.Dirty))
+	versionCtx, cancelVersion := context.WithTimeout(ctx, 5*time.Second)
+	st, err := runner.Version(versionCtx)
+	if err == nil {
+		err = verifyAgentSchema(versionCtx, sqlDB, st)
 	}
+	cancelVersion()
+	if err != nil {
+		return fmt.Errorf("check agent schema: %w", err)
+	}
+	log.Info("migration status", zap.Int("version", st.Version), zap.Bool("dirty", st.Dirty))
 
 	// 文档原文存储：只有 MinIO 一种实现，没有本地目录备选。
 	// 启动时就建连并确保 bucket 存在：端点不通、凭据不对属于"部署错了"，
@@ -328,25 +331,22 @@ func run() error {
 	// 是否检索、检索几次由模型在 ReAct 循环里决定。
 	// embedding 为 nil 时 Search 直接报"未配置"，不会悄悄退化成全文检索。
 	// SEARCH_BACKEND=es 时换成 ES 读模型；否则保持 PG 原生检索。
-	var searcher knowledge.SearcherAPI = knowledge.NewSearcher(knowledge.NewRepository(db), embedding)
+	knowledgeRepo := knowledge.NewRepository(db)
+	var searcher knowledge.SearcherAPI = knowledge.NewSearcher(knowledgeRepo, embedding)
 	if esClient != nil {
 		searcher = knowledge.NewESSearcher(esClient, embedding, cfg.Elastic.IndexPrefix)
 	}
 
 	todoSvc := todo.NewService(todo.NewRepository(db))
 	approvalSvc := approval.NewService(approval.NewRepository(db))
-	checkpointStore := agent.NewCheckpointStore(db)
 
 	agentBuilder := agent.NewBuilder(
 		knowledgeRetriever{searcher: searcher},
 		sqlExecutor,
 		todoSvc,
-		approvalSvc,
-		checkpointStore,
 		agent.DefaultLimits(),
 		cfg.Rag.TopK,
-		log.Named("agent"),
-	)
+	).WithChunkVisibility(knowledgeRepo.VisibleChunkIDs)
 
 	// 会话冷层：消息索引器负责写 ES，MessageSearcher 负责召回。
 	// embedding 为 nil 时只走关键词，摘要仍可用。
@@ -368,9 +368,8 @@ func run() error {
 		chat.NewConversationRepository(db),
 		chatMemory,
 		approvalSvc,
-		todoSvc,
 		log.Named("chat"),
-	).WithPreferences(preferences).WithNativeAgent(agentBuilder)
+	).WithPreferences(preferences)
 
 	// 任务表在业务层之前创建：knowledge 需要它判断"取消时任务排着队还是在跑"，
 	// 消费端需要它写进度，两者共用同一个对象。
@@ -763,6 +762,25 @@ func (p relayPublisher) Publish(ctx context.Context, m outbox.Message) error {
 		return fmt.Errorf("%w: %v", outbox.ErrQueueUnavailable, err)
 	}
 	return err
+}
+
+func verifyAgentSchema(ctx context.Context, db *sql.DB, status migrate.Status) error {
+	if status.Dirty {
+		return fmt.Errorf("migration %04d is dirty; verify the actual schema and follow the migration recovery guide", status.Version)
+	}
+	if status.Version < 31 {
+		return fmt.Errorf("agent runtime needs migration 0031 or later (database version %d); run go run ./cmd/migrate up", status.Version)
+	}
+	var guarded bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_trigger
+		WHERE tgrelid = to_regclass('agent_approvals') AND tgname = 'agent_approvals_native_writes_only'
+		AND tgenabled IN ('O', 'A'))`).Scan(&guarded); err != nil {
+		return fmt.Errorf("query legacy approval write guard: %w", err)
+	}
+	if !guarded {
+		return errors.New("legacy approval write guard is not enabled; inspect migration 0031 before starting")
+	}
+	return nil
 }
 
 // knowledgeRetriever 把 knowledge.Searcher 适配成 agent.Retriever。

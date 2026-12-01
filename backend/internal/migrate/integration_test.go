@@ -36,6 +36,58 @@ func setupTestDB(t *testing.T) *Runner {
 	return New(db, migrations.FS)
 }
 
+func TestLegacyApprovalRetirementIntegration(t *testing.T) {
+	runner := setupTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := runner.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var owner int64
+	if err := runner.db.QueryRowContext(ctx, `INSERT INTO users (email, password_hash) VALUES ('retirement@example.test', 'test') RETURNING id`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	insert := `INSERT INTO agent_approvals (owner_id, tool_name, summary, status, expires_at)
+		VALUES ($1, 'create_todo', 'test', $2, now() + $3::interval)`
+	for _, status := range []string{"pending", "approved"} {
+		expiry := "1 day"
+		if status == "approved" {
+			expiry = "-1 day"
+		}
+		if _, err := runner.db.ExecContext(ctx, insert, owner, status, expiry); err != nil {
+			t.Fatal(err)
+		}
+		if err := runner.Up(ctx); err == nil || !strings.Contains(err.Error(), "legacy approvals still active") {
+			t.Fatalf("retirement with %s approval: %v", status, err)
+		}
+		if version, err := runner.Version(ctx); err != nil || !version.Dirty || version.Version != 31 {
+			t.Fatalf("blocked migration should leave version 31 dirty: %+v %v", version, err)
+		}
+		if _, err := runner.db.ExecContext(ctx, `UPDATE agent_approvals SET status = 'completed' WHERE owner_id = $1`, owner); err != nil {
+			t.Fatal(err)
+		}
+		if err := runner.Force(ctx, 30); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := runner.db.ExecContext(ctx, insert, owner, "pending", "-1 day"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.db.ExecContext(ctx, insert, owner, "pending", "1 day"); err == nil {
+		t.Fatal("retired writer can still insert a pending approval")
+	}
+	var count int
+	if err := runner.db.QueryRowContext(ctx, `SELECT count(*) FROM agent_approvals WHERE owner_id = $1`, owner).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("approval history changed: count=%d err=%v", count, err)
+	}
+}
+
 func TestUpDownUpIntegration(t *testing.T) {
 	runner := setupTestDB(t)
 	ctx := context.Background()

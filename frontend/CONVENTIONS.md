@@ -41,6 +41,7 @@
 - `useEffect` 只用于同步外部系统（订阅、DOM 测量、第三方实例）。事件行为写在事件回调里，不绕到 effect 里。
 - 本项目服务端状态一律走 TanStack Query，**不复制进本地 `useState`**；请求取消由 Query 传下来的 `signal` 负责，不手写竞态判断。
 - **正在生成的流式回答是例外**：它属于某个会话的临时状态，放模块级 store（`pages/chat/live.ts`），按 `conversationId` 建条目；页面只订阅当前会话。禁止用一个全局 `pending` 代表所有会话。
+- 对话审批草稿按批次存放，切页保留，整页刷新以服务器批次为准；单项按钮只记录本地决定，齐全后一次提交，续跑沿用原轮次。
 - SPA 路由切换不 abort 业务流；只有整页刷新/关闭才断连接。流结束后把 messages 查询标脏，不要用旧缓存覆盖 live。
 - Hooks 只在组件顶层调用，禁止条件调用；**禁止 `eslint-disable` 绕过 hooks 规则**。
 - `useMemo` 只做纯计算，不许在里面 `setState`；不要为"优化"随手加 `useMemo` / `useCallback`，`useCallback` 的返回值不能当组件用。

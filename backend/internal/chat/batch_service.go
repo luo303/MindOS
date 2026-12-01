@@ -16,16 +16,9 @@ import (
 	"github.com/luo303/mindos/backend/internal/middleware"
 )
 
-// WithNativeAgent 将新问答切到原生循环；旧 checkpoint 仍由兼容构造器恢复。
-func (s *Service) WithNativeAgent(builder *agent.Builder) *Service {
-	s.native = builder
-	s.batches = &batchRepository{db: s.convs.db, approvals: s.approvals}
-	return s
-}
-
 // DecideApprovalBatch 认领已经校验的整批决定，继续同一条问答运行。
 func (s *Service) DecideApprovalBatch(ctx context.Context, owner, batchID int64, decisions []BatchDecision, emit Emitter) error {
-	if s.batches == nil || s.native == nil {
+	if s.batches == nil {
 		return approval.ErrNotFound
 	}
 	row, state, replay, err := s.batches.claim(ctx, owner, batchID, decisions)
@@ -45,7 +38,7 @@ func (s *Service) DecideApprovalBatch(ctx context.Context, owner, batchID int64,
 	resolved, runErr := s.models.Resolve(ctx, owner, &meta.ChatModelID)
 	if runErr == nil {
 		runCtx := agent.WithProgress(ctx, emit.AgentStatus)
-		runner := s.native.BuildNative(resolved, meta, registry, state.Question, func(hits []agent.Numbered) {
+		runner := s.builder.Build(resolved, meta, registry, state.Question, func(hits []agent.Numbered) {
 			_ = emit.Retrieval(retrievalPayload(hits))
 		})
 		var result *agent.Result

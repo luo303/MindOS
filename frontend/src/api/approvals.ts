@@ -43,21 +43,6 @@ export async function fetchConversationApprovals(
   return data.items ?? []
 }
 
-/** 审批后从 checkpoint 恢复，delta 与普通问答同形，直接续到会话里。 */
-export function streamApprovalDecision(
-  id: number,
-  decision: Decision,
-  handlers: AskHandlers,
-  signal?: AbortSignal,
-): Promise<void> {
-  return streamSSE(
-    '/approvals/' + id + '/decision',
-    { decision },
-    handlers,
-    signal,
-  )
-}
-
 export function streamApprovalBatch(id: number, decisions: BatchDecision[], handlers: AskHandlers, signal?: AbortSignal) {
   return streamSSE(`/approval-batches/${id}/decisions`, { decisions }, handlers, signal)
 }

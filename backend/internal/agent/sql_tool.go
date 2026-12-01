@@ -5,9 +5,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/cloudwego/eino/components/tool"
-	"github.com/cloudwego/eino/components/tool/utils"
 )
 
 // sqlInput 是 query_knowledge 的参数。
@@ -59,16 +56,6 @@ collection 为分类；embed_status 为向量化状态（pending/running/done/fa
 //
 // 租户 ID 在构造时由宿主传入，工具的 schema 里没有这个字段：
 // 模型无法要求"查别人的数据"，代码也不会从 SQL 文本里解析租户。
-func newSQLTool(runner SQLRunner, tenantID int64, budget *toolBudget, audits *auditLog) (tool.InvokableTool, error) {
-	invoke := func(ctx context.Context, in sqlInput) (sqlOutput, error) {
-		if err := budget.take(); err != nil {
-			return sqlOutput{}, err
-		}
-		return queryKnowledge(ctx, in, runner, tenantID, audits)
-	}
-	return utils.InferTool("query_knowledge", sqlToolDescription, invoke)
-}
-
 func queryKnowledge(ctx context.Context, in sqlInput, runner SQLRunner, tenantID int64, audits *auditLog) (sqlOutput, error) {
 	query := strings.TrimSpace(in.SQL)
 	start := time.Now()

@@ -56,9 +56,9 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 	approvals := approval.NewService(approval.NewRepository(db))
 	todos := todo.NewService(todo.NewRepository(db))
 	models := &fakeResolver{resolved: &chatmodel.Resolved{ID: 4, BaseURL: model.URL, Model: "stub", APIKey: "fixture-key"}}
-	builder := agent.NewBuilder(nil, nil, todos, approvals, nil, agent.DefaultLimits(), 8, nil)
+	builder := agent.NewBuilder(nil, nil, todos, agent.DefaultLimits(), 8)
 	newService := func() *Service {
-		return NewService(models, NewRepository(db), builder, conversations, nil, approvals, todos, nil).WithNativeAgent(builder)
+		return NewService(models, NewRepository(db), builder, conversations, nil, approvals, nil)
 	}
 	service := newService()
 	initial := &fakeEmitter{}
@@ -73,9 +73,6 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 		t.Fatalf("batch projection: %+v, err=%v", members, err)
 	}
 	decisions := []BatchDecision{{ApprovalID: members[1].ID, Decision: "reject"}, {ApprovalID: members[0].ID, Decision: "approve"}}
-	if _, err := service.DecideApproval(ctx, owner, members[0].ID, true, &fakeEmitter{}); !errors.Is(err, approval.ErrBatchRequired) {
-		t.Fatalf("old endpoint accepted a batch member: %v", err)
-	}
 	if err := service.DecideApprovalBatch(ctx, owner, initial.done.ApprovalBatchID, decisions[:1], &fakeEmitter{}); !errors.Is(err, errInvalidDecisions) {
 		t.Fatalf("partial decisions: %v", err)
 	}
@@ -115,6 +112,9 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	service = newService()
+	if err := service.AskInConversation(ctx, owner, conversation.ID, AskInput{Question: "租约过期后另起一轮"}, &fakeEmitter{}); !errors.Is(err, ErrApprovalPending) {
+		t.Fatalf("new chat bypassed a retryable batch: %v", err)
+	}
 	second := &fakeEmitter{}
 	if err := service.DecideApprovalBatch(ctx, owner, row.ID, decisions, second); err != nil {
 		t.Fatal(err)

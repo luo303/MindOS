@@ -186,7 +186,7 @@ hot = messages
 ```
 
 - 默认 16 条；如果超过 4k token，从最老的开始丢，直到进入预算；
-- 热层消息按原样作为 Eino 的 `user` / `assistant` 消息传入，不拼成字符串；
+- 热层消息按原样作为运行时的 `user` / `assistant` 消息传入，不拼成字符串；
 - 热层不依赖摘要是否完成，保证最近对话永远在。
 
 ## 6. 滚动摘要
@@ -390,7 +390,7 @@ messages:
 ## 9. 与 Agent / 工具的关系
 
 - `agent.Runner` 从 `Ask(ctx, question, ...)` 扩展为 `Ask(ctx, history []*schema.Message, ...)`；
-  用 Eino 的 `Runner.Run(ctx, messages)`（`Query` 只是单条 user 的便捷方法）；
+  用原生 `Run` 接入构造好的消息历史；
 - 热层就是 `history`；摘要与冷层由 `chat` 组装成 system 里的文本块；
 - 每轮自己的 `registry`；历史里的 `[n]` 不复用；
 - `query_knowledge` 只查知识库，不查 `messages` / `conversation_summaries`；
@@ -500,7 +500,7 @@ dispatcher 发布到 RabbitMQ；consumer 按 `conversation.summarize` 注册到 
 
 - 迁移 0015：`conversations` / `messages`；`qa_runs` 增加 `conversation_id`。
 - 后端：会话 CRUD、按会话发消息（SSE）、消息按 `seq` 落库、标题取首条用户消息；
-  `agent.Runner` 改为接收 `HistoryMessage` 列表，用 Eino `Runner.Run` 带最近 16 条。
+  `agent.Runner` 改为接收 `HistoryMessage` 列表，用 `Run` 带最近 16 条。
 - 前端：对话页加载会话与历史，按会话发送；`/ask` 保留为一次性问答。
 - 测试：会话仓储、历史拼接、跨租户 404、迁移 up/down。
 - 阶段 2/3（2026-11-19）：

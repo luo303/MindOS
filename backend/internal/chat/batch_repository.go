@@ -24,7 +24,8 @@ const (
 	batchFailed    = "failed"
 	batchExpired   = "expired"
 	// 大于单次模型调用的 60 秒；在每次受限外部调用前刷新。
-	batchLease = 90 * time.Second
+	batchLease         = 90 * time.Second
+	maxBatchStateBytes = 4 << 20
 )
 
 var (
@@ -118,7 +119,7 @@ func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation
 			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error
 		if err == nil {
 			now := time.Now().UTC()
-			if row.Status == batchPending && row.ExpiresAt.After(now) || row.Status == batchResuming && row.LeaseUntil != nil && row.LeaseUntil.After(now) {
+			if row.ExpiresAt.After(now) || row.Status == batchResuming && row.LeaseUntil != nil && row.LeaseUntil.After(now) {
 				return ErrApprovalPending
 			}
 			status := batchExpired
@@ -143,11 +144,6 @@ func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if pending, err := repo.approvals.InTransaction(tx).HasPending(ctx, owner, conversation); err != nil {
-			return err
-		} else if pending {
-			return ErrApprovalPending
-		}
 		return appendUser(ctx, tx)
 	})
 }
@@ -156,7 +152,7 @@ func (repo *batchRepository) pause(ctx context.Context, meta agent.RunMeta, prio
 	row := approvalBatch{OwnerID: meta.OwnerID, ConversationID: meta.ConversationID, UserMessageID: meta.UserMessageID,
 		ChatModelID: meta.ChatModelID, RunKey: meta.CheckpointID, MemoryEnabled: meta.MemoryEnabled, Status: batchPending,
 		ExpiresAt: time.Now().UTC().Add(approval.DefaultTTL), PartialAnswer: state.Answer}
-	serialized, err := json.Marshal(state)
+	serialized, err := encodeBatchState(state)
 	if err != nil {
 		return DonePayload{}, err
 	}
@@ -171,14 +167,10 @@ func (repo *batchRepository) pause(ctx context.Context, meta agent.RunMeta, prio
 			return err
 		}
 		approvals := repo.approvals.InTransaction(tx)
-		if prior == nil {
-			if pending, err := approvals.HasPending(ctx, row.OwnerID, row.ConversationID); err != nil {
+		if prior != nil {
+			if err := requireOwned(prior.owned(tx).Updates(map[string]any{"status": batchContinued, "state": nil, "lease_until": nil, "partial_answer": ""})); err != nil {
 				return err
-			} else if pending {
-				return ErrApprovalPending
 			}
-		} else if err := requireOwned(prior.owned(tx).Update("status", batchContinued)); err != nil {
-			return err
 		}
 		if err := tx.Omit("Response").Create(&row).Error; err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
@@ -275,6 +267,9 @@ func (repo *batchRepository) claim(ctx context.Context, owner, id int64, decisio
 		if !row.ExpiresAt.After(now) {
 			return errBatchClosed
 		}
+		if len(row.State) > maxBatchStateBytes {
+			return errBatchClosed
+		}
 		if err := json.Unmarshal(row.State, &state); err != nil {
 			return fmt.Errorf("read agent state: %w", err)
 		}
@@ -312,7 +307,7 @@ func (repo *batchRepository) claim(ctx context.Context, owner, id int64, decisio
 		}
 		row.Generation++
 		row.Status = batchResuming
-		serialized, err := json.Marshal(&state)
+		serialized, err := encodeBatchState(&state)
 		if err != nil {
 			return err
 		}
@@ -324,6 +319,9 @@ func (repo *batchRepository) claim(ctx context.Context, owner, id int64, decisio
 }
 
 func (repo *batchRepository) journal(meta agent.RunMeta, claimed *approvalBatch) agent.Journal {
+	if repo == nil {
+		return agent.Journal{}
+	}
 	journal := agent.Journal{Commit: func(ctx context.Context, state *agent.State, step agent.Step, execute func(context.Context) (agent.ToolResult, error)) error {
 		return approvalTx(ctx, repo.db, func(ctx context.Context, tx *gorm.DB) error {
 			generation := 0
@@ -373,13 +371,21 @@ func (repo *batchRepository) journal(meta agent.RunMeta, claimed *approvalBatch)
 }
 
 func saveBatchState(tx *gorm.DB, row *approvalBatch, state *agent.State) error {
-	encoded, err := json.Marshal(state)
+	encoded, err := encodeBatchState(state)
 	if err != nil {
 		return err
 	}
 	return requireOwned(row.owned(tx).Updates(map[string]any{
 		"state": RawJSON(encoded), "partial_answer": state.Answer, "lease_until": time.Now().UTC().Add(batchLease),
 	}))
+}
+
+func encodeBatchState(state *agent.State) ([]byte, error) {
+	encoded, err := json.Marshal(state)
+	if len(encoded) > maxBatchStateBytes {
+		return nil, fmt.Errorf("approval checkpoint exceeds %d bytes: %w", maxBatchStateBytes, agent.ErrBudgetExceeded)
+	}
+	return encoded, err
 }
 
 func (repo *batchRepository) close(ctx context.Context, tx *gorm.DB, row *approvalBatch, status string, done *DonePayload) error {

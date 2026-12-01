@@ -195,8 +195,6 @@ func mapAskError(err error) error {
 		return httpx.ErrConflict.WithMessage("这批审批正在处理，请稍后刷新")
 	case errors.Is(err, errBatchClosed):
 		return httpx.ErrConflict.WithMessage("这项审批已关闭或不能恢复，请刷新会话")
-	case errors.Is(err, approval.ErrBatchRequired):
-		return httpx.ErrConflict.WithMessage("请在会话内一次处理同批所有审批")
 	case errors.Is(err, approval.ErrNotFound):
 		return httpx.ErrNotFound.WithMessage("审批不存在")
 	case errors.Is(err, ErrConversationNotFound):

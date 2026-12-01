@@ -337,6 +337,10 @@ describe('问答页', () => {
     }
     const approval = {
       id: 1,
+      batch_id: 20,
+      batch_position: 1,
+      batch_size: 2,
+      batch_status: 'pending',
       conversation_id: 1,
       user_message_id: 1,
       chat_model_id: 1,
@@ -351,6 +355,7 @@ describe('问答页', () => {
       updated_at: '2026-11-24T00:00:00Z',
     }
     const decision = openSseResponse()
+    const submissions: unknown[] = []
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string, init?: RequestInit) => {
@@ -366,9 +371,10 @@ describe('问答页', () => {
           return jsonResponse(envelope({ items: [userMessage] }))
         }
         if (url.includes('/approvals?') && method === 'GET') {
-          return jsonResponse(envelope({ items: [approval] }))
+          return jsonResponse(envelope({ items: [approval, { ...approval, id: 2, batch_position: 2, summary: '创建待办：第二项' }] }))
         }
-        if (url.endsWith('/approvals/1/decision') && method === 'POST') {
+        if (url.endsWith('/approval-batches/20/decisions') && method === 'POST') {
+          submissions.push(JSON.parse(String(init?.body)))
           return decision.response
         }
         throw new Error('unexpected url: ' + url)
@@ -379,6 +385,11 @@ describe('问答页', () => {
 
     expect(await screen.findByText('我先查一下知识库。')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '批准' }))
+    expect(screen.getByRole('button', { name: '提交审批并继续' })).toBeDisabled()
+    expect(submissions).toHaveLength(0)
+    await user.click(screen.getByRole('button', { name: '拒绝' }))
+    await user.click(screen.getByRole('button', { name: '提交审批并继续' }))
+    expect(submissions).toEqual([{ decisions: [{ approval_id: 1, decision: 'approve' }, { approval_id: 2, decision: 'reject' }] }])
     await act(async () => {
       decision.push({ type: 'agent_status', seq: 1, payload: { kind: 'tool_started', tool: 'create_todo', call_id: 'call-1' } })
     })
