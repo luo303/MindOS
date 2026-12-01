@@ -23,6 +23,47 @@ func setupMemory(t *testing.T) (*Service, *gorm.DB, int64, int64) {
 	return NewService(NewRepository(db)), db, testsupport.NewUser(t, db, "memory@example.com"), testsupport.NewUser(t, db, "other@example.com")
 }
 
+func TestMemorySyncOutboxTracksVersionsAndVectorIntegration(t *testing.T) {
+	service, db, owner, _ := setupMemory(t)
+	ctx := t.Context()
+	item, err := service.CreateEntry(ctx, owner, "仅存在原生模式", Metadata{Category: "project"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(want int64) {
+		t.Helper()
+		var total int64
+		if err := db.Table("outbox").Where("topic = ?", "search.memory.sync").Count(&total).Error; err != nil || total != want {
+			t.Fatalf("outbox count = %d, want %d: %v", total, want, err)
+		}
+	}
+	count(0)
+	service.repo = NewRepository(db).WithIndexSync()
+	updated := "等待索引的版本"
+	if _, err := service.Update(ctx, owner, item.ID, 1, &updated, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Update(ctx, owner, item.ID, 2, &updated, ""); err != nil {
+		t.Fatal(err)
+	}
+	count(1)
+	service.WithEmbeddings(searchTestEmbedder{}, "test", "test")
+	if err := service.indexMemoryVectors(ctx); err != nil {
+		t.Fatal(err)
+	}
+	count(2)
+	if err := db.Exec(`ALTER TABLE outbox ADD CHECK (topic <> 'search.memory.sync') NOT VALID`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Update(ctx, owner, item.ID, 2, nil, "archived"); err == nil {
+		t.Fatal("committed memory even though its outbox write failed")
+	}
+	versions, err := service.Versions(ctx, owner, item.ID, 0)
+	if err != nil || len(versions) != 2 || versions[0].Version != 2 || versions[0].Status != "active" {
+		t.Fatalf("failed update changed version history: %+v, %v", versions, err)
+	}
+}
+
 func seedProposal(t *testing.T, service *Service, db *gorm.DB, owner int64, display, value string) int64 {
 	t.Helper()
 	var conversationID, messageID int64

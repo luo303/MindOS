@@ -166,6 +166,19 @@ docker compose --env-file backend/.env -f deployments/docker-compose.yml down   
 
 > PostgreSQL 镜像为 `pgvector/pgvector:pg16`。已有数据的环境升级前先备份并确认迁移路径；清空数据卷不是常规升级步骤。
 
+## 长期记忆 ES 召回
+
+`SEARCH_BACKEND=es` 时，长期记忆的新版本同步到独立的 `<prefix>-memories` 索引，PG 仍是事实库。聊天 `search_memory` 默认仍走原生检索；切换时保留 `MEMORY_ES_RECALL_ENABLED=false`，先完成回填和发布验收：
+
+```bash
+cd backend
+go run ./cmd/memory-index-reconcile            # 只检查，不写索引
+go run ./cmd/memory-index-reconcile --apply    # 补写缺失或落后的当前版本
+go run ./cmd/memory-index-reconcile            # 再次核对；可加 --owner-id <id>
+```
+
+先确保新版本消费者已全部部署、ES 别名和写入权限可用。核对 `missing`、`behind`、`ahead`、`failed` 均为 0。ES 版本领先 PG 快照时命令报错：业务写入稳定后重查，若仍领先（例如 PG 从备份恢复），不强制降版，保持召回关闭并先重建索引。用部署环境的脱敏样本确认效果和同步延迟，再设 `MEMORY_ES_RECALL_ENABLED=true` 并重启。启用后候选只来自 ES，PG 只做可见性、版本校验及正文读取：一路失败用另一路，均失败时不回退 PG。回退只需将该开关设回 `false` 并重启，索引同步仍继续；不需要数据库迁移。
+
 ## 数据库迁移
 
 迁移文件在 `backend/migrations/`，命名对齐 golang-migrate（`0001_xxx.up.sql` / `0001_xxx.down.sql`），由 `cmd/migrate` 执行。**`server` 启动时不会自动迁移**：部署与数据结构变更分开，误重启不会动到库。原生 Agent 要求数据库已完成 `0031`：有旧实例时先在兼容版本停止新问答、处理遗留审批，再停旧实例、执行迁移并启动新版本。迁移保留历史审批和旧快照，不向已退役格式写入。

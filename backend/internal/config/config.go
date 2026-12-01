@@ -112,13 +112,14 @@ func (c AIConfig) Enabled() bool { return c.DBUser != "" }
 // ElasticConfig 是检索读模型的连接配置。
 //
 // Backend=native 时走 PG 原生 FTS，不建 ES 客户端；=es 时启动必须能连上 ES，
-// 并确保索引/别名存在。ES 只给 search_knowledge 用，不暴露给 LLM。
+// 并确保索引/别名存在。ES 客户端不暴露给 LLM。
 type ElasticConfig struct {
-	Backend     string
-	URLs        []string
-	Username    string
-	Password    string
-	IndexPrefix string
+	Backend      string
+	URLs         []string
+	Username     string
+	Password     string
+	IndexPrefix  string
+	MemoryRecall bool
 }
 
 // Enabled 报告是否使用 Elasticsearch 作为检索后端。
@@ -325,11 +326,12 @@ func Load() (*Config, error) {
 			DBPassword: reader.text("AI_DB_PASSWORD", ""),
 		},
 		Elastic: ElasticConfig{
-			Backend:     strings.ToLower(reader.text("SEARCH_BACKEND", "native")),
-			URLs:        splitList(reader.text("ELASTICSEARCH_URLS", "http://localhost:9200")),
-			Username:    reader.text("ELASTICSEARCH_USERNAME", ""),
-			Password:    reader.text("ELASTICSEARCH_PASSWORD", ""),
-			IndexPrefix: reader.text("ELASTICSEARCH_INDEX_PREFIX", "mindos"),
+			Backend:      strings.ToLower(reader.text("SEARCH_BACKEND", "native")),
+			URLs:         splitList(reader.text("ELASTICSEARCH_URLS", "http://localhost:9200")),
+			Username:     reader.text("ELASTICSEARCH_USERNAME", ""),
+			Password:     reader.text("ELASTICSEARCH_PASSWORD", ""),
+			IndexPrefix:  reader.text("ELASTICSEARCH_INDEX_PREFIX", "mindos"),
+			MemoryRecall: reader.boolean("MEMORY_ES_RECALL_ENABLED", false),
 		},
 		Redis: RedisConfig{
 			Addr:     reader.text("REDIS_ADDR", "localhost:6379"),
@@ -500,6 +502,9 @@ func (c *Config) validate() error {
 	}
 	if c.Elastic.Enabled() && len(c.Elastic.URLs) == 0 {
 		errs = append(errs, errors.New("ELASTICSEARCH_URLS is required when SEARCH_BACKEND=es"))
+	}
+	if c.Elastic.MemoryRecall && !c.Elastic.Enabled() {
+		errs = append(errs, errors.New("MEMORY_ES_RECALL_ENABLED requires SEARCH_BACKEND=es"))
 	}
 	if strings.TrimSpace(c.Elastic.IndexPrefix) == "" {
 		errs = append(errs, errors.New("ELASTICSEARCH_INDEX_PREFIX must not be empty"))

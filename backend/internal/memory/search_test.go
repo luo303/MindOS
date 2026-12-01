@@ -92,6 +92,19 @@ func TestMemorySearchFusesRanksWithoutDroppingSemanticOnlyHits(t *testing.T) {
 	}
 }
 
+func TestMemorySearchValidatesBeforeCountingRanksAndLimiting(t *testing.T) {
+	words := []searchRow{{ID: 10, Version: 1}, {ID: 30, Version: 1}, {ID: 20, Version: 2}, {ID: 20, Version: 2}}
+	semantic := []searchRow{{ID: 20, Version: 1}, {ID: 30, Version: 1}}
+	current := map[int64]searchRow{
+		20: {ID: 20, Version: 2, Value: "另一条当前记忆"},
+		30: {ID: 30, Version: 1, Value: "从 PG 读取的正文"},
+	}
+	hits := rankedMemoryHits(validateSearchRows(words, current), validateSearchRows(semantic, current), 1)
+	if len(hits) != 1 || hits[0].ID != 30 || hits[0].Text != "从 PG 读取的正文" {
+		t.Fatalf("invalid and repeated votes displaced the valid result: %+v", hits)
+	}
+}
+
 type searchTestEmbedder struct{}
 
 func (searchTestEmbedder) Embed(_ context.Context, texts []string) ([][]float32, int64, error) {

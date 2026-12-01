@@ -99,7 +99,7 @@ func (repo *Repository) commitBatch(ctx context.Context, event BatchEvent, turns
 		for _, turn := range turns {
 			if !turn.CreatedAt.IsZero() {
 				source := ExtractEvent{OwnerID: event.OwnerID, ConversationID: event.ConversationID, MessageID: turn.MessageID}
-				if err := storeProposalsTx(tx, source, turn.CreatedAt, proposals[turn.MessageID], related, duplicates, settings, &writes, turn.NextOffset == 0); err != nil {
+				if err := repo.storeProposalsTx(tx, source, turn.CreatedAt, proposals[turn.MessageID], related, duplicates, settings, &writes, turn.NextOffset == 0); err != nil {
 					return err
 				}
 			}

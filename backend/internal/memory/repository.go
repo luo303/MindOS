@@ -11,10 +11,19 @@ import (
 )
 
 // Repository 管理偏好、候选和修订的持久化。
-type Repository struct{ db *gorm.DB }
+type Repository struct {
+	db        *gorm.DB
+	syncIndex bool
+}
 
 // NewRepository 创建偏好仓储。
 func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
+
+// WithIndexSync enables transactional Elasticsearch sync events at startup.
+func (repo *Repository) WithIndexSync() *Repository {
+	repo.syncIndex = true
+	return repo
+}
 
 const metadataColumns = "category, scope, expires_at, pinned"
 const memoryColumns = "id, owner_id, key, value, status, version, updated_at, " + metadataColumns
@@ -103,7 +112,7 @@ func (repo *Repository) accept(ctx context.Context, ownerID, candidateID int64, 
 			if !validValue(value) {
 				return ErrInvalid
 			}
-			if err := applyCandidate(tx, candidate, value, false); err != nil {
+			if err := repo.applyCandidate(tx, candidate, value, false); err != nil {
 				return err
 			}
 			status = "accepted"
@@ -128,14 +137,14 @@ func (repo *Repository) manual(ctx context.Context, ownerID int64, change mutati
 			return err
 		}
 		var err error
-		item, err = changeMemory(tx, ownerID, change, Version{Source: "manual"})
+		item, err = repo.changeMemory(tx, ownerID, change, Version{Source: "manual"})
 		return err
 	})
 	return item, err
 }
 
 // changeMemory 与版本快照共事务：行锁保护已存在的键，唯一约束保护首次并发创建。
-func changeMemory(tx *gorm.DB, ownerID int64, change mutation, origin Version) (Memory, error) {
+func (repo *Repository) changeMemory(tx *gorm.DB, ownerID int64, change mutation, origin Version) (Memory, error) {
 	if ownerID <= 0 {
 		return Memory{}, ErrNotFound
 	}
@@ -197,6 +206,9 @@ func changeMemory(tx *gorm.DB, ownerID int64, change mutation, origin Version) (
 	origin.Metadata = item.Metadata
 	if err := tx.Create(&origin).Error; err != nil {
 		return Memory{}, fmt.Errorf("append memory version: %w", err)
+	}
+	if err := repo.enqueueIndexSync(tx, item.OwnerID, item.ID, item.Version); err != nil {
+		return Memory{}, err
 	}
 	return item, nil
 }

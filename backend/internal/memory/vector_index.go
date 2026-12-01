@@ -9,6 +9,7 @@ import (
 
 	"github.com/pgvector/pgvector-go"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 // Embedder 是与知识库共用的向量服务能力，不复用知识或会话的索引。
@@ -70,15 +71,22 @@ func (service *Service) indexMemoryVectors(ctx context.Context) error {
 		} else {
 			retryAt = time.Now().UTC().Add(10 * time.Minute)
 		}
-		if err := service.repo.db.WithContext(writeCtx).Exec(`INSERT INTO memory_vectors(owner_id, memory_id, version, model_key, embedding, retry_at)
+		write := func(tx *gorm.DB) error {
+			result := tx.Exec(`INSERT INTO memory_vectors(owner_id, memory_id, version, model_key, embedding, retry_at)
 			SELECT m.owner_id, m.id, m.version, ?, CAST(? AS vector), ? FROM memories m
 			WHERE m.owner_id = ? AND m.id = ? AND m.version = ? AND m.status = 'active' AND (m.expires_at IS NULL OR m.expires_at > now())
 			AND NOT EXISTS (SELECT 1 FROM memory_settings s WHERE s.owner_id = m.owner_id AND s.mode = 'off')
 			ON CONFLICT(owner_id, memory_id) DO UPDATE SET version = excluded.version, model_key = excluded.model_key,
 				embedding = excluded.embedding, retry_at = excluded.retry_at
 			WHERE memory_vectors.version <= excluded.version
-			AND (excluded.embedding IS NOT NULL OR memory_vectors.embedding IS NULL OR memory_vectors.version < excluded.version OR memory_vectors.model_key <> excluded.model_key)`,
-			service.modelKey, vector, retryAt, row.OwnerID, row.ID, row.Version).Error; err != nil {
+			AND (memory_vectors.version < excluded.version OR memory_vectors.model_key <> excluded.model_key OR memory_vectors.embedding IS NULL)`,
+				service.modelKey, vector, retryAt, row.OwnerID, row.ID, row.Version)
+			if result.Error != nil || result.RowsAffected == 0 || vector == nil {
+				return result.Error
+			}
+			return service.repo.enqueueIndexSync(tx, row.OwnerID, row.ID, row.Version)
+		}
+		if err := service.repo.db.WithContext(writeCtx).Transaction(write); err != nil {
 			return err
 		}
 	}

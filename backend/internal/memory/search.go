@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"sort"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/pgvector/pgvector-go"
+	"gorm.io/gorm"
 )
 
 const searchWidth = 16
@@ -120,6 +122,10 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 		cancel()
 		return nil, err
 	}
+	if service.esRecall != nil {
+		cancel()
+		return service.searchES(ctx, owner, conversation, query, limit)
+	}
 	words, err := service.repo.findWords(queryCtx, owner, query)
 	cancel()
 	if err != nil {
@@ -136,30 +142,65 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 			cancelRead()
 		}
 	}
-	checkCtx, cancelCheck := context.WithTimeout(ctx, 300*time.Millisecond)
-	defer cancelCheck()
-	settings, err = service.Settings(checkCtx, owner, conversation)
-	if err != nil || settings.Mode == "off" || settings.ConversationOff {
+	current, enabled, err := service.repo.currentSearchRows(ctx, owner, conversation, words, semantic)
+	if err != nil || !enabled {
 		return nil, err
 	}
-	selected := mergeSearchRows(words, semantic, limit)
-	ids := make([]int64, 0, len(selected))
-	for _, item := range selected {
-		ids = append(ids, item.ID)
+	return rankedMemoryHits(validateSearchRows(words, current), validateSearchRows(semantic, current), limit), nil
+}
+
+func (repo *Repository) currentSearchRows(ctx context.Context, owner, conversation int64, groups ...[]searchRow) (map[int64]searchRow, bool, error) {
+	ids := make([]int64, 0)
+	seen := make(map[int64]bool)
+	for _, group := range groups {
+		for _, item := range group {
+			if !seen[item.ID] {
+				ids = append(ids, item.ID)
+				seen[item.ID] = true
+			}
+		}
 	}
-	result := make([]agent.MemoryHit, 0, limit)
-	if len(ids) == 0 {
-		return result, nil
+	checkCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	var rows []searchRow
+	var enabled bool
+	err := repo.db.WithContext(checkCtx).Transaction(func(tx *gorm.DB) error {
+		settings, err := readSettings(tx, owner, conversation)
+		if err != nil {
+			return err
+		}
+		enabled = settings.Mode != "off" && !settings.ConversationOff
+		if !enabled || len(ids) == 0 {
+			return nil
+		}
+		return tx.Raw(`SELECT m.id, m.version, m.value, m.category, m.scope FROM memories m WHERE `+visibleMemorySQL+` AND m.id IN ?`, owner, ids).Scan(&rows).Error
+	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	current := make(map[int64]searchRow, len(rows))
+	for _, item := range rows {
+		current[item.ID] = item
 	}
-	versions, err := service.VisibleMemoryVersions(checkCtx, owner, ids)
-	if err != nil {
-		return nil, err
-	}
-	remaining := searchTextBudget
-	for _, item := range selected {
-		if versions[item.ID] != item.Version || !safeContent(item.Value) || !safeContent(item.Scope) {
+	return current, enabled, err
+}
+
+func validateSearchRows(group []searchRow, current map[int64]searchRow) []searchRow {
+	valid := make([]searchRow, 0, len(group))
+	seen := make(map[int64]bool, len(group))
+	for _, candidate := range group {
+		item, ok := current[candidate.ID]
+		if !ok || item.Version != candidate.Version || seen[item.ID] || !safeContent(item.Value) || !safeContent(item.Scope) {
 			continue
 		}
+		seen[item.ID] = true
+		valid = append(valid, item)
+	}
+	return valid
+}
+
+func rankedMemoryHits(words, semantic []searchRow, limit int) []agent.MemoryHit {
+	selected := mergeSearchRows(words, semantic, limit)
+	result := make([]agent.MemoryHit, 0, limit)
+	remaining := searchTextBudget
+	for _, item := range selected {
 		text := clipped(item.Value, 240)
 		length := utf8.RuneCountInString(text)
 		if length > remaining {
@@ -168,5 +209,5 @@ func (service *Service) SearchMemories(ctx context.Context, owner, conversation 
 		remaining -= length
 		result = append(result, agent.MemoryHit{ID: item.ID, Version: item.Version, Category: item.Category, Scope: item.Scope, Text: text})
 	}
-	return result, nil
+	return result
 }

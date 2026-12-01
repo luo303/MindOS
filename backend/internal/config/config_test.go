@@ -350,6 +350,7 @@ func TestValidate(t *testing.T) {
 		{name: "app env", mutate: func(c *Config) { c.App.Env = "staging" }, want: "APP_ENV"},
 		{name: "log level", mutate: func(c *Config) { c.Log.Level = "verbose" }, want: "LOG_LEVEL"},
 		{name: "log format", mutate: func(c *Config) { c.Log.Format = "text" }, want: "LOG_FORMAT"},
+		{name: "memory ES recall with native backend", mutate: func(c *Config) { c.Elastic.MemoryRecall = true }, want: "MEMORY_ES_RECALL_ENABLED requires SEARCH_BACKEND=es"},
 		{name: "shutdown timeout", mutate: func(c *Config) { c.App.ShutdownTimeout = 0 }, want: "SHUTDOWN_TIMEOUT"},
 		{name: "db host", mutate: func(c *Config) { c.DB.Host = "" }, want: "DB_HOST"},
 		{name: "db port", mutate: func(c *Config) { c.DB.Port = 70000 }, want: "DB_PORT"},

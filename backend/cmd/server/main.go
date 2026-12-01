@@ -152,6 +152,7 @@ func run() error {
 	// 现在只建基础设施；search_knowledge 的 ES 实现随后接入。
 	var esClient *elasticsearch.Client
 	var searchIndexer *knowledge.SearchIndexer
+	var memoryIndex *memory.Index
 	if cfg.Elastic.Enabled() {
 		var err error
 		esClient, err = platform.NewElasticsearch(ctx, cfg.Elastic)
@@ -162,6 +163,10 @@ func run() error {
 			return err
 		}
 		searchIndexer = knowledge.NewSearchIndexer(db, esClient, cfg.Elastic.IndexPrefix, log.Named("search"))
+		memoryIndex = memory.NewIndex(esClient, cfg.Elastic.IndexPrefix)
+		if err := memoryIndex.Ensure(ctx); err != nil {
+			return err
+		}
 		log.Info("elasticsearch ready", zap.Strings("urls", cfg.Elastic.URLs), zap.String("prefix", cfg.Elastic.IndexPrefix))
 	} else {
 		log.Info("search backend: native postgres")
@@ -359,7 +364,14 @@ func run() error {
 		messageIndexer = chat.NewMessageIndexer(db, esClient, cfg.Elastic.IndexPrefix, embedding, log.Named("search"))
 	}
 
-	preferences := memory.NewService(memory.NewRepository(db)).WithEmbeddings(embedding, cfg.Embedding.APIBase, cfg.Embedding.Model)
+	memoryRepo := memory.NewRepository(db)
+	if memoryIndex != nil {
+		memoryRepo.WithIndexSync()
+	}
+	preferences := memory.NewService(memoryRepo).WithEmbeddings(embedding, cfg.Embedding.APIBase, cfg.Embedding.Model)
+	if cfg.Elastic.MemoryRecall {
+		preferences.WithESRecall(memoryIndex, log.Named("memory-search"))
+	}
 	agentBuilder.WithMemorySearch(preferences)
 	chatSvc := chat.NewService(
 		chatModelSvc,
@@ -590,6 +602,12 @@ func run() error {
 		return chatSvc.SummarizeConversation(ctx, payload.OwnerID, payload.ConversationID)
 	})
 	consumer.Register(memory.ExtractTopic, func(context.Context, platform.Envelope) error { return nil })
+	consumer.Register(memory.IndexSyncTopic, func(ctx context.Context, env platform.Envelope) error {
+		if memoryIndex == nil {
+			return nil
+		}
+		return preferences.SyncIndex(ctx, memoryIndex, env)
+	})
 	consumer.Register(memory.BatchTopic, memoryExtractHandler(memory.NewExtractor(chatSvc, chatModelSvc, preferences, log.Named("memory-extract"))))
 
 	relay := outbox.NewRelay(outboxRepo, relayPublisher{rabbit: rabbit}, log.Named("relay"), outbox.RelayOptions{})

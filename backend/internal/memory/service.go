@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"go.uber.org/zap"
 )
 
 var (
@@ -18,9 +20,11 @@ var (
 
 // Service 实施偏好和候选的业务规则。
 type Service struct {
-	repo     *Repository
-	embedder Embedder
-	modelKey string
+	repo      *Repository
+	embedder  Embedder
+	modelKey  string
+	esRecall  *Index
+	searchLog *zap.Logger
 }
 
 // NewService 创建长期记忆服务。

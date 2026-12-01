@@ -26,7 +26,7 @@ func (repo *Repository) extracted(ctx context.Context, event ExtractEvent) (bool
 	return count > 0, err
 }
 
-func applyCandidate(tx *gorm.DB, candidate Candidate, value string, automatic bool) error {
+func (repo *Repository) applyCandidate(tx *gorm.DB, candidate Candidate, value string, automatic bool) error {
 	var id int64
 	if candidate.TargetID != nil {
 		id = *candidate.TargetID
@@ -43,7 +43,7 @@ func applyCandidate(tx *gorm.DB, candidate Candidate, value string, automatic bo
 	}
 	origin := Version{Source: "chat", MessageID: &candidate.MessageID, ConversationID: &candidate.ConversationID, Automatic: automatic}
 	change := mutation{id: id, key: candidate.Key, value: &value, status: active, expected: candidate.BaseVersion, meta: &candidate.Metadata}
-	item, err := changeMemory(tx, candidate.OwnerID, change, origin)
+	item, err := repo.changeMemory(tx, candidate.OwnerID, change, origin)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (repo *Repository) storeProposals(ctx context.Context, event ExtractEvent, 
 		if err != nil || settings.Mode == "off" || settings.ConversationOff {
 			return err
 		}
-		return storeProposalsTx(tx, event, sourceAt, proposals, related, nil, settings, &batchWrites{}, true)
+		return repo.storeProposalsTx(tx, event, sourceAt, proposals, related, nil, settings, &batchWrites{}, true)
 	})
 }
 
@@ -72,7 +72,7 @@ type batchWrites struct {
 	saved, pending int
 }
 
-func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, duplicates map[string]bool, settings Settings, writes *batchWrites, finalWindow bool) error {
+func (repo *Repository) storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, proposals []openProposal, related []Memory, duplicates map[string]bool, settings Settings, writes *batchWrites, finalWindow bool) error {
 	// 模型可指向的目标限于实际提供过的 ID/版本，不信任模型生成的 ID。
 	allowed := make(map[int64]int, len(related))
 	for _, item := range related {
@@ -143,7 +143,7 @@ func storeProposalsTx(tx *gorm.DB, event ExtractEvent, sourceAt time.Time, propo
 				continue
 			}
 			if candidate.Status == "accepted" {
-				if err := applyCandidate(tx, candidate, candidate.Value, true); err != nil {
+				if err := repo.applyCandidate(tx, candidate, candidate.Value, true); err != nil {
 					return err
 				}
 				writes.saved++
