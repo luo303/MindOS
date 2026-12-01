@@ -6,8 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
-
 	"github.com/luo303/mindos/backend/internal/chatmodel"
 )
 
@@ -36,11 +34,6 @@ func Summarize(ctx context.Context, target *chatmodel.Resolved, previous string,
 	if target == nil {
 		return "", fmt.Errorf("summarize: nil chat model")
 	}
-	chatModel, err := NewChatModel(ctx, FromResolved(target, 60*time.Second))
-	if err != nil {
-		return "", fmt.Errorf("summarize: build model: %w", err)
-	}
-
 	var input strings.Builder
 	input.WriteString("上一版摘要：\n")
 	if strings.TrimSpace(previous) == "" {
@@ -57,14 +50,14 @@ func Summarize(ctx context.Context, target *chatmodel.Resolved, previous string,
 		input.WriteString("\n")
 	}
 
-	msg, err := chatModel.Generate(ctx, []*schema.Message{
-		schema.SystemMessage(summarySystemPrompt),
-		schema.UserMessage(input.String()),
+	result, err := GenerateText(ctx, FromResolved(target, 60*time.Second), []ModelMessage{
+		{Role: "system", Content: summarySystemPrompt},
+		{Role: "user", Content: input.String()},
 	})
 	if err != nil {
 		return "", fmt.Errorf("summarize: call model: %w", err)
 	}
-	summary := strings.TrimSpace(msg.Content)
+	summary := strings.TrimSpace(result.Message.Content)
 	if summary == "" {
 		return "", fmt.Errorf("summarize: empty model output")
 	}

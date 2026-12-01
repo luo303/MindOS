@@ -126,23 +126,15 @@ func FromResolved(target *chatmodel.Resolved, timeout time.Duration) ChatModelCo
 // 是最没用的测试结果。这里走的就是问答用的同一个客户端。
 func Probe(ctx context.Context, target *chatmodel.Resolved) (chatmodel.Probe, error) {
 	start := time.Now()
-
-	timeout := probeTimeout
-	cfg := FromResolved(target, timeout)
-	chatModel, err := NewChatModel(ctx, cfg)
-	if err != nil {
-		return chatmodel.Probe{}, err
-	}
-
-	msg, err := chatModel.Generate(ctx, []*schema.Message{
-		schema.UserMessage("用一句中文回答：你是什么模型？"),
+	result, err := GenerateText(ctx, FromResolved(target, probeTimeout), []ModelMessage{
+		{Role: "user", Content: "用一句中文回答：你是什么模型？"},
 	})
 	if err != nil {
 		return chatmodel.Probe{}, fmt.Errorf("call model: %w", err)
 	}
 
 	return chatmodel.Probe{
-		Reply:   truncateRunes(msg.Content, probeReplyRunes),
+		Reply:   truncateRunes(result.Message.Content, probeReplyRunes),
 		Latency: time.Since(start),
 	}, nil
 }

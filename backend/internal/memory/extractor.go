@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/chatmodel"
 	"go.uber.org/zap"
@@ -63,33 +62,26 @@ func generateExtraction(ctx context.Context, target *chatmodel.Resolved, prompt,
 		config.MaxTokens = &limit
 	}
 	trace.maxTokens, trace.inputBytes = *config.MaxTokens, len(prompt)+len(input)
-	model, err := agent.NewChatModel(modelCtx, config)
-	if err != nil {
-		return "", batchError("model_init", "invalid_client_config", err)
-	}
 	trace.log.Info("memory batch model started", zap.Int64("model_config_id", trace.modelID),
 		zap.Duration("model_timeout", extractionTimeout), zap.Int("max_tokens", trace.maxTokens), zap.Int("input_bytes", trace.inputBytes))
 	start := time.Now()
-	result, err := model.Generate(modelCtx, []*schema.Message{schema.SystemMessage(prompt), schema.UserMessage(input)})
+	result, err := agent.GenerateText(modelCtx, config, []agent.ModelMessage{
+		{Role: "system", Content: prompt},
+		{Role: "user", Content: input},
+	})
 	trace.modelElapsed = time.Since(start)
 	if err != nil {
 		return "", modelCallError(err)
 	}
-	if result == nil {
-		return "", batchError("model_output", "empty_output", nil)
+	trace.outputBytes = len(result.Message.Content)
+	switch result.FinishReason {
+	case "", "stop", "length", "content_filter", "tool_calls", "function_call":
+		trace.finishReason = result.FinishReason
+	default:
+		trace.finishReason = "other"
 	}
-	trace.outputBytes = len(result.Content)
-	if meta := result.ResponseMeta; meta != nil {
-		// 结束原因来自厂商，只记录协议枚举，不允许任意字符串进入日志。
-		switch meta.FinishReason {
-		case "", "stop", "length", "content_filter", "tool_calls", "function_call":
-			trace.finishReason = meta.FinishReason
-		default:
-			trace.finishReason = "other"
-		}
-		if meta.Usage != nil {
-			trace.promptTokens, trace.completionTokens = meta.Usage.PromptTokens, meta.Usage.CompletionTokens
-		}
+	if result.Usage != nil {
+		trace.promptTokens, trace.completionTokens = int(result.Usage.PromptTokens), int(result.Usage.CompletionTokens)
 	}
 	switch trace.finishReason {
 	case "length":
@@ -97,8 +89,8 @@ func generateExtraction(ctx context.Context, target *chatmodel.Resolved, prompt,
 	case "content_filter", "tool_calls", "function_call":
 		return "", batchError("model_output", "unexpected_finish_reason", nil)
 	}
-	if strings.TrimSpace(result.Content) == "" {
+	if strings.TrimSpace(result.Message.Content) == "" {
 		return "", batchError("model_output", "empty_output", nil)
 	}
-	return result.Content, nil
+	return result.Message.Content, nil
 }
