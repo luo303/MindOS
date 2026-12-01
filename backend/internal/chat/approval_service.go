@@ -240,6 +240,9 @@ func (s *Service) resumeDecision(ctx context.Context, ownerID int64, req *approv
 		meta.ChatModelID = *req.ChatModelID
 	}
 	runCtx = agent.WithRunMeta(runCtx, meta)
+	if emit != nil {
+		runCtx = agent.WithProgress(runCtx, emit.AgentStatus)
+	}
 	resolved, err := s.models.Resolve(runCtx, ownerID, req.ChatModelID)
 	if err != nil {
 		s.failResume(ctx, ownerID, req, "", err)

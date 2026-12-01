@@ -24,6 +24,14 @@ export type Turn = {
   citations: AskCitationItem[]
   error?: { code: string; message: string }
   done?: AskDonePayload
+  toolSteps?: ToolStep[]
+  writing?: boolean
+}
+
+export type ToolStep = {
+  callId: string
+  tool: string
+  state: 'running' | 'ended' | 'paused'
 }
 
 /** 库里没有依据时的固定文案。与后端 qa_runs.answer 的措辞保持一致。 */

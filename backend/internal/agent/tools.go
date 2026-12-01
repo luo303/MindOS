@@ -109,11 +109,7 @@ func newSearchTool(retriever Retriever, ownerID int64, registry *Registry, maxRe
 		}
 
 		numbered := registry.Register(hits)
-		// 登记完立刻通知宿主：前端"本次依据"面板靠它更新。
-		// 没有预检索了，所以这个回调可能被调用多次。
-		if onHits != nil {
-			onHits(numbered)
-		}
+		reportRetrieval(ctx, numbered, onHits)
 		out := make([]searchOutput, 0, len(numbered))
 		for _, item := range numbered {
 			out = append(out, searchOutput{

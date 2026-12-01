@@ -74,6 +74,11 @@ func TestCreateTodoInterruptsAndResumes(t *testing.T) {
 		OwnerID: owner, CheckpointID: cpID, ConversationID: conversationID, ChatModelID: 1,
 	}), 10*time.Second)
 	defer cancel()
+	var progress []ToolProgress
+	ctx = WithProgress(ctx, func(event ToolProgress) error {
+		progress = append(progress, event)
+		return nil
+	})
 
 	a := New(&toolCallingModel{}, &fakeRetriever{}, nil, todoSvc, approvalSvc, store,
 		owner, NewRegistry(), 8, DefaultLimits(), nil, nil)
@@ -84,6 +89,9 @@ func TestCreateTodoInterruptsAndResumes(t *testing.T) {
 	}
 	if result.Pending == nil {
 		t.Fatal("expected pending approval")
+	}
+	if len(progress) != 1 || progress[0].Kind != "tool_started" || progress[0].Tool != "create_todo" {
+		t.Fatalf("paused tool progress = %+v", progress)
 	}
 	if result.Pending.PartialAnswer != "先看一下。" {
 		t.Fatalf("partial = %q, want 先看一下。", result.Pending.PartialAnswer)
@@ -108,6 +116,9 @@ func TestCreateTodoInterruptsAndResumes(t *testing.T) {
 	}
 	if resumed.Answer != "已创建待办。" {
 		t.Fatalf("answer = %q", resumed.Answer)
+	}
+	if len(progress) != 3 || progress[1] != progress[0] || progress[2].Kind != "tool_ended" || progress[2].CallID != progress[0].CallID {
+		t.Fatalf("resumed tool progress = %+v", progress)
 	}
 	items, err := todoSvc.List(ctx, owner, todo.Filter{})
 	if err != nil || len(items) != 1 {

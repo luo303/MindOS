@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
+import { toolLabel } from './agent-progress'
 import {
   knowledgeHref,
   sectionLabel,
@@ -32,6 +33,7 @@ export function TurnCard({ turn, onStop, children }: Props) {
       </h2>
       {children}
       <div className="space-y-3 break-words">
+        <AgentProgress turn={turn} />
         <AnswerBody turn={turn} />
 
         {turn.citations.length > 0 ? <CitationList items={turn.citations} /> : null}
@@ -56,6 +58,32 @@ export function TurnCard({ turn, onStop, children }: Props) {
         </div>
       </div>
     </article>
+  )
+}
+
+function AgentProgress({ turn }: { turn: Turn }) {
+  const steps = turn.toolSteps ?? []
+  const streaming = turn.phase === 'streaming'
+  const waiting = turn.done?.awaiting_approval === true
+  const active = streaming ? steps.find((step) => step.state === 'running') : undefined
+  const label = waiting ? '等待你确认' : !streaming ? '' : active ? `正在${toolLabel(active.tool)}`
+    : turn.writing ? '正在输出回答' : steps.length > 0 ? '继续处理' : '准备回答'
+
+  if (steps.length === 0) {
+    return label ? <p role="status" className="text-muted-foreground text-xs">{label}</p> : null
+  }
+  return (
+    <details className="text-muted-foreground rounded-md border px-3 py-2 text-xs">
+      <summary className="cursor-pointer"><span role="status">{label || '本轮执行步骤'}</span></summary>
+      <ol className="mt-2 list-inside list-decimal space-y-1">
+        {steps.map((step, position) => (
+          <li key={`${step.callId}:${position}`}>
+            {toolLabel(step.tool)} · {step.state === 'ended' ? '已结束'
+              : waiting ? '等待确认' : step.state === 'paused' ? '已暂停' : streaming ? '进行中' : '未完成'}
+          </li>
+        ))}
+      </ol>
+    </details>
   )
 }
 

@@ -33,6 +33,11 @@ func (e *fakeEmitter) Retrieval(items []RetrievalItem) error {
 	return nil
 }
 
+func (e *fakeEmitter) AgentStatus(progress agent.ToolProgress) error {
+	e.events = append(e.events, progress.Kind)
+	return nil
+}
+
 func (e *fakeEmitter) Delta(text string) error {
 	if e.failDelta {
 		return errors.New("client gone")

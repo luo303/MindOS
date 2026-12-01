@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/auth"
 	"github.com/luo303/mindos/backend/internal/chatmodel"
 	"github.com/luo303/mindos/backend/internal/httpx"
@@ -91,6 +92,10 @@ type sseEvent struct {
 
 func (w *sseWriter) Retrieval(items []RetrievalItem) error {
 	return w.send("retrieval", gin.H{"hits": items})
+}
+
+func (w *sseWriter) AgentStatus(progress agent.ToolProgress) error {
+	return w.send("agent_status", progress)
 }
 
 func (w *sseWriter) Delta(text string) error {

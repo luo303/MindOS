@@ -380,17 +380,21 @@ describe('问答页', () => {
     expect(await screen.findByText('我先查一下知识库。')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '批准' }))
     await act(async () => {
-      decision.push({ type: 'delta', seq: 1, payload: { text: '现在创建。' } })
+      decision.push({ type: 'agent_status', seq: 1, payload: { kind: 'tool_started', tool: 'create_todo', call_id: 'call-1' } })
     })
-    expect(await screen.findByText('我先查一下知识库。现在创建。')).toBeVisible()
+    expect(await screen.findByText('正在创建待办')).toBeVisible()
 
     // 审批续跑中离开页面，流继续；回来应接上同一轮，而不是重新变空。
     await act(() => router.navigate('/memory'))
-    await act(async () => {
-      decision.push({ type: 'delta', seq: 2, payload: { text: '后台继续。' } })
-    })
     await act(() => router.navigate('/chat'))
+    expect(await screen.findByText('正在创建待办')).toBeVisible()
+    await act(async () => {
+      decision.push({ type: 'agent_status', seq: 2, payload: { kind: 'tool_ended', tool: 'create_todo', call_id: 'call-1' } })
+      decision.push({ type: 'delta', seq: 3, payload: { text: '现在创建。' } })
+      decision.push({ type: 'delta', seq: 4, payload: { text: '后台继续。' } })
+    })
     expect(await screen.findByText('我先查一下知识库。现在创建。后台继续。')).toBeVisible()
+    expect(screen.getByText('正在输出回答')).toBeVisible()
 
     await act(async () => {
       decision.push(doneEvent(12))

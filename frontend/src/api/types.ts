@@ -253,8 +253,15 @@ export type AskDonePayload = {
  * SSE 事件。用可辨识联合而不是 any[]：新增一种事件时，
  * 忘记处理的 switch 分支会让 TS 报错，而不是静默忽略。
  */
+export type AgentStatus = {
+  kind: 'tool_started' | 'tool_ended'
+  tool: string
+  call_id: string
+}
+
 export type AskEvent =
   | { type: 'retrieval'; seq: number; payload: { hits: AskRetrievalItem[] } }
+  | { type: 'agent_status'; seq: number; payload: AgentStatus }
   | { type: 'delta'; seq: number; payload: { text: string } }
   | { type: 'verdict'; seq: number; payload: { status: AskVerdict; reason: string } }
   | { type: 'citation'; seq: number; payload: { items: AskCitationItem[] } }

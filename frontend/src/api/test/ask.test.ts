@@ -31,6 +31,19 @@ function sseLine(event: AskEvent): string {
 }
 
 describe('askStream 的 SSE 解析', () => {
+  it('工具状态与正文按 SSE 顺序交给同一轮对话', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([
+      sseLine({ type: 'agent_status', seq: 1, payload: { kind: 'tool_started', tool: 'search_memory', call_id: 'one' } }),
+      sseLine({ type: 'agent_status', seq: 2, payload: { kind: 'tool_ended', tool: 'search_memory', call_id: 'one' } }),
+      sseLine({ type: 'delta', seq: 3, payload: { text: '找到了' } }),
+    ])))
+    const events: string[] = []
+    await askStream({ question: 'q' }, {
+      onAgentStatus: (status) => events.push(`${status.kind}:${status.call_id}`),
+      onDelta: (text) => events.push(text),
+    })
+    expect(events).toEqual(['tool_started:one', 'tool_ended:one', '找到了'])
+  })
   it('完整事件流按序分发到各个回调', async () => {
     vi.stubGlobal(
       'fetch',

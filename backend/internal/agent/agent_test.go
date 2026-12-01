@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
@@ -243,6 +245,89 @@ func (f *fakeChatModel) WithTools(_ []*schema.ToolInfo) (model.ToolCallingChatMo
 }
 
 var _ model.ToolCallingChatModel = (*fakeChatModel)(nil)
+
+type searchCallingModel struct{ fakeChatModel }
+
+func (searchCallingModel) WithTools([]*schema.ToolInfo) (model.ToolCallingChatModel, error) {
+	return &searchCallingModel{}, nil
+}
+
+func (searchCallingModel) Stream(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	for _, message := range input {
+		if message.Role == schema.Tool {
+			return schema.StreamReaderFromArray([]*schema.Message{schema.AssistantMessage("找到资料", nil)}), nil
+		}
+	}
+	index := 0
+	return schema.StreamReaderFromArray([]*schema.Message{schema.AssistantMessage("", []schema.ToolCall{{
+		ID: "call-1", Index: &index, Type: "function",
+		Function: schema.FunctionCall{Name: "search_knowledge", Arguments: `{"query":"资料"}`},
+	}})}), nil
+}
+
+func TestAskOrdersToolProgressRetrievalAndAnswer(t *testing.T) {
+	var received []string
+	ctx := WithProgress(context.Background(), func(progress ToolProgress) error {
+		received = append(received, progress.Kind+":"+progress.Tool+":"+progress.CallID)
+		return nil
+	})
+	agent := New(&searchCallingModel{}, &fakeRetriever{hits: []Hit{{ChunkID: 1}}}, nil, nil, nil, nil,
+		42, NewRegistry(), 8, DefaultLimits(), func([]Numbered) { received = append(received, "retrieval") }, nil)
+	_, err := agent.Ask(ctx, []HistoryMessage{{Role: "user", Content: "找资料"}}, func(text string) error {
+		received = append(received, text)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"tool_started:search_knowledge:call-1", "retrieval", "tool_ended:search_knowledge:call-1", "找到资料"}
+	if !reflect.DeepEqual(received, want) {
+		t.Fatalf("received %q, want %q", received, want)
+	}
+}
+
+type gatedRetriever struct{ release <-chan struct{} }
+
+func (retriever gatedRetriever) Search(ctx context.Context, _ int64, _ string, _ int) ([]Hit, error) {
+	select {
+	case <-retriever.release:
+		return []Hit{{ChunkID: 1}}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestAskReportsStartBeforeSlowToolReturns(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := make(chan ToolProgress, 1)
+	ctx = WithProgress(ctx, func(progress ToolProgress) error {
+		if progress.Kind == "tool_started" {
+			started <- progress
+		}
+		return nil
+	})
+	release := make(chan struct{})
+	agent := New(&searchCallingModel{}, gatedRetriever{release: release}, nil, nil, nil, nil,
+		42, NewRegistry(), 8, DefaultLimits(), nil, nil)
+	finished := make(chan error, 1)
+	go func() {
+		_, err := agent.Ask(ctx, []HistoryMessage{{Role: "user", Content: "找资料"}}, nil)
+		finished <- err
+	}()
+	select {
+	case progress := <-started:
+		if progress.Tool != "search_knowledge" {
+			t.Fatalf("unexpected progress %+v", progress)
+		}
+	case <-ctx.Done():
+		t.Fatal("no tool-start event while search was still blocked")
+	}
+	close(release)
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestAskCollectsAnswerAndUsage(t *testing.T) {
 	registry := NewRegistry()

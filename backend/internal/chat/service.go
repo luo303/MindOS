@@ -77,6 +77,7 @@ type AnswererBuilder interface {
 // 用户已经关掉页面，继续算下去只是白烧 token。
 type Emitter interface {
 	Retrieval(items []RetrievalItem) error
+	AgentStatus(progress agent.ToolProgress) error
 	Delta(text string) error
 	Verdict(status, reason string) error
 	Citation(items []CitationItem) error
@@ -356,6 +357,7 @@ func (s *Service) execute(
 		meta.ConversationID = *conversationID
 	}
 	runCtx = agent.WithRunMeta(runCtx, meta)
+	runCtx = agent.WithProgress(runCtx, emit.AgentStatus)
 
 	// 本次 run 的编号表。检索已经移进 agent，这里只负责收集工具返回的片段。
 	registry := agent.NewRegistry()

@@ -210,6 +210,7 @@ func (a *Agent) newChatModelAgent(ctx context.Context, question string) (*adk.Ch
 				ExecuteSequentially: true,
 			},
 		},
+		Handlers:      []adk.ChatModelAgentMiddleware{&progressMiddleware{}},
 		MaxIterations: a.limits.MaxIterations,
 	})
 }
@@ -258,9 +259,14 @@ func (a *Agent) Ask(ctx context.Context, history []HistoryMessage, onDelta func(
 		runOpts = append(runOpts, adk.WithCheckPointID(meta.CheckpointID))
 	}
 	iter := runner.Run(ctx, msgs, runOpts...)
+	return a.consumeEvents(ctx, iter, meta.CheckpointID, onDelta)
+}
 
+// consumeEvents 是新对话与审批续跑共用的单一输出路径，保持工具进度、检索和正文的顺序。
+func (a *Agent) consumeEvents(ctx context.Context, iter *adk.AsyncIterator[*adk.AgentEvent], checkpointID string, onDelta func(string) error) (*Result, error) {
 	var answer strings.Builder
 	var promptTokens, completionTokens int64
+	onProgress, _ := ctx.Value(progressKey{}).(func(ToolProgress) error)
 
 	for {
 		event, ok := iter.Next()
@@ -272,10 +278,24 @@ func (a *Agent) Ask(ctx context.Context, history []HistoryMessage, onDelta func(
 			return nil, event.Err
 		}
 		if event.Action != nil && event.Action.Interrupted != nil {
-			return a.handleInterrupt(ctx, event, meta.CheckpointID, answer.String())
+			return a.handleInterrupt(ctx, event, checkpointID, answer.String())
 		}
-		if event.Output == nil || event.Output.MessageOutput == nil {
-			// 工具调用事件、内部状态事件：不是正文，跳过。
+		if event.Output == nil {
+			continue
+		}
+		switch output := event.Output.CustomizedOutput.(type) {
+		case ToolProgress:
+			if onProgress != nil {
+				if err := onProgress(output); err != nil {
+					return nil, err
+				}
+			}
+		case []Numbered:
+			if a.onHits != nil {
+				a.onHits(output)
+			}
+		}
+		if event.Output.MessageOutput == nil {
 			continue
 		}
 		mv := event.Output.MessageOutput
@@ -359,64 +379,7 @@ func (a *Agent) Resume(ctx context.Context, checkpointID, interruptID string, de
 	if err != nil {
 		return nil, fmt.Errorf("resume checkpoint: %w", err)
 	}
-
-	var answer strings.Builder
-	var promptTokens, completionTokens int64
-	for {
-		event, ok := iter.Next()
-		if !ok {
-			break
-		}
-		if event.Err != nil {
-			return nil, event.Err
-		}
-		if event.Action != nil && event.Action.Interrupted != nil {
-			return a.handleInterrupt(ctx, event, checkpointID, answer.String())
-		}
-		if event.Output == nil || event.Output.MessageOutput == nil {
-			continue
-		}
-		mv := event.Output.MessageOutput
-		if mv.Role != schema.Assistant {
-			continue
-		}
-		if mv.IsStreaming {
-			if mv.MessageStream == nil {
-				continue
-			}
-			usage, err := consumeStream(mv.MessageStream, &answer, onDelta)
-			if err != nil {
-				return nil, err
-			}
-			if usage != nil {
-				promptTokens += int64(usage.PromptTokens)
-				completionTokens += int64(usage.CompletionTokens)
-				if exceeded(a.limits.MaxTokens, promptTokens, completionTokens) {
-					return nil, ErrBudgetExceeded
-				}
-			}
-			continue
-		}
-		if mv.Message == nil {
-			continue
-		}
-		if chunk := mv.Message.Content; chunk != "" {
-			answer.WriteString(chunk)
-			if onDelta != nil {
-				if err := onDelta(chunk); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if meta := mv.Message.ResponseMeta; meta != nil && meta.Usage != nil {
-			promptTokens += int64(meta.Usage.PromptTokens)
-			completionTokens += int64(meta.Usage.CompletionTokens)
-			if exceeded(a.limits.MaxTokens, promptTokens, completionTokens) {
-				return nil, ErrBudgetExceeded
-			}
-		}
-	}
-	return &Result{Answer: answer.String(), PromptTokens: promptTokens, CompletionTokens: completionTokens, Hits: a.registry.All(), SQLAudits: a.audits.all()}, nil
+	return a.consumeEvents(ctx, iter, checkpointID, onDelta)
 }
 
 // handleInterrupt 把 Eino 的中断事件转成待审批结果。

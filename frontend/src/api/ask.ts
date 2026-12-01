@@ -1,6 +1,7 @@
 import { API_BASE } from '@/api/client'
 import { ApiError } from '@/api/errors'
 import type {
+  AgentStatus,
   AskCitationItem,
   AskDonePayload,
   AskEvent,
@@ -17,6 +18,7 @@ export type AskInput = {
 
 /** 事件回调。每个都是可选的：调用方只关心自己需要的几种。 */
 export type AskHandlers = {
+  onAgentStatus?: (status: AgentStatus) => void
   onRetrieval?: (items: AskRetrievalItem[]) => void
   onDelta?: (text: string) => void
   onVerdict?: (status: AskVerdict, reason: string) => void
@@ -163,6 +165,9 @@ function route(event: AskEvent, handlers: AskHandlers): void {
   switch (event.type) {
     case 'retrieval':
       handlers.onRetrieval?.(event.payload.hits)
+      break
+    case 'agent_status':
+      handlers.onAgentStatus?.(event.payload)
       break
     case 'delta':
       handlers.onDelta?.(event.payload.text)

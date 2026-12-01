@@ -39,7 +39,7 @@ POST /api/v1/ask
            ├─ 模型决定调用 search_knowledge
            │     → retriever.Search(owner, query, limit)
            │     → registry.Register(hits)      分配/复用 [n]
-           │     → onHits(numbered)            → SSE retrieval
+           │     → Runner 依次输出工具开始、检索依据和工具结束
            │     → 工具结果回给模型
            ├─ 模型可能再调（换关键词）
            └─ 模型输出最终正文                → SSE delta
@@ -47,6 +47,12 @@ POST /api/v1/ask
       6. qa_runs 落库（verdict=answered，retrieved=registry.All()）
       7. SSE done
 ```
+
+### 实时执行状态
+
+普通问答与审批续跑使用相同的 ADK Runner 事件消费者。`ChatModelAgentMiddleware` 在同步工具实际调用前后发送业务状态；工具内登记后的检索依据也进入 Runner，避免工具与事件消费者并发写 SSE。工具失败和审批中断沿用 Runner 原生事件；未正常返回时不会发 `tool_ended`。
+
+`agent_status` 的 payload 仅包含 `kind`（`tool_started` / `tool_ended`）、`tool`、`call_id`。`call_id` 关联工具步骤；`seq` 仍只在当前 SSE 请求内递增。`delta`、`done.awaiting_approval`、`error` 保持原语义。前端在会话级 live 快照中展示工具步骤，站内切页可恢复；整页刷新不回放步骤，不影响已持久化的审批。
 
 ## 3. 组件职责
 

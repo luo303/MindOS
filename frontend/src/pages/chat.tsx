@@ -17,6 +17,7 @@ import {
 import { ApiError, describeError } from '@/api/errors'
 import { memoryKeys } from '@/api/memory'
 
+import { applyAgentStatus, pauseToolSteps } from './chat/agent-progress'
 import { ChatWorkspace, type ConversationMenu } from './chat/chat-workspace'
 import {
   applyVerdict,
@@ -201,6 +202,7 @@ export function ChatPage() {
       question,
       answer: (base?.answer ?? '') || partial,
       phase: 'streaming',
+      writing: false,
       done: undefined,
       error: undefined,
     }
@@ -224,7 +226,8 @@ export function ChatPage() {
         approvalId,
         decision,
         {
-          onDelta: (text) => patch((turn) => ({ ...turn, answer: turn.answer + text })),
+          onAgentStatus: (status) => patch((turn) => applyAgentStatus(turn, status)),
+          onDelta: (text) => patch((turn) => ({ ...turn, writing: true, answer: turn.answer + text })),
           onDone: (payload) => {
             patch((turn) => ({
               ...turn,
@@ -406,6 +409,7 @@ export function ChatPage() {
         conversationId,
         { question, chatModelId: selectedId ?? undefined },
         {
+          onAgentStatus: (status) => patch((turn) => applyAgentStatus(turn, status)),
           onRetrieval: (hits) =>
             patch((turn) => {
               const byNumber = new Map(turn.hits.map((item) => [item.n, item]))
@@ -417,7 +421,7 @@ export function ChatPage() {
                 hits: [...byNumber.values()].sort((a, b) => a.n - b.n),
               }
             }),
-          onDelta: (text) => patch((turn) => ({ ...turn, answer: turn.answer + text })),
+          onDelta: (text) => patch((turn) => ({ ...turn, writing: true, answer: turn.answer + text })),
           onVerdict: (status, reason) => patch((turn) => applyVerdict(turn, status, reason)),
           onCitation: (items) => patch((turn) => ({ ...turn, citations: items })),
           onError: (code, message) =>
@@ -428,7 +432,7 @@ export function ChatPage() {
             })),
           onDone: (payload) => {
             patch((turn) => ({
-              ...turn,
+              ...(payload.awaiting_approval ? pauseToolSteps(turn) : turn),
               messageId: payload.user_message_id ?? turn.messageId,
               done: payload,
               phase: turn.phase === 'streaming' ? 'settled' : turn.phase,
