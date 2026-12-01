@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/luo303/mindos/backend/internal/agent"
+	"github.com/luo303/mindos/backend/internal/approval"
 	"github.com/luo303/mindos/backend/internal/auth"
 	"github.com/luo303/mindos/backend/internal/chatmodel"
 	"github.com/luo303/mindos/backend/internal/httpx"
@@ -188,6 +189,16 @@ func mapAskError(err error) error {
 		return httpx.ErrInvalidArgument.WithMessage("问题最多 %d 字，请缩短或拆成多条消息", maxQuestionRunes)
 	case errors.Is(err, ErrApprovalPending):
 		return httpx.ErrConflict.WithMessage("当前会话有待审批操作，请先处理审批")
+	case errors.Is(err, errInvalidDecisions):
+		return httpx.ErrInvalidArgument.WithMessage("请为本批每项操作各提交一个批准或拒绝决定")
+	case errors.Is(err, errBatchBusy):
+		return httpx.ErrConflict.WithMessage("这批审批正在处理，请稍后刷新")
+	case errors.Is(err, errBatchClosed):
+		return httpx.ErrConflict.WithMessage("这项审批已关闭或不能恢复，请刷新会话")
+	case errors.Is(err, approval.ErrBatchRequired):
+		return httpx.ErrConflict.WithMessage("请在会话内一次处理同批所有审批")
+	case errors.Is(err, approval.ErrNotFound):
+		return httpx.ErrNotFound.WithMessage("审批不存在")
 	case errors.Is(err, ErrConversationNotFound):
 		return httpx.ErrNotFound.WithMessage("会话不存在")
 	case errors.Is(err, chatmodel.ErrNotConfigured):

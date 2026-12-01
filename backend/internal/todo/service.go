@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"gorm.io/gorm"
 )
 
 const (
@@ -32,6 +34,20 @@ type Service struct {
 
 func NewService(repo *Repository) *Service {
 	return &Service{repo: repo}
+}
+
+type writeTransactionKey struct{}
+
+// WithWriteTransaction 只给批准后的工具闭包绑定同库短事务，不修改共享服务。
+func WithWriteTransaction(ctx context.Context, tx *gorm.DB) context.Context {
+	return context.WithValue(ctx, writeTransactionKey{}, tx)
+}
+
+func (s *Service) writeRepository(ctx context.Context) *Repository {
+	if tx, ok := ctx.Value(writeTransactionKey{}).(*gorm.DB); ok {
+		return NewRepository(tx)
+	}
+	return s.repo
 }
 
 type CreateInput struct {
@@ -82,7 +98,7 @@ func (s *Service) Create(ctx context.Context, ownerID int64, in CreateInput) (*T
 		SourceRef:   in.SourceRef,
 		ApprovalID:  in.ApprovalID,
 	}
-	if err := s.repo.Create(ctx, t); err != nil {
+	if err := s.writeRepository(ctx).Create(ctx, t); err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -139,7 +155,7 @@ func (s *Service) Update(ctx context.Context, ownerID, id int64, in UpdateInput)
 	} else if in.DueAt != nil {
 		updates["due_at"] = *in.DueAt
 	}
-	return s.repo.Update(ctx, ownerID, id, updates)
+	return s.writeRepository(ctx).Update(ctx, ownerID, id, updates)
 }
 
 func (s *Service) Get(ctx context.Context, ownerID, id int64) (*Todo, error) {
@@ -182,5 +198,5 @@ func (s *Service) DeleteMany(ctx context.Context, ownerID int64, ids []int64) (i
 	if len(clean) > maxBatchDelete {
 		return 0, ErrTooManyIDs
 	}
-	return s.repo.SoftDeleteMany(ctx, ownerID, clean)
+	return s.writeRepository(ctx).SoftDeleteMany(ctx, ownerID, clean)
 }

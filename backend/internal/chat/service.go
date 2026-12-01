@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/approval"
@@ -123,6 +124,7 @@ type DonePayload struct {
 	// AwaitingApproval 为 true 时本轮停在 checkpoint，等待审批。
 	AwaitingApproval bool  `json:"awaiting_approval,omitempty"`
 	ApprovalID       int64 `json:"approval_id,omitempty"`
+	ApprovalBatchID  int64 `json:"approval_batch_id,omitempty"`
 }
 
 // AskInput 是一次问答的输入。
@@ -152,6 +154,8 @@ type Service struct {
 	todos       *todo.Service
 	log         *zap.Logger
 	preferences *memory.Service
+	native      *agent.Builder
+	batches     *batchRepository
 }
 
 // WithPreferences 在启动装配时接入长期偏好；必须在启用 HTTP 和消费者前调用。
@@ -251,7 +255,16 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 	if usePreferences {
 		extractModelID = resolved.ID
 	}
-	userMsg, err := s.convs.appendMessage(ctx, ownerID, conversationID, RoleUser, strings.TrimSpace(in.Question), RawJSON("[]"), nil, nil, extractModelID)
+	var userMsg *Message
+	if s.batches != nil {
+		err = s.batches.prepareAsk(ctx, ownerID, conversationID, func(ctx context.Context, tx *gorm.DB) error {
+			var appendErr error
+			userMsg, appendErr = NewConversationRepository(tx).appendMessage(ctx, ownerID, conversationID, RoleUser, strings.TrimSpace(in.Question), RawJSON("[]"), nil, nil, extractModelID)
+			return appendErr
+		})
+	} else {
+		userMsg, err = s.convs.appendMessage(ctx, ownerID, conversationID, RoleUser, strings.TrimSpace(in.Question), RawJSON("[]"), nil, nil, extractModelID)
+	}
 	if err != nil {
 		return err
 	}
@@ -363,33 +376,47 @@ func (s *Service) execute(
 	registry := agent.NewRegistry()
 
 	// onHits 在每次工具检索并登记编号后把"本次依据"推给前端。
-	answerer, err := s.builder.Build(runCtx, ownerID, resolved, registry, func(hits []agent.Numbered) {
+	onHits := func(hits []agent.Numbered) {
 		if err := emit.Retrieval(retrievalPayload(hits)); err != nil {
 			// 客户端可能已经断开；真正的停止由 onDelta 返回错误负责。
 			s.log.Warn("emit retrieval failed", zap.Error(err))
 		}
-	})
-	if err != nil {
-		if conversationID != nil {
-			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer cancel()
-			if cleanupErr := s.convs.abandonMemoryTurn(cleanupCtx, ownerID, *conversationID, userMessageID); cleanupErr != nil {
-				s.log.Warn("clear incomplete memory turn failed", zap.Error(cleanupErr))
-			}
-		}
-		return err
 	}
-
-	// 历史 + 当前问题。当前问题永远是最后一条 user。
-	msgs := make([]agent.HistoryMessage, 0, len(history)+1)
-	msgs = append(msgs, history...)
-	msgs = append(msgs, agent.HistoryMessage{Role: RoleUser, Content: question})
-
+	msgs := append(append(make([]agent.HistoryMessage, 0, len(history)+1), history...), agent.HistoryMessage{Role: RoleUser, Content: question})
 	var answer strings.Builder
-	result, runErr := answerer.Ask(runCtx, msgs, func(delta string) error {
+	onDelta := func(delta string) error {
 		answer.WriteString(delta)
 		return emit.Delta(delta)
-	})
+	}
+	var result *agent.Result
+	var runErr error
+	if s.native != nil {
+		var state *agent.State
+		runner := s.native.BuildNative(resolved, meta, registry, question, onHits)
+		state, result, runErr = runner.Run(runCtx, msgs, s.batches.journal(meta, nil), onDelta)
+		if runErr == nil && result == nil {
+			persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			done, pauseErr := s.batches.pause(persistCtx, meta, nil, state)
+			if pauseErr == nil {
+				return emit.Done(done)
+			}
+			runErr = pauseErr
+		}
+	} else {
+		answerer, err := s.builder.Build(runCtx, ownerID, resolved, registry, onHits)
+		if err != nil {
+			if conversationID != nil {
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+				defer cancel()
+				if cleanupErr := s.convs.abandonMemoryTurn(cleanupCtx, ownerID, *conversationID, userMessageID); cleanupErr != nil {
+					s.log.Warn("clear incomplete memory turn failed", zap.Error(cleanupErr))
+				}
+			}
+			return err
+		}
+		result, runErr = answerer.Ask(runCtx, msgs, onDelta)
+	}
 	if runErr != nil {
 		return s.finishFailed(ctx, ownerID, emit, start, question, resolved, answer.String(), runErr, conversationID, userMessageID)
 	}

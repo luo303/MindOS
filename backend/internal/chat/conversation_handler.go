@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -8,6 +9,37 @@ import (
 	"github.com/luo303/mindos/backend/internal/auth"
 	"github.com/luo303/mindos/backend/internal/httpx"
 )
+
+// DecideApprovalBatch 是 POST /approval-batches/:id/decisions，整批认领后返回续答 SSE。
+func (h *Handler) DecideApprovalBatch(c *gin.Context) {
+	principal, ok := auth.PrincipalFrom(c)
+	if !ok {
+		httpx.Fail(c, httpx.ErrAuthRequired)
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("审批批次编号不合法，请刷新会话"))
+		return
+	}
+	var body struct {
+		Decisions []BatchDecision `json:"decisions" binding:"required,min=1,max=12,dive"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
+	if err := c.ShouldBindJSON(&body); err != nil {
+		httpx.Fail(c, mapAskError(errInvalidDecisions))
+		return
+	}
+	writer := &sseWriter{c: c}
+	if err := h.svc.DecideApprovalBatch(c.Request.Context(), principal.UserID, id, body.Decisions, writer); err != nil {
+		if writer.started {
+			code, message, retryable := classifyRunError(err)
+			_ = writer.ErrorDetail(code, message, errorDetail(err), retryable)
+			return
+		}
+		httpx.Fail(c, mapAskError(err))
+	}
+}
 
 // CreateConversation 是 POST /conversations。
 type createConversationRequest struct {

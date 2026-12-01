@@ -2,7 +2,8 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useSearchParams } from 'react-router'
 
-import { approvalKeys, fetchConversationApprovals, streamApprovalDecision } from '@/api/approvals'
+import { approvalKeys, fetchConversationApprovals, streamApprovalBatch, streamApprovalDecision, type BatchDecision, type Decision } from '@/api/approvals'
+import type { AskHandlers } from '@/api/ask'
 import { authQueryKeys, type AuthUser } from '@/api/auth'
 import { chatModelKeys, fetchChatModels } from '@/api/chat-models'
 import {
@@ -32,6 +33,7 @@ import {
 } from './chat/conversation-state'
 import {
   clearLive,
+  clearApprovalDraft,
   liveControllerOf,
   liveTurnOf,
   publishLive,
@@ -68,12 +70,11 @@ export function ChatPage() {
     () => null,
   )
   // 只代表“当前会话正在生成”；别的会话在生成不应该阻塞这里。
-  const generating = creating || liveTurn !== null
+  const generating = creating || liveTurn?.phase === 'streaming'
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState<ConversationMenu | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null)
-  const [decidingId, setDecidingId] = useState<number | null>(null)
-  const [decisionError, setDecisionError] = useState('')
+  const [decisionError, setDecisionError] = useState<{ conversationId: number; message: string } | null>(null)
   const [createError, setCreateError] = useState('')
   const creatingRef = useRef(false)
   const activeIdRef = useRef(activeId)
@@ -142,9 +143,16 @@ export function ChatPage() {
     queryFn: ({ signal }) => fetchConversationApprovals(activeId ?? 0, signal),
     enabled: activeId !== null,
     staleTime: 5_000,
+    refetchInterval: ({ state }) => state.data?.some((item) => item.batch_status === 'resuming') ? 3_000 : false,
   })
   const approvals = useMemo(() => approvalsQuery.data ?? [], [approvalsQuery.data])
-  const pendingApproval = approvals.find((item) => item.status === 'pending') ?? null
+  const pendingApproval = approvals.find((item) => item.batch_id
+    ? item.batch_status === 'pending' || item.batch_status === 'resuming' || item.batch_status === 'retryable'
+    : item.status === 'pending') ?? null
+  const pendingBatch = pendingApproval?.batch_id
+    ? approvals.filter((item) => item.batch_id === pendingApproval.batch_id)
+      .sort((first, second) => (first.batch_position ?? 0) - (second.batch_position ?? 0))
+    : null
   const history = useMemo(
     () => withStreamResults(turnsFromMessages(messagesQuery.data ?? []), streamResults ?? []),
     [messagesQuery.data, streamResults],
@@ -171,7 +179,7 @@ export function ChatPage() {
     clearLive(conversationId, controller)
   }
 
-  const decide = async (decision: 'approve' | 'reject') => {
+  const decide = async (decision: Decision | BatchDecision[]) => {
     if (!pendingApproval) {
       return
     }
@@ -179,7 +187,10 @@ export function ChatPage() {
     if (conversationId === null) {
       return
     }
+    if (liveTurnOf(conversationId)?.phase === 'streaming') return
     const approvalId = pendingApproval.id
+    const batchId = pendingApproval.batch_id
+    const previousPause = liveTurnOf(conversationId)
     const messageId = pendingApproval.user_message_id ?? undefined
     const partial = pendingApproval.partial_answer ?? ''
     const live = liveTurnOf(conversationId)
@@ -200,21 +211,17 @@ export function ChatPage() {
       }),
       messageId,
       question,
-      answer: (base?.answer ?? '') || partial,
+      answer: partial.startsWith(base?.answer ?? '') ? partial : (base?.answer ?? '') || partial,
       phase: 'streaming',
       writing: false,
       done: undefined,
       error: undefined,
     }
     const controller = new AbortController()
-    setDecidingId(approvalId)
-    setDecisionError('')
-    // 后端在开始 resume 前已把 approval 从 pending 改成 approved；
-    // 尽快刷新，避免续跑时底部仍显示可再次点击的审批面板。
-    void queryClient.invalidateQueries({
-      queryKey: approvalKeys.conversation(conversationId),
-    })
+    setDecisionError(null)
     publishLive(conversationId, current, controller)
+    let awaitingApproval = false
+    let receivedTerminal = false
 
     const patch = (next: (turn: Turn) => Turn) => {
       current = next(current)
@@ -222,18 +229,24 @@ export function ChatPage() {
     }
 
     try {
-      await streamApprovalDecision(
-        approvalId,
-        decision,
-        {
+      const handlers: AskHandlers = {
           onAgentStatus: (status) => patch((turn) => applyAgentStatus(turn, status)),
+          onRetrieval: (hits) => patch((turn) => {
+            const byNumber = new Map([...turn.hits, ...hits].map((item) => [item.n, item]))
+            return { ...turn, hits: [...byNumber.values()].sort((first, second) => first.n - second.n) }
+          }),
           onDelta: (text) => patch((turn) => ({ ...turn, writing: true, answer: turn.answer + text })),
+          onVerdict: (status, reason) => patch((turn) => applyVerdict(turn, status, reason)),
+          onCitation: (items) => patch((turn) => ({ ...turn, citations: items })),
           onDone: (payload) => {
+            receivedTerminal = true
+            awaitingApproval = payload.awaiting_approval === true
+            if (batchId) clearApprovalDraft(batchId)
             patch((turn) => ({
-              ...turn,
+              ...(awaitingApproval ? pauseToolSteps(turn) : turn),
               messageId: payload.user_message_id ?? turn.messageId,
               done: payload,
-              phase: 'settled',
+              phase: turn.phase === 'failed' ? 'failed' : 'settled',
             }))
             void queryClient.invalidateQueries({
               queryKey: approvalKeys.conversation(conversationId),
@@ -247,14 +260,27 @@ export function ChatPage() {
               error: { code, message },
             }))
             if (activeIdRef.current === conversationId) {
-              setDecisionError(message)
+              setDecisionError({ conversationId, message })
             }
           },
-        },
-        controller.signal,
-      )
+      }
+      if (batchId && Array.isArray(decision)) {
+        await streamApprovalBatch(batchId, decision, handlers, controller.signal)
+        if (!receivedTerminal) throw new Error('审批连接已断开，请刷新状态后重试')
+      } else if (!batchId && typeof decision === 'string') {
+        await streamApprovalDecision(approvalId, decision, handlers, controller.signal)
+      }
     } catch (error) {
       const aborted = error instanceof ApiError && error.kind === 'aborted'
+      if (batchId && !receivedTerminal) {
+        // 断流后以持久化批次为准，不能先把轮次收成失败或重发一次聊天。
+        if (previousPause?.done?.awaiting_approval) {
+          publishLive(conversationId, previousPause, controller)
+          awaitingApproval = true
+        } else {
+          clearLive(conversationId, controller)
+        }
+      } else {
       patch((turn) =>
         aborted
           ? {
@@ -268,12 +294,16 @@ export function ChatPage() {
               error: { code: 'approval', message: describeError(error) },
             },
       )
+      }
       if (!aborted && activeIdRef.current === conversationId) {
-        setDecisionError(describeError(error))
+        setDecisionError({ conversationId, message: describeError(error) })
       }
     } finally {
-      finishTurn(conversationId, current, controller)
-      setDecidingId(null)
+      if (!awaitingApproval) {
+        finishTurn(conversationId, current, controller)
+        if (batchId) void queryClient.invalidateQueries({ queryKey: conversationKeys.messages(conversationId) })
+      }
+      void queryClient.invalidateQueries({ queryKey: approvalKeys.conversation(conversationId) })
     }
   }
 
@@ -326,11 +356,14 @@ export function ChatPage() {
   // 清掉聊天页里停留的审批前 live turn，避免回来看到过期的“待审批”正文。
   useEffect(() => {
     const approvalId = liveTurn?.done?.approval_id
-    if (!approvalId || activeId === null || !liveTurn?.done?.awaiting_approval) {
+    const batchId = liveTurn?.done?.approval_batch_id
+    if ((!approvalId && !batchId) || activeId === null || !liveTurn?.done?.awaiting_approval) {
       return
     }
-    const approval = approvals.find((item) => item.id === approvalId)
-    if (!approval || approval.status === 'pending' || approval.status === 'approved') {
+    const approval = approvals.find((item) => batchId ? item.batch_id === batchId : item.id === approvalId)
+    if (!approval || (batchId
+      ? ['pending', 'resuming', 'retryable'].includes(approval.batch_status ?? '')
+      : approval.status === 'pending' || approval.status === 'approved')) {
       return
     }
     const controller = liveControllerOf(activeId)
@@ -338,6 +371,7 @@ export function ChatPage() {
       return
     }
     clearLive(activeId, controller)
+    if (batchId) clearApprovalDraft(batchId)
     // 当前页面还在看这个会话，直接取回审批后的最终消息；
     // 若这里只标脏，live 被清掉后会短暂只剩审批前正文。
     void queryClient.invalidateQueries({
@@ -475,7 +509,7 @@ export function ChatPage() {
 
   const submit = (raw: string) => {
     const question = raw.trim()
-    if (question === '' || generating) {
+    if (question === '' || generating || pendingApproval || liveTurnOf(activeId)?.done?.awaiting_approval) {
       return
     }
     void run(question)
@@ -520,8 +554,9 @@ export function ChatPage() {
       noModel={noModel}
       createError={createError}
       pendingApproval={pendingApproval}
-      decidingId={decidingId}
-      decisionError={decisionError}
+      pendingBatch={pendingBatch}
+      awaitingApproval={liveTurn?.done?.awaiting_approval === true}
+      decisionError={decisionError?.conversationId === activeId ? decisionError?.message ?? '' : ''}
       decide={decide}
       submit={submit}
       stop={stop}

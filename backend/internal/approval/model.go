@@ -53,6 +53,14 @@ func (j *JSON) Scan(src any) error {
 // Request 是一条待审批的 AI 写操作。
 type Request struct {
 	ID             int64      `gorm:"column:id;primaryKey" json:"id"`
+	BatchID        *int64     `json:"batch_id,omitempty"`
+	BatchPosition  *int       `json:"batch_position,omitempty"`
+	BatchSize      int        `gorm:"->;-:migration" json:"batch_size,omitempty"`
+	BatchStatus    string     `gorm:"->;-:migration" json:"batch_status,omitempty"`
+	LeaseUntil     *time.Time `gorm:"->;-:migration" json:"lease_until,omitempty"`
+	CallOrdinal    *int       `json:"-"`
+	ToolCallID     *string    `json:"-"`
+	Decision       *string    `json:"decision,omitempty"`
 	OwnerID        int64      `gorm:"column:owner_id" json:"-"`
 	ConversationID *int64     `gorm:"column:conversation_id" json:"conversation_id,omitempty"`
 	UserMessageID  *int64     `gorm:"column:user_message_id" json:"user_message_id,omitempty"`

@@ -58,6 +58,7 @@ func (r *Repository) HasPending(ctx context.Context, ownerID, conversationID int
 	var count int64
 	err := r.db.WithContext(ctx).Model(&Request{}).
 		Where("owner_id = ? AND conversation_id = ? AND status = ?", ownerID, conversationID, StatusPending).
+		Where("batch_id IS NULL AND expires_at > now()").
 		Count(&count).Error
 	if err != nil {
 		return false, fmt.Errorf("count pending approvals: %w", err)
@@ -66,12 +67,29 @@ func (r *Repository) HasPending(ctx context.Context, ownerID, conversationID int
 }
 
 func (r *Repository) ListByConversation(ctx context.Context, ownerID, conversationID int64, status string) ([]Request, error) {
-	query := r.db.WithContext(ctx).Where("owner_id = ? AND conversation_id = ?", ownerID, conversationID)
+	// 完整的审批卡片需要提案参数和状态；快照从不参加这个投影。
+	query := r.db.WithContext(ctx).Model(&Request{}).
+		Select(`agent_approvals.*,
+			CASE WHEN batch.status IN ('pending', 'resuming') AND batch.expires_at <= now() THEN 'expired'
+			WHEN batch.status = 'resuming' AND batch.lease_until <= now() THEN 'retryable'
+			ELSE batch.status END AS batch_status,
+			CASE WHEN agent_approvals.status = 'pending' AND agent_approvals.expires_at <= now()
+			THEN 'expired' ELSE agent_approvals.status END AS status,
+			COALESCE((SELECT count(*) FROM agent_approvals AS sibling
+			WHERE sibling.owner_id = agent_approvals.owner_id AND sibling.batch_id = batch.id), 0) AS batch_size,
+			COALESCE(batch.partial_answer, agent_approvals.partial_answer) AS partial_answer`).
+		Joins("LEFT JOIN agent_approval_batches AS batch ON batch.id = agent_approvals.batch_id AND batch.owner_id = agent_approvals.owner_id AND batch.conversation_id = agent_approvals.conversation_id").
+		Where("agent_approvals.owner_id = ? AND agent_approvals.conversation_id = ?", ownerID, conversationID)
 	if status != "" && status != "all" {
-		query = query.Where("status = ?", status)
+		query = query.Where("agent_approvals.status = ?", status)
+	}
+	if status == StatusPending {
+		query = query.Where("agent_approvals.expires_at > now() AND (batch.id IS NULL OR batch.status = 'pending')")
 	}
 	var out []Request
-	if err := query.Order("created_at ASC").Limit(200).Find(&out).Error; err != nil {
+	if err := query.Order(`(batch.status IN ('pending', 'resuming')) DESC NULLS LAST,
+		COALESCE(batch.created_at, agent_approvals.created_at) DESC,
+		agent_approvals.batch_position ASC NULLS LAST, agent_approvals.id ASC`).Limit(200).Find(&out).Error; err != nil {
 		return nil, fmt.Errorf("list conversation approvals: %w", err)
 	}
 	return out, nil
@@ -116,7 +134,7 @@ func (r *Repository) SetInterrupt(ctx context.Context, checkpointID, interruptID
 func (r *Repository) Decide(ctx context.Context, ownerID, id int64, status string) (*Request, error) {
 	now := time.Now().UTC()
 	res := r.db.WithContext(ctx).Model(&Request{}).
-		Where("owner_id = ? AND id = ? AND status = ? AND expires_at > now()", ownerID, id, StatusPending).
+		Where("owner_id = ? AND id = ? AND status = ? AND expires_at > now() AND batch_id IS NULL", ownerID, id, StatusPending).
 		Updates(map[string]any{"status": status, "decided_at": now, "updated_at": now})
 	if res.Error != nil {
 		return nil, fmt.Errorf("decide approval %d: %w", id, res.Error)

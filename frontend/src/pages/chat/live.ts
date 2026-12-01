@@ -1,3 +1,5 @@
+import type { Decision } from '@/api/approvals'
+
 import type { Turn } from './format'
 
 type LiveEntry = {
@@ -7,6 +9,22 @@ type LiveEntry = {
 
 const entries = new Map<number, LiveEntry>()
 const listeners = new Set<() => void>()
+
+type ApprovalDraft = { selected: number; choices: Partial<Record<number, Decision>> }
+const approvalDrafts = new Map<number, ApprovalDraft>()
+
+export function approvalDraftOf(batchId: number) {
+  return approvalDrafts.get(batchId) ?? null
+}
+
+export function saveApprovalDraft(batchId: number, draft: ApprovalDraft) {
+  approvalDrafts.set(batchId, draft)
+  emit()
+}
+
+export function clearApprovalDraft(batchId: number) {
+  if (approvalDrafts.delete(batchId)) emit()
+}
 
 function emit() {
   listeners.forEach((listener) => listener())

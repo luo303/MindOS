@@ -34,6 +34,12 @@ func (s *Service) DecideApproval(ctx context.Context, ownerID, id int64, approve
 	if err != nil {
 		return nil, err
 	}
+	if req.BatchID != nil {
+		return nil, approval.ErrBatchRequired
+	}
+	if req.CheckpointID != nil && (*req.CheckpointID == "" || req.InterruptID == nil || *req.InterruptID == "") {
+		return nil, errBatchClosed
+	}
 	if req.Status != approval.StatusPending {
 		return nil, approval.ErrNotFound
 	}

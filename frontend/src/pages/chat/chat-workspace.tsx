@@ -3,7 +3,7 @@ import { Menu, MessageSquare, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
-import type { Approval } from '@/api/approvals'
+import type { Approval, BatchDecision, Decision } from '@/api/approvals'
 import type { Conversation } from '@/api/conversations'
 import { describeError } from '@/api/errors'
 import type { ChatModel } from '@/api/types'
@@ -15,6 +15,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 
 import { MemoryPanel } from './memory-panel'
 import { ApprovalPanel } from './approval-panel'
+import { ApprovalBatchPanel } from './approval-batch'
 import { ChatComposer } from './chat-composer'
 import type { Turn } from './format'
 import { MessageViewport } from './message-viewport'
@@ -42,9 +43,10 @@ type Props = {
   noModel: boolean
   createError: string
   pendingApproval: Approval | null
-  decidingId: number | null
+  pendingBatch: Approval[] | null
+  awaitingApproval: boolean
   decisionError: string
-  decide: (decision: 'approve' | 'reject') => void
+  decide: (decision: Decision | BatchDecision[]) => void
   submit: (value: string) => void
   stop: () => void
   startNewConversation: () => void
@@ -61,7 +63,7 @@ type Props = {
 export function ChatWorkspace({
   activeId, activeConversation, conversations, conversationsQuery, models, modelsQuery,
   selectedId, chooseModel, turns, messagesQuery, generating, showEmpty, noModel,
-  createError, pendingApproval, decidingId, decisionError, decide, submit, stop,
+  createError, pendingApproval, pendingBatch, awaitingApproval, decisionError, decide, submit, stop,
   startNewConversation, onSelectConversation, sidebarOpen, setSidebarOpen,
   contextMenu, setContextMenu, deleteTarget, setDeleteTarget, deleteMutation,
 }: Props) {
@@ -251,10 +253,12 @@ export function ChatWorkspace({
 
           <div className={showEmpty ? 'w-full max-w-2xl' : 'shrink-0 px-3 pb-3'}>
             <div className="mx-auto w-full max-w-3xl">
-              {pendingApproval ? (
+              {pendingBatch ? (
+                <ApprovalBatchPanel items={pendingBatch} deciding={generating} error={decisionError} onSubmit={decide} />
+              ) : pendingApproval ? (
                 <ApprovalPanel
                   approval={pendingApproval}
-                  deciding={decidingId === pendingApproval.id}
+                  deciding={generating}
                   error={decisionError}
                   onDecision={decide}
                 />
@@ -263,7 +267,7 @@ export function ChatWorkspace({
                   onSubmit={submit}
                   pending={generating}
                   disabled={
-                    generating ||
+                    generating || awaitingApproval ||
                     models.length === 0 ||
                     (activeId !== null && messagesQuery.isPending)
                   }

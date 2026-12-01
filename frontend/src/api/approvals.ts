@@ -2,9 +2,16 @@ import { streamSSE, type AskHandlers } from '@/api/ask'
 import { apiRequest } from '@/api/client'
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'completed' | 'expired' | 'failed'
+export type Decision = 'approve' | 'reject'
+export type BatchDecision = { approval_id: number; decision: Decision }
 
 export type Approval = {
   id: number
+  batch_id?: number
+  batch_position?: number
+  batch_size?: number
+  batch_status?: 'pending' | 'resuming' | 'retryable' | 'continued' | 'completed' | 'failed' | 'expired'
+  decision?: Decision
   conversation_id?: number | null
   user_message_id?: number | null
   chat_model_id?: number | null
@@ -39,7 +46,7 @@ export async function fetchConversationApprovals(
 /** 审批后从 checkpoint 恢复，delta 与普通问答同形，直接续到会话里。 */
 export function streamApprovalDecision(
   id: number,
-  decision: 'approve' | 'reject',
+  decision: Decision,
   handlers: AskHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -49,4 +56,8 @@ export function streamApprovalDecision(
     handlers,
     signal,
   )
+}
+
+export function streamApprovalBatch(id: number, decisions: BatchDecision[], handlers: AskHandlers, signal?: AbortSignal) {
+  return streamSSE(`/approval-batches/${id}/decisions`, { decisions }, handlers, signal)
 }

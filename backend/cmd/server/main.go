@@ -370,7 +370,7 @@ func run() error {
 		approvalSvc,
 		todoSvc,
 		log.Named("chat"),
-	).WithPreferences(preferences)
+	).WithPreferences(preferences).WithNativeAgent(agentBuilder)
 
 	// 任务表在业务层之前创建：knowledge 需要它判断"取消时任务排着队还是在跑"，
 	// 消费端需要它写进度，两者共用同一个对象。
