@@ -1,5 +1,8 @@
 # 长期记忆提炼调度
 
+> Status: Implemented
+> 归档仅供追溯；现行机制见 [MindOS 架构](../../docs/architecture.md)，细节以代码为准。
+
 长期记忆提炼是独立于对话回复的后台工作。对话只登记待办，不等提炼模型返回。**同一账号的不同会话各自调度，提炼出的记忆在账号内跨会话使用。** 这条链路不负责单会话摘要、聊天历史检索或回答时的记忆召回；这些边界见[长期记忆 v2](memory-v2.md)和[会话记忆](conversation-memory.md)。
 
 PostgreSQL 保存待办、调度状态和 Outbox；调度器判断何时派发；Outbox Relay 把到期消息送入 RabbitMQ；Worker 消费消息并提炼。空闲时间和租约都存于 PG，不依赖进程内的会话定时器，也不由 RabbitMQ 决定。

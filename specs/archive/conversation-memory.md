@@ -1,5 +1,8 @@
 # 会话记忆与混合召回技术方案
 
+> Status: Implemented
+> 归档仅供追溯；现行机制见 [MindOS 架构](../../docs/architecture.md)，细节以代码为准。
+
 > 状态：阶段 1/2/3 已落地（2026-11-19）；冷层的向量与关键词检索改走
 > Elasticsearch `mindos-messages`（BM25 + kNN + 应用侧 RRF），PG 只存事实与 embedding。
 > 本文是最终形态：三张表、热/冷/摘要三层、写入后异步计算 embedding、摘要只吃最新一版。

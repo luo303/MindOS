@@ -1,0 +1,56 @@
+# MindOS 现行架构
+
+本文说明仓库中已经落地的架构。代码、配置和迁移是现状的依据；开发流程见 [AGENTS.md](../AGENTS.md)，历史决策和故障记录见 [开发记录](history.md) 与 [归档索引](../specs/archive/README.md)。
+
+## 模块划分
+
+MindOS 是模块化单体：Go 服务处理 HTTP、SSE 和后台消费，React SPA 独立构建。`cmd/server` 手工装配依赖，`router` 注册路由，协议层校验输入并传递请求上下文，业务层管理规则和事务边界。数据库迁移由独立的 `cmd/migrate` 执行。
+
+| 模块 | 职责 |
+| --- | --- |
+| `auth` | 注册开关、密码、数据库会话、身份和 CSRF 检查 |
+| `knowledge` | Markdown、纯文本和笔记入库，切分、向量化、混合检索 |
+| `chat`、`chatmodel` | 会话、消息、历史上下文、SSE、审批恢复；模型配置与密钥管理 |
+| `agent`、`approval`、`todo` | 原生模型循环、工具与预算；审批记录；个人待办 |
+| `memory` | 长期记忆、版本与证据、候选确认、异步提炼和召回 |
+| `outbox`、`dispatch`、`task`、`reaper` | 可靠投递、消费编排、任务状态与对账 |
+| `platform`、`httpx` | 基础设施连接及客户端；统一响应与错误，`httpx` 不引用其他项目包 |
+
+入口和接口以 [启动装配](../backend/cmd/server/main.go) 及 [路由表](../backend/internal/router/router.go) 为准。部署依赖以 [Compose](../deployments/docker-compose.yml) 和 [环境变量示例](../backend/.env.example) 为准。
+
+## 数据、检索与异步任务
+
+- **PostgreSQL 存事实，MinIO 存导入文件原文。** 文档元数据、分块与码点偏移落库；引用用分块定位。笔记正文属于文档记录。应用从元数据查对象，不把 MinIO 当业务事实库。
+- **切分与向量化分成两条任务。** 切分和排队写在同一事务；外部 embedding 在事务外执行。没配置模型仍可入库；向量化失败不作废分块。单独重算向量不会更换分块 ID，重切则可能使旧引用失效。
+- **读模型可重建，不参与业务事务。** `SEARCH_BACKEND=native` 使用 PostgreSQL 检索；`es` 使用 Elasticsearch，关键词与向量结果按排名融合。ES 以 `owner_id` 过滤，冷层消息还按会话与序号过滤；没有 embedding 时仍可走关键词。当前 Compose 镜像用 `analysis-smartcn`，不是 IK。
+- **事务写事实与 Outbox，RabbitMQ 负责投递。** `tasks` 追踪文档处理状态，消费者使用条件更新和消费回执处理重复投递，Reaper 检查未收口任务。不要把 Outbox 已投递当成业务已经执行完成。
+
+## 账号隔离与接口
+
+- 一个账号就是一个隔离域。浏览器使用 HttpOnly Cookie 对应数据库会话，撤销会话无需维护 JWT 黑名单。路由从登录态取得账号 ID，显式传到服务和持久层；用户查询不能根据 ID 零值省掉 owner 条件。跨账号资源按不存在处理。
+- 用户可配对话模型；API Key 加密存储，不在响应或日志中输出。可选 `query_knowledge` 经独立只读角色和 PostgreSQL RLS 查文档元数据，不读正文或执行写操作；普通业务查询仍使用应用层隔离。
+- JSON API 使用 `httpx` 信封；SSE 使用 `type`、`seq`、`payload`。`request_id` 和安全的错误分类用于服务端排查，界面显示可处理的错误说明，不展示底层技术字段。
+
+## 对话、Agent 与记忆
+
+1. `POST /api/v1/ask` 提供单轮流式问答；聊天页使用 `POST /api/v1/conversations/:id/messages`。多轮将用户消息落库，读最近消息；启用 ES 时可注入滚动摘要与冷层相关原文。摘要与长期记忆是两套独立机制。
+2. Go 原生 Agent 管理轮次、工具次数、token 预算、单次调用超时和上下文；请求 SDK 只负责调用兼容模型。模型自主决定是否检索，后台不做强制预检索或引用裁决；引用编号只映射本轮可见的真实分块。
+3. 有写工具时保存本轮断点、已有正文和有序审批项。UI 先选完各项决定，统一 `POST /api/v1/approval-batches/:id/decisions`；后端验证整批、认领后按原调用顺序继续。拒绝项不执行；已提交的写入不会因恢复而重做。单轮 `/ask` 不注册写工具。
+4. 长期记忆按账号跨会话使用。开启记忆时，候选证据来自已正常完成的轮次；提炼在后台进行，通常空闲 5 分钟后派发，最老已完成轮次积压 20 分钟可走积压路径。明确的新事实可按账号模式自动保存；推断、冲突和修改等待确认。候选、归档、过期条目不参与召回。
+
+前端把查询缓存与正在生成的会话级状态分开；SPA 内切页不取消回答，整页刷新或关闭连接会中断在途 SSE。审批是持久化的恢复边界，普通回答流没有任意断点续传。状态合并和踩坑见 [前端状态](design/frontend-state.md)。
+
+## 数据模型概览
+
+| 领域 | 主要表 | 用途 |
+| --- | --- | --- |
+| 账号 | `users`、`sessions` | 账号和可撤销登录态 |
+| 知识 | `documents`、`document_chunks` | 元数据、正文关系、分块与位置、向量 |
+| 对话 | `conversations`、`messages`、`conversation_summaries` | 会话、历史原文和滚动摘要 |
+| 模型与运行 | `chat_models`、`qa_runs`、`tool_audits` | 模型配置、问答结果与用量、工具审计 |
+| 审批与待办 | `agent_approval_batches`、`agent_approvals`、`todos` | 批次和 JSON 断点、单项决定、个人待办 |
+| 长期记忆 | `memories`、`memory_versions`、`memory_candidates`、`memory_evidence`、`memory_vectors` | 当前条目、版本、待确认变更、来源和向量 |
+| 记忆调度 | `memory_settings`、`memory_conversation_settings`、`memory_schedule`、`memory_turns`、`memory_extractions` | 策略、待提炼轮次、调度状态与消费回执 |
+| 异步 | `outbox`、`consumed_messages`、`tasks` | 投递队列、消费去重与文档任务状态 |
+
+`agent_checkpoints` 保留给旧运行时的历史记录，现行运行时不读写。新旧审批数据的切换约束见 [迁移 0030](../backend/migrations/0030_native_approval_batches.up.sql) 与 [迁移 0031](../backend/migrations/0031_retire_legacy_approvals.up.sql)。字段、外键和索引以 [SQL 迁移](../backend/migrations/) 为准。

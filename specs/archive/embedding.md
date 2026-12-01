@@ -1,7 +1,10 @@
 # 分块向量化（已实现）
 
+> Status: Implemented
+> 归档仅供追溯；现行机制见 [MindOS 架构](../../docs/architecture.md)，细节以代码为准。
+
 > 记录"切分完成之后把每个分块变成向量"这条链路的**最终形态**：为什么分成两段、事务边界在哪、失败怎么分类、界面怎么表达。
-> 设计取舍与验收记录另见 `docs/history.md`；领域模型见 `docs/design/overview.md` 5.1 / 6.1。
+> 设计取舍与验收记录另见[开发记录](../../docs/history.md)；现行领域模型见[架构说明](../../docs/architecture.md#数据模型概览)。
 
 ## 1. 一句话
 

@@ -1,5 +1,7 @@
 # 检索与长会话记忆测评报告
 
+> 类型：历史测评。指标只代表当次样本与环境，不是现行性能承诺。
+
 > 日期：2026-11-19
 > 环境：Elasticsearch 8.15.3（single node，smartcn）+ PostgreSQL 16/pgvector
 > 对话模型：`spark-x2.6`（讯飞星火）

@@ -14,7 +14,7 @@ React 单页应用，开发期跑在 5173，`/api` 请求代理到本地 Go 服�
 | 数据 | TanStack Query 5 | 服务端状态一律走 Query，不复制进本地 state |
 | 测试 | Vitest 5 + Testing Library | jsdom 环境，`src/test/` 放 setup 与工具 |
 
-**环境**：Node 20+（本项目在 WSL 内用 nvm 的 v24）。nvm 只在交互式 shell 生效，IDE 任务或 `bash -c` 里需要显式加 PATH：
+**环境**：使用 Node 24（本项目在 WSL 内验证的是 24.22.1）。如果 IDE 任务或非交互 shell 没加载 nvm，需要显式加 PATH：
 
 ```bash
 export PATH=$HOME/.nvm/versions/node/v24.22.1/bin:$PATH
@@ -41,7 +41,7 @@ frontend/
 ## 命令
 
 ```bash
-npm install          # 首次
+npm ci               # 首次安装锁定依赖
 npm run dev          # 开发服务器 http://localhost:5173
 npm run lint         # ESLint（扁平配置）
 npm run test         # Vitest 单次运行
@@ -91,7 +91,7 @@ npm run build        # tsc --noEmit && vite build，产物在 dist/
 - 桌面导航位于顶栏，窄屏（`< md`）占独立一行；当前项仍由路由的 `aria-current` 决定，胶囊只是视觉层。
 - 磨砂面板共用 `workspace.css` 的 `.glass-surface`。工作台入口的 `Card interactive` 与对话、知识库侧栏顶部按钮共用跟随光标的光斑和局部边框高光；侧栏按钮在亮色主题用白底，且不倾斜。触屏、禁用按钮或开启「减少动态效果」时不启用光斑。
 - 知识页是第一个真实业务页：上传走 `FormData`（客户端只在 `apiRequest` 一处判断，不手写 `Content-Type`），分块偏移是**码点**而不是 UTF-16 下标；需要高亮原文时用 `Array.from(text).slice(start, end)`，不要用 `String.slice`。
-- 问答页（`/chat`）的 SSE **不用 EventSource**：它只支持 GET、带不了 JSON body，而 `POST /ask` 的提问在 body 里。所以 `src/api/ask.ts` 用 fetch + ReadableStream 手写解析——按空行切事件、先去掉 `\r`（有的代理会改写换行）、坏事件跳过、流结束时把缓冲里最后一条也分发。这是对"原生 EventSource"直觉的一处有意偏离，理由就写在这里与 `ask.ts` 头部注释。
+- 问答页（`/chat`）的 SSE **不用 EventSource**：它只支持 GET、带不了 JSON body，而多轮提问 `POST /conversations/:id/messages` 以及单轮 `POST /ask` 都用 JSON body。所以 `src/api/ask.ts` 共用 fetch + ReadableStream 解析：按空行切事件、去掉 `\r`、跳过坏事件、流结束时分发缓冲里最后一条。
 - 对话助手 Lore 用正文检索回答知识库问题，按配置可查询文档元数据和待办。正文里的 `[n]` 只有收到匹配的 citation 映射才渲染成链接（`/knowledge?doc=&chunk=` 深链）；没有映射的编号保持纯文本，不触发整段撤回。Lore 提交的待办变更在同一轮的审批卡处理。用左右箭头切换，全部选定批准或拒绝后才一次提交；输入「批准」不执行操作。
 - 记忆页按个人画像、全部记忆和待确认组织开放条目，支持搜索、手动新增编辑、设置范围/有效期/置顶、归档恢复、版本与来源。默认自动记忆，可改为仅建议或关闭；待确认项不参与回答。聊天宽屏右侧（视口至少 1500px）显示会话记忆，窄屏通过浮动按钮打开抽屉，可对当前会话关闭长期记忆。候选独立轮询，不延长回答流。
 - 个人画像只展示少量稳定的事实和行为记忆。项目进度、近期状态、归档条目的查看与编辑在「全部记忆」。

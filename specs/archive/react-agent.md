@@ -1,5 +1,8 @@
 # ReAct 自主检索架构（已落地）
 
+> Status: Implemented
+> 历史版本：自主检索和引用映射仍在，旧框架循环已被[原生运行时](native-agent-runtime.md)取代。
+
 > 这份文档描述**调整后**的问答架构。它取代 `docs/design/rag.md` 里的
 > "宿主预检索 + 阈值闸门 + 末尾裁决"那套流程；落地时 rag.md 要同步改写。
 >

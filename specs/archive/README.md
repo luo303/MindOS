@@ -1,0 +1,10 @@
+# 历史设计与评测归档
+
+本目录保存已经落地的旧设计、方案取舍和验证记录，不为已有功能补写规格。`Status: Implemented` 表示相应能力在当时已经落地，不表示原文的每个细节仍现行。先看 [现行架构](../../docs/architecture.md)，以代码、配置和迁移为准，不按归档文档修改代码。
+
+| 主题 | 归档文档 |
+| --- | --- |
+| 隔离与检索 | [多租户](multi-tenancy.md)、[检索架构](search-architecture.md)、[分块向量化](embedding.md)、[只读 SQL 工具](sql-query-tool.md) |
+| 问答演进 | [初版 RAG](rag.md)、[ReAct 自主检索](react-agent.md)、[原生 Agent 运行时与批量审批](native-agent-runtime.md) |
+| 会话与长期记忆 | [会话记忆](conversation-memory.md)、[固定偏好首版](long-term-memory.md)、[开放长期记忆 v2](memory-v2.md)、[提炼调度](memory-scheduling.md) |
+| 历史评测 | [检索与长会话记忆测评](retrieval-eval-2026-11-19.md)，仅代表当次样本与环境 |

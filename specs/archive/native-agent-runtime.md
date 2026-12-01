@@ -1,5 +1,8 @@
 # MindOS 原生 Go Agent Runtime 设计
 
+> Status: Implemented
+> 归档仅供追溯；现行机制见 [MindOS 架构](../../docs/architecture.md)，细节以代码为准。
+
 **状态：原生 Go 已是唯一运行时。** 历史方案与发布步骤保留下来供追溯；实时问答和批量审批均不经框架。上线要求数据库已完成 `0031`。
 
 ## 1. 决策与参考实现

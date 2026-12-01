@@ -1,5 +1,8 @@
 # 只读 SQL 查询工具方案（已落地）
 
+> Status: Implemented
+> 归档仅供追溯；现行机制见 [MindOS 架构](../../docs/architecture.md)，细节以代码为准。
+
 > **2026-11-18 更新**：问答层已移除 judge（见 `react-agent.md`），本文 §6 的裁决分流保留为
 > 设计记录；若将来恢复强制校验再参考。SQL 工具已按附录 A 落地，验收见 §11。
 
@@ -828,4 +831,3 @@ SELECT has_column_privilege(current_user, 'public.document_chunks', 'embedding',
 - **测试**：校验/预算/审计单测；真库集成（启动参数切角色）覆盖 RLS、列授权、
   跨租户、`SELECT *`、`content`、`users`、`set_config`、DELETE 与多语句；
   迁移 up/down 断言角色属性、策略与列权限。
-

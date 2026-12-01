@@ -143,22 +143,22 @@ SSE `error` 事件：
 
 ```text
 审批前已流出的正文
-  → 后端写 agent_approvals.partial_answer
+  → 后端写 agent_approval_batches.partial_answer
   → 前端 live store 保留该 turn（不要 clearLive）
   → 审批 API 返回 partial_answer，刷新后也能恢复
 ```
 
-审批通过后的 `Resume` 只产生审批后的新 delta，因此：
+整批决定收齐后，`Resume` 只发送续跑的新 delta，因此：
 
 ```text
-最终 assistant 消息 = partial_answer + "\n\n" + resumed_answer
+最终 assistant 消息 = 已保存的正文 + 续跑新增的正文
 ```
 
 审批续跑也使用同一套 live store：
 
 - 按 conversationId 发布；
 - 捕获发起时的 conversationId，不读异步回调里的当前 activeId；
-- 把 signal 传给 `streamApprovalDecision`；
+- 把 signal 传给 `streamApprovalBatch`；
 - 切换会话/页面不 abort；
 - 完成后先缓存结束快照，再清 live、标脏 messages；后端已保存的失败/取消结果也可从历史恢复。
 

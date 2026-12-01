@@ -4,11 +4,11 @@
 
 > 让知识拥有记忆，让记忆驱动行动。
 
-MindOS 是一个多用户、本地优先的 AI 个人工作空间：每个账号有独立的知识库、问答记录与模型配置；文档、网页、笔记进来变成可检索的知识；对话与活动中提炼出可修订的长期记忆；Agent 拿着知识与记忆回答问题、拆解目标、调用工具执行任务。
+MindOS 是一个多用户、本地优先的 AI 个人工作空间：每个账号有独立的知识库、问答记录和模型配置。应用把文档、笔记变成可检索的知识，从对话提炼可修订的长期记忆；Agent 用知识与记忆回答问题，并可在审批后修改待办。
 
 它不是聊天工具的壳，区别在于三件事必须成立：
 
-- **知识可追溯**：每句回答都能落到具体文档片段，点开就是原文位置。
+- **知识可追溯**：带引用的知识库回答可从引用点回文档分块。
 - **记忆可修订**：记忆有版本、有来源、能合并、能作废，不是只增不改的碎碎念。
 - **行动可确认**：Agent 的写操作先出审批单，人点了才落库，每次工具调用都有审计。
 
@@ -18,11 +18,10 @@ MindOS 是一个多用户、本地优先的 AI 个人工作空间：每个账号
 |---|---|---|
 | 账号 | 注册、登录、登出、改密码；按用户隔离知识、问答与模型配置 | 已实现 |
 | Knowledge | 文档/笔记入库、解析、切分、分块向量化、管理、异步任务链路、混合检索与带引用问答 | 已实现 |
-| Memory | 回复语言、详略、代码示例语言三种跨会话偏好；手动维护、显式提议确认、历史与来源 | 首版已实现 |
+| Memory | 开放式长期记忆、按账号跨会话召回、候选确认、手动维护、版本与来源 | 已实现 |
 | Agent | Go 原生循环、工具调用、预算闸门、版本化快照、批量审批 | 已实现 |
-| Action | 目标 → 计划 → 任务三级结构，依赖与进度，Agent 拆解 + 人工确认 | 未开始 |
-| Context | 分段 token 预算、记忆与知识编排、历史摘要压缩 | 未开始 |
-| Insights | 周期总结、学习进度、知识关联发现 | 未开始 |
+| 待办 | 个人待办管理；Agent 写工具通过批量审批 | 已实现 |
+| 会话上下文 | 近期消息；启用 ES 时可补滚动摘要和相关历史原文 | 已实现 |
 
 ## 技术栈
 
@@ -30,8 +29,8 @@ MindOS 是一个多用户、本地优先的 AI 个人工作空间：每个账号
 |---|---|
 | 后端 | Go 1.27 + Gin |
 | 数据访问 | GORM（链式 API）+ pgx |
-| 主库 | PostgreSQL 16 + pgvector（业务数据、向量、全文检索同库） |
-| 异步 | RabbitMQ（派发）+ `jobs` 表（状态真相） |
+| 数据与检索 | PostgreSQL 16 + pgvector 为事实库；Elasticsearch 为可选读模型；MinIO 保存导入文件原文 |
+| 异步 | PostgreSQL `outbox` / `tasks` + RabbitMQ |
 | Agent | Go 原生 ReAct、PostgreSQL JSON 快照、OpenAI 兼容请求 SDK |
 | 实时 | SSE（流式回答与执行轨迹） |
 | 模型 | OpenAI 兼容 API，LLM 与 Embedding 均可替换 |
@@ -56,10 +55,12 @@ mindos/
 │   │   ├── memory/          记忆提炼、合并、召回
 │   │   ├── agent/           原生循环、工具、预算、审批、审计
 │   │   ├── chat/            会话、消息、SSE
-│   │   ├── action/          目标、计划、任务
-│   │   ├── ctxbuild/        上下文组装与 token 预算
-│   │   ├── insight/         周期总结与分析
-│   │   ├── job/ worker/     异步任务与消费
+│   │   ├── todo/            个人待办
+│   │   ├── chatmodel/       对话模型配置
+│   │   ├── approval/        审批记录
+│   │   ├── outbox/          可靠投递
+│   │   ├── dispatch/        消费编排
+│   │   ├── task/ reaper/    任务状态与对账
 │   │   ├── handler/ router/ 协议层与路由表
 │   └── migrations/          SQL 迁移
 ├── frontend/                React 应用（Vite + TS + Tailwind + shadcn/ui）
@@ -67,19 +68,20 @@ mindos/
 │   ├── src/app/             路由表、应用外壳、模块元数据
 │   ├── src/pages/           六页 + 404
 │   └── src/components/ui/   shadcn/ui 基础组件
-├── deployments/             PostgreSQL(pgvector) / RabbitMQ / Redis compose
-└── docs/                    设计与开发记录
+├── deployments/            基础设施 Compose
+├── docs/                   现行架构与开发记录
+└── specs/archive/          旧设计与历史评测
 ```
 
-依赖单向：`router → <module>/handler → <module>/service → <module>/repository → <module>/model`；跨模块只调对方 service，不直接碰其 repository 与 model。当前实现覆盖 Knowledge 模块（文档入库、管理与异步任务链路）、迁移与系统状态接口、前端六页骨架。
+模块边界、数据模型和关键流程见 [现行架构](docs/architecture.md)。
 
 ## 快速开始
 
-前置：Go 1.27+、Node 20+、Docker。
+前置：Go 1.27、Node 24（本机验证用 24.22.1）、Docker。
 
 ```bash
 # 1. 准备配置（只需一次；.env 已被 gitignore）
-cp backend/.env.example backend/.env
+cp -n backend/.env.example backend/.env
 #    可选：填 EMBEDDING_* 启用语义向量（不填则文档只切分、不向量化）
 #    硅基流动免费模型：BASE=https://api.siliconflow.cn/v1  MODEL=BAAI/bge-m3  再填自己的 API_KEY
 
@@ -98,7 +100,7 @@ go run ./cmd/server
 
 # 5. 前端（另开终端，在仓库根目录）
 cd frontend
-npm install
+npm ci
 npm run dev                      # http://localhost:5173，/api 代理到 8080
 ```
 
@@ -160,10 +162,9 @@ docker compose --env-file backend/.env -f deployments/docker-compose.yml up -d
 docker compose --env-file backend/.env -f deployments/docker-compose.yml ps
 docker compose --env-file backend/.env -f deployments/docker-compose.yml logs -f
 docker compose --env-file backend/.env -f deployments/docker-compose.yml down      # 保留数据
-docker compose --env-file backend/.env -f deployments/docker-compose.yml down -v   # 清空数据
 ```
 
-> PostgreSQL 镜像为 `pgvector/pgvector:pg16`。从旧版本切过来时数据卷不兼容，需要 `down -v` 后重建（当前阶段库内无业务数据）。
+> PostgreSQL 镜像为 `pgvector/pgvector:pg16`。已有数据的环境升级前先备份并确认迁移路径；清空数据卷不是常规升级步骤。
 
 ## 数据库迁移
 
@@ -199,10 +200,9 @@ docker compose --env-file backend/.env -f deployments/docker-compose.yml down -v
 
 | 文档 | 内容 |
 |---|---|
-| [AGENTS.md](AGENTS.md) | 开发准入约定：AI 会话工作流、模块边界、硬约束、日志与流式状态、Git 规范 |
-| [docs/design/overview.md](docs/design/overview.md) | 领域模型、检索与记忆机制、Agent 运行时、API 清单 |
-| [docs/design/long-term-memory.md](docs/design/long-term-memory.md) | 长期偏好首版的接口、提炼与验收 |
-| [docs/design/embedding.md](docs/design/embedding.md) | 向量化链路：两段任务、事务边界、错误分类、接口与已知限制 |
+| [AGENTS.md](AGENTS.md) | 开发约定、验证命令和规格驱动开发流程 |
+| [docs/architecture.md](docs/architecture.md) | 现行模块、关键约定、数据模型与流程 |
+| [specs/archive/README.md](specs/archive/README.md) | 已落地的历史设计、取舍与评测；不作现行规格 |
 | [docs/history.md](docs/history.md) | 开发记录：已完成的能力、设计取舍、故障演练结果、已知限制 |
 | [frontend/README.md](frontend/README.md) | 前端开发约定、目录结构、测试写法 |
 | [frontend/CONVENTIONS.md](frontend/CONVENTIONS.md) | 前端编码规范：导出、渲染、类型、命名、组件复用 |
@@ -214,7 +214,7 @@ docker compose --env-file backend/.env -f deployments/docker-compose.yml down -v
 
 多轮会话与待办审批、亮/暗主题、Markdown 正文、会话级流式恢复和失败诊断也已完成。
 
-向量模型是可选的：`EMBEDDING_*` 三项全空时导入照常，向量状态显示 `skipped`；配置后点「补齐向量」即可为已有文档补算。设计与取舍见 [docs/design/embedding.md](docs/design/embedding.md)。
+向量模型是可选的：`EMBEDDING_*` 三项全空时导入照常，向量状态显示 `skipped`；配置后点「补齐向量」即可为已有文档补算。设计取舍见 [分块向量化归档](specs/archive/embedding.md)。
 
 **不设路线图**：接下来做什么由使用者决定，不预先排期。已经做过的事、当时的设计取舍与已知限制记在 [docs/history.md](docs/history.md)。
 

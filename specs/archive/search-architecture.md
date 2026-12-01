@@ -1,5 +1,8 @@
 # 检索架构：PG + Elasticsearch + MinIO
 
+> Status: Implemented
+> 归档仅供追溯；现行机制见 [MindOS 架构](../../docs/architecture.md)，细节以代码为准。
+
 > 状态：阶段 1/2/3 已落地（2026-11-19）：基础设施、文档索引器、消息索引、
 > 会话滚动摘要与冷层召回；全量回填仍待实现（见 §11）。
 > 本文取代 `docs/design/conversation-memory.md` 中"gse + tsvector"的关键词检索方案；

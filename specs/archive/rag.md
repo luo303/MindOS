@@ -1,5 +1,8 @@
 # RAG 问答技术方案（已落地）
 
+> Status: Implemented
+> 历史版本：初版预检索和引用裁决已被[自主检索](react-agent.md)取代；现行循环见[现行架构](../../docs/architecture.md)。
+
 > 目标：单轮问答 —— 答案必须带**能点回原文**的引用；没有依据时明确拒答。
 > **历史设计**：保留最初的预检索和 Eino 方案供追溯，现行机制见 [ReAct 问答](react-agent.md) 与 [原生 Agent](native-agent-runtime.md)。
 > 本文已于 2026-11-16 按 §14 落地并验收（§16），文中配置值均为实现后的实际值。
