@@ -190,6 +190,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("check agent schema: %w", err)
 	}
+	if st.Version < 33 {
+		return fmt.Errorf("outbox and knowledge sync need migration 0033 or later (database version %d)", st.Version)
+	}
 	log.Info("migration status", zap.Int("version", st.Version), zap.Bool("dirty", st.Dirty))
 
 	// 文档原文存储：只有 MinIO 一种实现，没有本地目录备选。
@@ -403,92 +406,9 @@ func run() error {
 	outboxRepo := outbox.NewRepository(db)
 
 	consumer := dispatch.NewConsumer(dispatch.NewSQLStore(outboxRepo), log.Named("dispatch"), dispatch.DefaultMaxAttempts)
-	handle := func(kind string) dispatch.Handler {
-		return func(ctx context.Context, env platform.Envelope) error {
-			var p struct {
-				DocumentID int64 `json:"document_id"`
-				TaskID     int64 `json:"task_id"`
-			}
-			if err := json.Unmarshal(env.Payload, &p); err != nil || p.DocumentID == 0 || p.TaskID == 0 {
-				return fmt.Errorf("bad envelope payload: %w", err)
-			}
-
-			doc, err := knowledgeSvc.GetInternal(ctx, p.DocumentID)
-			if err != nil {
-				return err
-			}
-			// 用户已经点了取消：不执行，直接按取消收尾。
-			// 收尾方式取决于任务类型——取消向量化绝不能把一份 ready 的文档标成失败。
-			if doc.Status == knowledge.StatusCancelling {
-				_ = taskRepo.MarkCancelled(ctx, p.TaskID)
-				return knowledgeSvc.SettleCancelled(ctx, p.DocumentID, kind)
-			}
-
-			// 条件更新是执行幂等闸门：重复投递时只有一个实例能推进到 running。
-			started, err := taskRepo.MarkRunning(ctx, p.TaskID)
-			if err != nil {
-				return err
-			}
-			if !started {
-				return nil
-			}
-
-			// 一个文档一条消息：导入与重索引都在这里把切分与向量化做完，
-			// 两者写库在同一个事务里，所以"返回 nil"等于"内容与向量都已落库"。
-			var runErr error
-			switch kind {
-			case knowledge.KindDocumentEmbed:
-				runErr = knowledgeSvc.ProcessEmbed(ctx, p.DocumentID)
-			case knowledge.KindDocumentReindex:
-				runErr = knowledgeSvc.ProcessReindex(ctx, p.DocumentID)
-			default:
-				runErr = knowledgeSvc.ProcessImport(ctx, p.DocumentID)
-			}
-			if runErr == nil {
-				// 收尾前再看一眼取消：执行途中用户可能刚点了取消。
-				// 内容确实做好了，就保留成果——"已经完成"是事实，
-				// 把一份可用文档标成失败才是骗人。
-				if doc, err := knowledgeSvc.GetInternal(ctx, p.DocumentID); err == nil && doc.Status == knowledge.StatusCancelling {
-					_ = taskRepo.MarkCancelled(ctx, p.TaskID)
-					return nil
-				}
-				return taskRepo.MarkSucceeded(ctx, p.TaskID)
-			}
-
-			// 结果作废不是失败：分块已被重索引整体替换，新任务正在算。
-			// 标成成功而不是失败，也不占重试次数——重试只会再算一遍同一个旧结果。
-			if errors.Is(runErr, knowledge.ErrStaleChunks) {
-				log.Info("embedding result discarded, chunks were replaced",
-					zap.Int64("document_id", p.DocumentID))
-				return taskRepo.MarkSucceeded(ctx, p.TaskID)
-			}
-
-			// 永久错误重试几次都是同一个结果，直接收尾；可恢复错误才跑满次数。
-			if knowledge.IsPermanent(runErr) || env.Attempt+1 >= dispatch.DefaultMaxAttempts {
-				// 两张表都写：task 留技术细节（第几次、原始错误），
-				// document 留用户看得见的原因。少写一处就会出现
-				// "消息放弃了但页面还在转圈"。
-				if kind == knowledge.KindDocumentEmbed {
-					// 只写向量状态：分块是好的，文档不该变成"失败"。
-					if err := knowledgeSvc.MarkEmbedFailed(ctx, p.DocumentID, runErr); err != nil {
-						log.Warn("mark embedding failed",
-							zap.Int64("document_id", p.DocumentID), zap.Error(err))
-					}
-				} else if err := knowledgeSvc.MarkProcessingFailed(ctx, p.DocumentID, runErr); err != nil {
-					log.Warn("mark document failed",
-						zap.Int64("document_id", p.DocumentID), zap.Error(err))
-				}
-				return taskRepo.MarkFailed(ctx, p.TaskID, knowledge.ErrorCode(runErr), runErr.Error())
-			}
-			if err := taskRepo.MarkPending(ctx, p.TaskID); err != nil {
-				log.Warn("reset task to pending failed", zap.Int64("task_id", p.TaskID), zap.Error(err))
-			}
-			return runErr
-		}
+	for _, kind := range []string{knowledge.KindDocumentImport, knowledge.KindDocumentReindex, knowledge.KindDocumentEmbed} {
+		consumer.Register(kind, documentTaskHandler(kind, knowledgeSvc, taskRepo, dispatch.DefaultMaxAttempts, log))
 	}
-	consumer.Register(string(knowledge.KindDocumentImport), handle(knowledge.KindDocumentImport))
-	consumer.Register(string(knowledge.KindDocumentReindex), handle(knowledge.KindDocumentReindex))
-	consumer.Register(string(knowledge.KindDocumentEmbed), handle(knowledge.KindDocumentEmbed))
 
 	// 检索索引事件：ES 未启用时注册空处理器，避免 outbox 里的 search.*
 	// 被当成未知 topic 丢弃并刷错误日志。
@@ -624,6 +544,10 @@ func run() error {
 	var asyncWG sync.WaitGroup
 	asyncWG.Add(1)
 	go func() { defer asyncWG.Done(); relay.Run(asyncCtx) }()
+	if searchIndexer != nil {
+		asyncWG.Add(1)
+		go func() { defer asyncWG.Done(); searchIndexer.RunReconciliation(asyncCtx) }()
+	}
 	asyncWG.Add(1)
 	go func() { defer asyncWG.Done(); reaper.Run(asyncCtx) }()
 	asyncWG.Add(1)

@@ -15,6 +15,8 @@ type fakeStore struct {
 	retries     []platform.Envelope
 	retryWaits  []time.Duration
 	seen        map[string]bool
+	markErr     error
+	retryErr    error
 }
 
 func newFakeStore() *fakeStore { return &fakeStore{seen: map[string]bool{}} }
@@ -26,13 +28,17 @@ func (f *fakeStore) Consumed(_ context.Context, messageID string) (bool, error) 
 func (f *fakeStore) MarkConsumed(_ context.Context, messageID, _ string) error {
 	f.consumedIDs = append(f.consumedIDs, messageID)
 	f.markCount++
-	return nil
+	return f.markErr
 }
 
 func (f *fakeStore) Retry(_ context.Context, env platform.Envelope, delay time.Duration, _ string) error {
 	f.retries = append(f.retries, env)
 	f.retryWaits = append(f.retryWaits, delay)
-	return nil
+	return f.retryErr
+}
+
+func (f *fakeStore) MarkFailed(ctx context.Context, messageID, topic, _ string) error {
+	return f.MarkConsumed(ctx, messageID, topic)
 }
 
 func envOf(id, topic string, payload string) platform.Envelope {
@@ -84,8 +90,8 @@ func TestHandleSchedulesRetryOnFailure(t *testing.T) {
 	})
 
 	err := c.Handle(context.Background(), envOf("m3", "document.import", `{"document_id":1}`))
-	if err == nil {
-		t.Fatal("expected handler error to surface")
+	if err != nil {
+		t.Fatalf("durable retry should acknowledge: %v", err)
 	}
 	if len(st.retries) != 1 {
 		t.Fatalf("retries = %d, want 1", len(st.retries))
@@ -109,8 +115,8 @@ func TestHandleGivesUpAtMaxAttempts(t *testing.T) {
 	// 信封上 attempt=2，表示这已经是第三次尝试。
 	env := envOf("m4", "document.import", `{"document_id":1}`)
 	env.Attempt = 2
-	if err := c.Handle(context.Background(), env); err == nil {
-		t.Fatal("expected error")
+	if err := c.Handle(context.Background(), env); err != nil {
+		t.Fatalf("durable terminal result should acknowledge: %v", err)
 	}
 	if len(st.retries) != 0 {
 		t.Errorf("retries = %d, want none after giving up", len(st.retries))
@@ -126,11 +132,36 @@ func TestHandleDropsUnknownTopic(t *testing.T) {
 	c := NewConsumer(st, nil, 3)
 
 	err := c.Handle(context.Background(), envOf("m5", "unknown.topic", `{}`))
-	if !errors.Is(err, ErrUnknownTopic) {
-		t.Fatalf("error = %v, want ErrUnknownTopic", err)
+	if err != nil {
+		t.Fatalf("durable terminal result should acknowledge: %v", err)
 	}
 	if st.markCount != 1 || len(st.retries) != 0 {
 		t.Errorf("marked=%d retries=%d, want 1/0", st.markCount, len(st.retries))
+	}
+}
+
+func TestHandleRequiresDurableRecovery(t *testing.T) {
+	storeErr := errors.New("postgres unavailable")
+	for _, tc := range []struct {
+		name       string
+		handlerErr error
+		attempt    int
+	}{
+		{name: "success receipt"},
+		{name: "retry scheduling", handlerErr: errors.New("es unavailable")},
+		{name: "terminal receipt", handlerErr: errors.New("es unavailable"), attempt: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newFakeStore()
+			store.markErr, store.retryErr = storeErr, storeErr
+			consumer := NewConsumer(store, nil, 3)
+			consumer.Register("document.import", func(context.Context, platform.Envelope) error { return tc.handlerErr })
+			env := envOf("m1", "document.import", `{}`)
+			env.Attempt = tc.attempt
+			if err := consumer.Handle(t.Context(), env); !errors.Is(err, storeErr) {
+				t.Fatalf("error = %v, want durable store failure", err)
+			}
+		})
 	}
 }
 

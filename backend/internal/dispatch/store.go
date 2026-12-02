@@ -30,7 +30,12 @@ func (s *SQLStore) MarkConsumed(ctx context.Context, messageID, topic string) er
 	return s.Outbox.MarkConsumed(ctx, messageID, topic)
 }
 
+// MarkFailed 保存不可再执行的消费结果。
+func (s *SQLStore) MarkFailed(ctx context.Context, messageID, topic, code string) error {
+	return s.Outbox.MarkConsumptionFailed(ctx, messageID, topic, code)
+}
+
 // Retry 更新原消息让它重新排队（message_id 不变）。
 func (s *SQLStore) Retry(ctx context.Context, env platform.Envelope, delay time.Duration, reason string) error {
-	return s.Outbox.RescheduleByMessageID(ctx, env.MessageID, delay, reason)
+	return s.Outbox.RescheduleByMessageID(ctx, env.MessageID, env.Attempt, delay, reason)
 }

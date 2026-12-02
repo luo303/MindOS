@@ -77,7 +77,10 @@ func (r *Repository) CreateWithChunks(ctx context.Context, doc *Document, chunks
 		for i := range chunks {
 			chunks[i].DocumentID = doc.ID
 		}
-		return tx.CreateInBatches(chunks, 200).Error
+		if err := tx.CreateInBatches(chunks, 200).Error; err != nil {
+			return err
+		}
+		return appendSearchEventTx(ctx, tx, SearchTopicDocumentUpsert, doc.ID)
 	})
 	return translateError("create document", err)
 }
@@ -129,6 +132,11 @@ func appendTaskAndOutbox(ctx context.Context, tx *gorm.DB, documentID int64, kin
 //
 // 事件失败必须让业务事务回滚：分块写成功但索引事件丢了，用户会"导入成功却搜不到"。
 func appendSearchEventTx(ctx context.Context, tx *gorm.DB, topic string, documentID int64) error {
+	if topic == SearchTopicDocumentUpsert {
+		if err := advanceDocumentProjection(tx, documentID); err != nil {
+			return err
+		}
+	}
 	msg := outbox.New(topic, strconv.FormatInt(documentID, 10), map[string]any{
 		"document_id": documentID,
 	})
@@ -341,15 +349,17 @@ func (r *Repository) Update(ctx context.Context, ownerID, id int64, patch Docume
 		updates["tags"] = *patch.Tags
 	}
 
-	res := r.db.WithContext(ctx).Model(&Document{}).
-		Where("owner_id = ? AND id = ?", ownerID, id).Updates(updates)
-	if res.Error != nil {
-		return translateError("update document", res.Error)
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&Document{}).Where("owner_id = ? AND id = ?", ownerID, id).Updates(updates)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return appendSearchEventTx(ctx, tx, SearchTopicDocumentUpsert, id)
+	})
+	return translateError("update document", err)
 }
 
 // ListChunks 按 seq 升序返回某个文档的分块。
@@ -404,6 +414,9 @@ func (r *Repository) Delete(ctx context.Context, ownerID, id int64) error {
 		}
 		if res.RowsAffected == 0 {
 			return ErrNotFound
+		}
+		if err := advanceDeletedProjection(tx, ownerID, id); err != nil {
+			return err
 		}
 		return appendSearchEventTx(ctx, tx, SearchTopicDocumentDelete, id)
 	})

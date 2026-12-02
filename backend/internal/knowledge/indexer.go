@@ -4,41 +4,32 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/elastic/go-elasticsearch/v8"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
 
-// SearchIndexer 把 PG 里的文档/分块写进 ES 读模型。
-//
-// 只由 outbox 驱动，不参与 HTTP 请求；失败由 dispatch 重试。
+// SearchIndexer 把 PG 的文档分块投影到 ES。Outbox 和补扫唤醒同一个持久任务。
 type SearchIndexer struct {
 	db          *gorm.DB
 	client      *elasticsearch.Client
-	chunksIndex string // 读别名，例如 mindos-chunks
+	chunksIndex string
 	log         *zap.Logger
 }
 
 // NewSearchIndexer 组装索引器。indexPrefix 为空时用 mindos。
 func NewSearchIndexer(db *gorm.DB, client *elasticsearch.Client, indexPrefix string, log *zap.Logger) *SearchIndexer {
-	if indexPrefix == "" {
-		indexPrefix = "mindos"
-	}
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &SearchIndexer{db: db, client: client, chunksIndex: indexPrefix + "-chunks", log: log}
+	return &SearchIndexer{db: db, client: client, chunksIndex: chunksProjectionAlias(indexPrefix), log: log}
 }
 
-// indexChunk 依赖 GORM 的命名策略把列名映射到字段（id/seq/content...），
-// 不写 struct tag。
 type indexChunk struct {
 	ID            int64
 	Seq           int
@@ -50,152 +41,167 @@ type indexChunk struct {
 	EmbeddingText *string
 }
 
-// UpsertDocument 重建一个文档在 ES 里的全部分块。
-//
-// 先按 document_id 清掉旧分块，再 bulk 写当前分块：重索引后 chunk_id 会变，
-// 不清理会留下指向旧正文的孤儿。
-func (s *SearchIndexer) UpsertDocument(ctx context.Context, documentID int64) error {
-	var doc Document
-	err := s.db.WithContext(ctx).Where("id = ?", documentID).Take(&doc).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && doc.Status != StatusReady) {
-		return s.DeleteDocument(ctx, documentID)
-	}
-	if err != nil {
-		return fmt.Errorf("load document %d: %w", documentID, err)
-	}
-
-	var chunks []indexChunk
-	err = s.db.WithContext(ctx).Raw(
-		"SELECT id, seq, content, heading, start_offset, end_offset, "+
-			"embed_model, embedding::text AS embedding_text "+
-			"FROM document_chunks WHERE document_id = ? ORDER BY seq ASC", documentID).Scan(&chunks).Error
-	if err != nil {
-		return fmt.Errorf("load chunks for document %d: %w", documentID, err)
-	}
-	if len(chunks) == 0 {
-		return s.DeleteDocument(ctx, documentID)
-	}
-
-	if err := s.deleteByDocument(ctx, documentID); err != nil {
+// UpsertDocument 对账当前期望版本。内部消息只提供唤醒，不包含要写入的内容。
+func (indexer *SearchIndexer) UpsertDocument(ctx context.Context, documentID int64) error {
+	workCtx, cancel := context.WithTimeout(ctx, projectionTimeout)
+	defer cancel()
+	work, err := indexer.claimProjection(workCtx, documentID)
+	if err != nil || work.DocumentID == 0 {
 		return err
 	}
-
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	for _, chunk := range chunks {
-		meta := map[string]any{
-			"index": map[string]any{
-				"_index": s.chunksIndex,
-				"_id":    strconv.FormatInt(chunk.ID, 10),
-			},
+	doc, chunks, current, err := indexer.snapshotProjection(workCtx, work)
+	if err != nil {
+		return indexer.finishProjection(ctx, work, fmt.Errorf("read projection snapshot failed"))
+	}
+	if !current {
+		return nil
+	}
+	const batchSize = 100
+	for start := 0; start < work.Slots; start += batchSize {
+		batch := work
+		batch.FirstSlot = start
+		batch.Slots = min(start+batchSize, work.Slots)
+		body, err := projectionBulk(indexer.chunksIndex, batch, doc, chunks)
+		if err == nil {
+			var response []byte
+			response, err = indexer.bulk(workCtx, body)
+			if err == nil {
+				err = verifyProjectionBulk(string(response), batch)
+			}
 		}
-		if err := enc.Encode(meta); err != nil {
-			return fmt.Errorf("encode bulk meta: %w", err)
+		if err != nil {
+			return indexer.finishProjection(ctx, work, err)
+		}
+	}
+	if work.Slots > 0 {
+		if err := indexer.refreshProjection(workCtx); err != nil {
+			return indexer.finishProjection(ctx, work, err)
+		}
+	}
+	return indexer.finishProjection(ctx, work, nil)
+}
+
+// DeleteDocument 唤醒删除投影；已移除的槽位保留不含内容的版本墓碑。
+func (indexer *SearchIndexer) DeleteDocument(ctx context.Context, documentID int64) error {
+	return indexer.UpsertDocument(ctx, documentID)
+}
+
+func projectionBulk(index string, work projectionWork, doc Document, chunks []indexChunk) ([]byte, error) {
+	bySlot := make(map[int]indexChunk)
+	for _, chunk := range chunks {
+		if chunk.Seq >= work.FirstSlot && chunk.Seq < work.Slots {
+			bySlot[chunk.Seq] = chunk
+		}
+	}
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	for slot := work.FirstSlot; slot < work.Slots; slot++ {
+		meta := map[string]any{"index": map[string]any{
+			"_index": index, "_id": projectionSlotID(work.DocumentID, slot),
+			"version": work.DesiredVersion, "version_type": "external_gte",
+		}}
+		if err := encoder.Encode(meta); err != nil {
+			return nil, fmt.Errorf("encode bulk metadata: %w", err)
 		}
 		source := map[string]any{
-			"chunk_id":     chunk.ID,
-			"document_id":  doc.ID,
-			"owner_id":     doc.OwnerID,
-			"seq":          chunk.Seq,
-			"start_offset": chunk.StartOffset,
-			"end_offset":   chunk.EndOffset,
-			"title":        doc.Title,
-			"content":      chunk.Content,
-			"heading":      derefString(chunk.Heading),
-			"collection":   derefString(doc.Collection),
-			"tags":         []string(doc.Tags),
-			"status":       doc.Status,
-			"updated_at":   doc.UpdatedAt.UTC().Format(time.RFC3339),
+			"document_id": work.DocumentID, "owner_id": work.OwnerID, "seq": slot, "status": "deleted",
 		}
-		if chunk.EmbedModel != nil {
-			source["embed_model"] = *chunk.EmbedModel
-		}
-		if chunk.EmbeddingText != nil && *chunk.EmbeddingText != "" {
-			var vector []float32
-			if err := json.Unmarshal([]byte(*chunk.EmbeddingText), &vector); err == nil {
+		if chunk, exists := bySlot[slot]; exists {
+			source["chunk_id"], source["status"] = chunk.ID, StatusReady
+			source["title"], source["content"], source["heading"] = doc.Title, chunk.Content, derefString(chunk.Heading)
+			source["collection"], source["tags"] = derefString(doc.Collection), []string(doc.Tags)
+			source["start_offset"], source["end_offset"] = chunk.StartOffset, chunk.EndOffset
+			if chunk.EmbedModel != nil {
+				source["embed_model"] = *chunk.EmbedModel
+			}
+			if chunk.EmbeddingText != nil {
+				var vector []float32
+				if err := json.Unmarshal([]byte(*chunk.EmbeddingText), &vector); err != nil || len(vector) != EmbeddingDimensions {
+					return nil, fmt.Errorf("invalid stored embedding for chunk %d", chunk.ID)
+				}
 				source["embedding"] = vector
 			}
 		}
-		if err := enc.Encode(source); err != nil {
-			return fmt.Errorf("encode bulk source: %w", err)
+		if err := encoder.Encode(source); err != nil {
+			return nil, fmt.Errorf("encode bulk source for slot %d", slot)
 		}
 	}
+	return buf.Bytes(), nil
+}
 
-	res, err := s.bulk(ctx, buf.Bytes())
-	if err != nil {
-		return err
-	}
+func verifyProjectionBulk(body string, work projectionWork) error {
 	var parsed struct {
-		Errors bool
+		Items []struct {
+			Index struct {
+				Status  int
+				ID      string `json:"_id"`
+				Version int64  `json:"_version"`
+			}
+		}
 	}
-	if err := json.Unmarshal([]byte(res.body), &parsed); err != nil {
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
 		return fmt.Errorf("decode bulk response: %w", err)
 	}
-	if parsed.Errors {
-		return fmt.Errorf("bulk index document %d: %s", documentID, clip(res.body, 500))
+	if len(parsed.Items) != work.Slots-work.FirstSlot {
+		return fmt.Errorf("unverified bulk item count for document %d", work.DocumentID)
 	}
-	s.log.Debug("indexed document", zap.Int64("document_id", documentID), zap.Int("chunks", len(chunks)))
-	return nil
-}
-
-// DeleteDocument 按 document_id 删除 ES 里的全部分块。
-func (s *SearchIndexer) DeleteDocument(ctx context.Context, documentID int64) error {
-	return s.deleteByDocument(ctx, documentID)
-}
-
-func (s *SearchIndexer) deleteByDocument(ctx context.Context, documentID int64) error {
-	body, err := json.Marshal(map[string]any{
-		"query": map[string]any{"term": map[string]any{"document_id": documentID}},
-	})
-	if err != nil {
-		return err
-	}
-	res, err := esRequest(ctx, s.client, http.MethodPost,
-		"/"+s.chunksIndex+"/_delete_by_query?conflicts=proceed&refresh=true", string(body))
-	if err != nil {
-		return fmt.Errorf("delete document %d from es: %w", documentID, err)
-	}
-	// 404 说明索引还没建；启动时 EnsureSearchIndexes 会处理，这里不当作失败。
-	if res.status >= 300 && res.status != http.StatusNotFound {
-		return fmt.Errorf("delete document %d from es: status %d: %s", documentID, res.status, clip(res.body, 300))
+	for offset, item := range parsed.Items {
+		slot := offset + work.FirstSlot
+		if (item.Index.Status != 200 && item.Index.Status != 201) || item.Index.ID != projectionSlotID(work.DocumentID, slot) || item.Index.Version != work.DesiredVersion {
+			return fmt.Errorf("bulk projection document %d slot %d not confirmed: status %d", work.DocumentID, slot, item.Index.Status)
+		}
 	}
 	return nil
 }
 
-// bulk 发送 NDJSON bulk 请求。esRequest 固定 JSON Content-Type，这里需要单独实现。
-func (s *SearchIndexer) bulk(ctx context.Context, body []byte) (esResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/_bulk?refresh=wait_for", bytes.NewReader(body))
-	if err != nil {
-		return esResponse{}, err
-	}
-	req.Header.Set("Content-Type", "application/x-ndjson")
-	res, err := s.client.Perform(req)
-	if err != nil {
-		return esResponse{}, fmt.Errorf("bulk request: %w", err)
-	}
-	defer res.Body.Close()
-	raw, err := io.ReadAll(res.Body)
-	if err != nil {
-		return esResponse{}, err
-	}
-	if res.StatusCode >= 300 {
-		return esResponse{}, fmt.Errorf("bulk request: status %d: %s", res.StatusCode, clip(string(raw), 500))
-	}
-	return esResponse{status: res.StatusCode, body: string(raw)}, nil
+func projectionSlotID(documentID int64, slot int) string {
+	return strconv.FormatInt(documentID, 10) + ":" + strconv.Itoa(slot)
 }
 
-func derefString(v *string) string {
-	if v == nil {
+func (indexer *SearchIndexer) bulk(ctx context.Context, body []byte) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "/_bulk?require_alias=true", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Content-Type", "application/x-ndjson")
+	response, err := indexer.client.Perform(request)
+	if err != nil {
+		return nil, fmt.Errorf("bulk projection request failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= 300 {
+		return nil, fmt.Errorf("bulk projection request: status %d", response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read bulk projection response failed")
+	}
+	return data, nil
+}
+
+func (indexer *SearchIndexer) refreshProjection(ctx context.Context) error {
+	response, err := esRequest(ctx, indexer.client, http.MethodPost, "/"+indexer.chunksIndex+"/_refresh", "")
+	if err != nil || response.status != http.StatusOK {
+		return fmt.Errorf("refresh knowledge projection failed")
+	}
+	var result struct {
+		Shards *struct {
+			Total      int
+			Successful int
+			Failed     int
+		} `json:"_shards"`
+	}
+	if err := json.Unmarshal([]byte(response.body), &result); err != nil || result.Shards == nil ||
+		result.Shards.Total == 0 || result.Shards.Failed != 0 || result.Shards.Successful != result.Shards.Total {
+		return fmt.Errorf("refresh knowledge projection shards not verified")
+	}
+	return nil
+}
+
+func derefString(value *string) string {
+	if value == nil {
 		return ""
 	}
-	return *v
-}
-
-// clip 只用于错误信息，避免把整段 bulk 响应塞进日志/重试记录。
-func clip(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "..."
+	return *value
 }

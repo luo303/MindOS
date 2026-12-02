@@ -166,6 +166,18 @@ docker compose --env-file backend/.env -f deployments/docker-compose.yml down   
 
 > PostgreSQL 镜像为 `pgvector/pgvector:pg16`。已有数据的环境升级前先备份并确认迁移路径；清空数据卷不是常规升级步骤。
 
+## Outbox 与知识库 ES 同步
+
+新版本只有 RabbitMQ 确认发布且未退回消息才写 `outbox.status=1`；历史 `sent` 不补认。消费失败且重试已持久化时 ACK，由 Outbox 延迟投递；无法持久化时 NACK 重新入队。`consumed_messages.failure_code` 非空表示已记录的终止原因；旧回执不区分成功与放弃。切分和向量化仍看 `tasks`，知识库 ES 的结果单独看 `document_search_sync`。
+
+RabbitMQ 连接中断或发布确认始终不返回时，未确认的消息不会写成已投递。本版不会自动重建连接；Broker 恢复后须重启服务，再检查待投递消息。
+
+升级时停旧实例，执行迁移至 `0033`。若使用 `SEARCH_BACKEND=es`，新版本知识库改读 `<prefix>-knowledge-chunks`；从 `backend/` 运行 `go run ./cmd/knowledge-index-reconcile --drain` 回填并确认没有待处理或失败项，再启动新实例，避免索引未齐时对外提供搜索。旧知识库索引不会被自动删除。
+
+- `go run ./cmd/knowledge-index-reconcile`：只读检查 `pending`、`running`、`synced` 和 `failed` 数量，可指定 `--document-id`。排查单条可查看 `document_search_sync.desired_version`、`applied_version`、`last_error`。
+- `go run ./cmd/knowledge-index-reconcile --retry-failed`：修复依赖故障后重排失败项；后台补扫会处理。需要重建索引时，确认目标索引正确后用 `--rebuild` 重排全部版本和删除墓碑，可在停服务期间配合 `--drain`。
+- 同步记录不是当前索引的独立校验；如果索引在已同步后被人工清空或替换，须主动重建，不能只看历史 `synced`。PG 从备份恢复后也不能把新旧版本混写到原索引。
+
 ## 长期记忆 ES 召回
 
 `SEARCH_BACKEND=es` 时，长期记忆的新版本同步到独立的 `<prefix>-memories` 索引，PG 仍是事实库。聊天 `search_memory` 默认仍走原生检索；切换时保留 `MEMORY_ES_RECALL_ENABLED=false`，先完成回填和发布验收：

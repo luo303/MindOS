@@ -24,6 +24,7 @@ MindOS 是模块化单体：Go 服务处理 HTTP、SSE 和后台消费，React S
 - **切分与向量化分成两条任务。** 切分和排队写在同一事务；外部 embedding 在事务外执行。没配置模型仍可入库；向量化失败不作废分块。单独重算向量不会更换分块 ID，重切则可能使旧引用失效。
 - **读模型可重建，不参与业务事务。** `SEARCH_BACKEND=native` 使用 PostgreSQL 检索；`es` 使用 Elasticsearch，关键词与向量结果按排名融合。ES 以 `owner_id` 过滤，冷层消息还按会话与序号过滤；没有 embedding 时仍可走关键词。当前 Compose 镜像用 `analysis-smartcn`，不是 IK。
 - **事务写事实与 Outbox，RabbitMQ 负责投递。** `tasks` 追踪文档处理状态，消费者使用条件更新和消费回执处理重复投递，Reaper 检查未收口任务。不要把 Outbox 已投递当成业务已经执行完成。
+- **发布确认和执行结果分开。** Relay 在 Broker 确认且没有退回时才记录 `sent`，消费侧在业务结果、终态或后续重试已持久化后才 ACK；否则 NACK 并重新入队。知识库的 `document_search_sync` 与文档变更同事务更新，队列唤醒之外还有到期补扫。按版本更新 ES 分块槽位，删除写入无正文的版本墓碑，刷新确认后才记录 `synced`。升级和补偿命令见 [README](../README.md#outbox-与知识库-es-同步)。
 
 ## 账号隔离与接口
 

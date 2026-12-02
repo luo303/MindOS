@@ -36,16 +36,33 @@ func setupTestDB(t *testing.T) *Runner {
 	return New(db, migrations.FS)
 }
 
+func applyFixtureMigrationsThrough(t *testing.T, ctx context.Context, runner *Runner, version int) {
+	t.Helper()
+	if err := runner.ensureTable(ctx); err != nil {
+		t.Fatal(err)
+	}
+	migrations, err := load(runner.fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations {
+		if migration.version > version {
+			break
+		}
+		if err := runner.apply(ctx, migration.version, migration.up); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, err := runner.Version(ctx); err != nil || status.Version != version || status.Dirty {
+		t.Fatalf("expected version %d clean: %+v %v", version, status, err)
+	}
+}
+
 func TestLegacyApprovalRetirementIntegration(t *testing.T) {
 	runner := setupTestDB(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if err := runner.Up(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := runner.Down(ctx); err != nil {
-		t.Fatal(err)
-	}
+	applyFixtureMigrationsThrough(t, ctx, runner, 30)
 	var owner int64
 	if err := runner.db.QueryRowContext(ctx, `INSERT INTO users (email, password_hash) VALUES ('retirement@example.test', 'test') RETURNING id`).Scan(&owner); err != nil {
 		t.Fatal(err)
@@ -85,6 +102,38 @@ func TestLegacyApprovalRetirementIntegration(t *testing.T) {
 	var count int
 	if err := runner.db.QueryRowContext(ctx, `SELECT count(*) FROM agent_approvals WHERE owner_id = $1`, owner).Scan(&count); err != nil || count != 3 {
 		t.Fatalf("approval history changed: count=%d err=%v", count, err)
+	}
+}
+
+func TestDocumentSearchSyncBackfillsExistingChunksIntegration(t *testing.T) {
+	runner := setupTestDB(t)
+	ctx := t.Context()
+	applyFixtureMigrationsThrough(t, ctx, runner, 32)
+	var owner, document int64
+	if err := runner.db.QueryRowContext(ctx, `INSERT INTO users(email, password_hash)
+		VALUES ('backfill@example.test', 'test') RETURNING id`).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.db.QueryRowContext(ctx, `INSERT INTO documents(owner_id, title, source_type, mime, content_hash, status, chunk_count)
+		VALUES ($1, 'old document', 'note', 'text/plain', repeat('a', 64), 'ready', 2) RETURNING id`, owner).Scan(&document); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.db.ExecContext(ctx, `INSERT INTO document_chunks(document_id, seq, content, start_offset, end_offset)
+		VALUES ($1, 0, 'first chunk', 0, 11), ($1, 1, 'second chunk', 12, 24)`, document); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var projectionOwner, desired, applied int64
+	var slots int
+	var status string
+	if err := runner.db.QueryRowContext(ctx, `SELECT owner_id, desired_version, applied_version, slots, status
+		FROM document_search_sync WHERE document_id = $1`, document).Scan(&projectionOwner, &desired, &applied, &slots, &status); err != nil {
+		t.Fatal(err)
+	}
+	if projectionOwner != owner || desired != 1 || applied != 0 || slots != 2 || status != "pending" {
+		t.Fatalf("invalid backfill state: owner=%d desired=%d applied=%d slots=%d status=%s", projectionOwner, desired, applied, slots, status)
 	}
 }
 

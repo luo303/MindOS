@@ -37,7 +37,7 @@ func NewESSearcher(client *elasticsearch.Client, embedder Embedder, indexPrefix 
 	if indexPrefix == "" {
 		indexPrefix = "mindos"
 	}
-	return &ESSearcher{client: client, embedder: embedder, index: indexPrefix + "-chunks"}
+	return &ESSearcher{client: client, embedder: embedder, index: chunksProjectionAlias(indexPrefix)}
 }
 
 // Search 执行一次混合检索，只在该拥有者的 ready 文档里找。

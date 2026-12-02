@@ -6,6 +6,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ type Store interface {
 	Consumed(ctx context.Context, messageID string) (bool, error)
 	// MarkConsumed 记录处理完成（含"确定不重试"的放弃）。
 	MarkConsumed(ctx context.Context, messageID, topic string) error
+	MarkFailed(ctx context.Context, messageID, topic, code string) error
 	// Retry 把原消息重新排队：status 回到待发送、available_at 推迟、attempts +1。
 	//
 	// 实现方应当**更新原行**而不是插入新行：message_id 保持稳定，
@@ -74,8 +76,7 @@ func (c *Consumer) Register(topic string, h Handler) {
 
 // Handle 处理单条消息。
 //
-// 返回 error 只用于日志：消息最终总会被 ack，是否重试由这里写新的 outbox 消息决定。
-// 这样退避与次数都持久化在表里，broker 不需要延迟队列插件。
+// 返回 nil 代表已完成或已持久化后续处理，可 ACK；错误代表需要重新入队。
 func (c *Consumer) Handle(ctx context.Context, env platform.Envelope) error {
 	consumed, err := c.store.Consumed(ctx, env.MessageID)
 	if err != nil {
@@ -96,42 +97,43 @@ func (c *Consumer) Handle(ctx context.Context, env platform.Envelope) error {
 		// 标成已消费而不是无限重投：重投也还是没人认领。
 		c.log.Error("no handler for topic, dropping message",
 			zap.String("topic", env.Topic), zap.String("message_id", env.MessageID))
-		_ = c.store.MarkConsumed(ctx, env.MessageID, env.Topic)
-		return ErrUnknownTopic
+		return c.store.MarkFailed(ctx, env.MessageID, env.Topic, "unknown_topic")
 	}
 
 	if err := handler(ctx, env); err != nil {
+		if errors.Is(err, ErrTaskAlreadyClaimed) {
+			return nil
+		}
+		if errors.Is(err, errRedelivery) || ctx.Err() != nil {
+			return err
+		}
 		// 次数来自信封（relay 从 outbox.attempts 填），不读 payload。
 		attempt := env.Attempt + 1
 		if attempt >= c.maxAttempts {
 			c.log.Error("message failed after retries, giving up",
 				zap.String("topic", env.Topic), zap.String("message_id", env.MessageID),
 				zap.Int("attempt", attempt), zap.Error(err))
-			_ = c.store.MarkConsumed(ctx, env.MessageID, env.Topic)
-			return err
+			return c.store.MarkFailed(ctx, env.MessageID, env.Topic, "attempts_exhausted")
 		}
 		delay := retryBackoff(attempt)
-		if rerr := c.store.Retry(ctx, env, delay, err.Error()); rerr != nil {
-			c.log.Error("schedule retry failed, message dropped",
-				zap.String("message_id", env.MessageID), zap.Error(rerr))
-		} else {
-			c.log.Info("message retry scheduled", zap.String("topic", env.Topic), zap.String("message_id", env.MessageID),
-				zap.Int("attempt", attempt), zap.Duration("retry_in", delay))
+		if retryErr := c.store.Retry(ctx, env, delay, err.Error()); retryErr != nil {
+			return fmt.Errorf("schedule retry: %w", retryErr)
 		}
-		return err
+		c.log.Info("message retry scheduled", zap.String("topic", env.Topic), zap.String("message_id", env.MessageID),
+			zap.Int("attempt", attempt), zap.Duration("retry_in", delay))
+		return nil
 	}
 
-	if err := c.store.MarkConsumed(ctx, env.MessageID, env.Topic); err != nil {
-		// 已经执行成功了；标记失败最多导致重复执行一次，
-		// 处理函数本身幂等（写分块是一个事务）。
-		c.log.Warn("mark consumed failed",
-			zap.String("message_id", env.MessageID), zap.Error(err))
-	}
-	return nil
+	return c.store.MarkConsumed(ctx, env.MessageID, env.Topic)
 }
 
-// ErrUnknownTopic 表示没有为该 topic 注册处理函数。
-var ErrUnknownTopic = fmt.Errorf("dispatch: unknown topic")
+var errRedelivery = errors.New("dispatch: durable handling incomplete")
+
+// ErrTaskAlreadyClaimed 确认当前重复交付，但不提前写全局回执拦住真正的重试。
+var ErrTaskAlreadyClaimed = errors.New("dispatch: task already claimed")
+
+// RequireRedelivery 保留当前交付，不消耗业务执行重试次数。
+func RequireRedelivery(err error) error { return errors.Join(errRedelivery, err) }
 
 // retryBackoff 与任务执行失败的退避保持一致：3s 起、指数增长、封顶 5 分钟。
 func retryBackoff(attempt int) time.Duration {

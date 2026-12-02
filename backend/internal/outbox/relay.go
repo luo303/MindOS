@@ -29,9 +29,9 @@ const queueUnavailableRetry = 5 * time.Second
 // store 是 relay 需要的仓储能力，定义在消费方便于测试替身。
 type store interface {
 	Pending(ctx context.Context, limit int) ([]Message, error)
-	MarkSent(ctx context.Context, id int64) error
-	Reschedule(ctx context.Context, id int64, delay time.Duration, reason string) error
-	GiveUp(ctx context.Context, id int64, reason string) error
+	MarkSent(ctx context.Context, snapshot Message) error
+	Reschedule(ctx context.Context, snapshot Message, delay time.Duration, reason string) error
+	GiveUp(ctx context.Context, snapshot Message, reason string) error
 }
 
 // Queue 是投递能力，由 platform.Rabbit 实现。
@@ -129,6 +129,9 @@ func (r *Relay) Drain(ctx context.Context) (int, error) {
 	for i := range msgs {
 		m := &msgs[i]
 		if err := r.queue.Publish(ctx, *m); err != nil {
+			if ctx.Err() != nil {
+				return sent, ctx.Err()
+			}
 			// 通道不可用：这一批都发不出去，没必要逐条试、更不能逐条消耗重试次数。
 			// 直接返回，由 Run 降频等待。消息保持"待发"，什么都没变。
 			if errors.Is(err, ErrQueueUnavailable) {
@@ -139,7 +142,7 @@ func (r *Relay) Drain(ctx context.Context) (int, error) {
 			next := m.PublishAttempts + 1
 			fields := []zap.Field{zap.Int64("outbox_id", m.ID), zap.String("message_id", m.MessageID), zap.String("topic", m.Topic), zap.Int("publish_attempt", next)}
 			if next >= r.opts.MaxAttempts {
-				if gerr := r.store.GiveUp(ctx, m.ID, err.Error()); gerr != nil {
+				if gerr := r.store.GiveUp(ctx, *m, err.Error()); gerr != nil {
 					r.log.Warn("give up outbox message failed",
 						zap.Int64("outbox_id", m.ID), zap.Error(gerr))
 				}
@@ -147,7 +150,7 @@ func (r *Relay) Drain(ctx context.Context) (int, error) {
 				continue
 			}
 			delay := relayBackoff(next)
-			if rerr := r.store.Reschedule(ctx, m.ID, delay, err.Error()); rerr != nil {
+			if rerr := r.store.Reschedule(ctx, *m, delay, err.Error()); rerr != nil {
 				r.log.Warn("reschedule outbox message failed",
 					zap.Int64("outbox_id", m.ID), zap.Error(rerr))
 			} else {
@@ -156,7 +159,7 @@ func (r *Relay) Drain(ctx context.Context) (int, error) {
 			continue
 		}
 
-		if err := r.store.MarkSent(ctx, m.ID); err != nil {
+		if err := r.store.MarkSent(ctx, *m); err != nil {
 			// 消息已经发出去了，标记失败只会导致下一轮重发；
 			// 消费端按 message_id 去重，重复投递无害。
 			r.log.Warn("mark outbox message sent failed",

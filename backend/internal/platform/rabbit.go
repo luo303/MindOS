@@ -1,9 +1,6 @@
 // 本文件是 RabbitMQ 的最小封装：连接、声明队列、发布、消费。
 //
-// 定位先说清楚：**队列只负责"叫醒"，任务状态仍然在 jobs 表里。**
-// 所以这里不做 publisher confirm、不做死信、不做延迟队列——
-// 消息丢了有补扫兜底，失败重试由表里的 run_after 驱动。
-// 一旦把状态也放进 MQ（ack 即状态），取消、进度、失败原因都得另找地方存。
+// 发布确认只表示消息进入队列；业务结果和定时重试仍由 PostgreSQL 管理。
 package platform
 
 import (
@@ -11,15 +8,51 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.uber.org/zap"
 )
 
 // ErrQueueClosed 表示连接或 channel 已经关闭，调用方应当重建。
 var ErrQueueClosed = errors.New("rabbitmq: connection closed")
+
+var (
+	errUnroutable  = errors.New("rabbitmq: publication unroutable")
+	errPublishNack = errors.New("rabbitmq: publication negatively acknowledged")
+)
+
+const publishConfirmTimeout = 5 * time.Second
+
+type publicationConfirmation interface {
+	WaitContext(context.Context) (bool, error)
+}
+
+func waitPublication(ctx context.Context, confirmation publicationConfirmation, returns <-chan amqp.Return, attemptID string) error {
+	acked, err := confirmation.WaitContext(ctx)
+	if err != nil {
+		return err
+	}
+	for {
+		select {
+		case returned, ok := <-returns:
+			if !ok {
+				return ErrQueueClosed
+			}
+			if returned.CorrelationId == attemptID {
+				return errUnroutable
+			}
+		default:
+			if acked {
+				return nil
+			}
+			return errPublishNack
+		}
+	}
+}
 
 // Envelope 是 outbox 消息的完整信封。
 //
@@ -47,15 +80,30 @@ func (r *Rabbit) PublishEnvelope(ctx context.Context, env Envelope) error {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed {
+	if r.closed || r.channel.IsClosed() {
 		return ErrQueueClosed
 	}
-	err = r.channel.PublishWithContext(ctx, "", r.opts.Queue, false, false, amqp.Publishing{
-		ContentType:  "application/json",
-		DeliveryMode: amqp.Persistent,
-		MessageId:    env.MessageID,
-		Timestamp:    time.Now().UTC(),
-		Body:         body,
+	if r.pendingPublish != nil {
+		select {
+		case <-r.pendingPublish.Done():
+			select {
+			case <-r.returns:
+			default:
+			}
+			r.pendingPublish = nil
+		default:
+			return fmt.Errorf("%w: previous publication not resolved", ErrQueueClosed)
+		}
+	}
+	r.publishSequence++
+	attemptID := strconv.FormatUint(r.publishSequence, 10)
+	confirmation, err := r.channel.PublishWithDeferredConfirmWithContext(ctx, "", r.opts.Queue, true, false, amqp.Publishing{
+		ContentType:   "application/json",
+		DeliveryMode:  amqp.Persistent,
+		MessageId:     env.MessageID,
+		CorrelationId: attemptID,
+		Timestamp:     time.Now().UTC(),
+		Body:          body,
 	})
 	if err != nil {
 		// broker 重启会把 channel 关掉，但 closed 标志还是 false。
@@ -66,14 +114,25 @@ func (r *Rabbit) PublishEnvelope(ctx context.Context, env Envelope) error {
 		}
 		return err
 	}
-	return nil
+	if confirmation == nil {
+		return ErrQueueClosed
+	}
+	r.pendingPublish = confirmation
+	confirmCtx, cancel := context.WithTimeout(ctx, publishConfirmTimeout)
+	defer cancel()
+	err = waitPublication(confirmCtx, confirmation, r.returns, attemptID)
+	if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		r.pendingPublish = nil
+	}
+	if r.channel.IsClosed() {
+		return ErrQueueClosed
+	}
+	return err
 }
 
 // ConsumeEnvelopes 阻塞消费信封格式的消息，直到 ctx 取消或连接断开。
 //
-// ack 语义：**一律 ack**。重试不是靠 nack 重投，
-// 而是由消费端在失败时把 outbox 里那条消息重新排期（available_at 推后、attempts+1），
-// 这样退避与次数都能被持久化，broker 侧不需要延迟队列插件。
+// 只有处理函数确认结果或重试已持久化才 ACK；否则重新入队并结束本次订阅。
 func (r *Rabbit) ConsumeEnvelopes(ctx context.Context, handle func(context.Context, Envelope) error) error {
 	ch, err := r.conn.Channel()
 	if err != nil {
@@ -101,17 +160,16 @@ func (r *Rabbit) ConsumeEnvelopes(ctx context.Context, handle func(context.Conte
 				return ErrQueueClosed
 			}
 			var env Envelope
-			if err := json.Unmarshal(d.Body, &env); err != nil || env.MessageID == "" {
+			if err := json.Unmarshal(d.Body, &env); err != nil || uuid.Validate(env.MessageID) != nil {
 				r.log.Warn("dropping malformed envelope", zap.Int("body_len", len(d.Body)), zap.Error(err))
 				_ = d.Reject(false)
 				continue
 			}
 			if err := handle(ctx, env); err != nil {
-				r.log.Warn("handle envelope failed",
-					zap.String("message_id", env.MessageID), zap.String("topic", env.Topic), zap.Error(err))
+				return errors.Join(fmt.Errorf("delivery not settled: %s/%s: %w", env.Topic, env.MessageID, err), d.Nack(false, true))
 			}
 			if err := d.Ack(false); err != nil {
-				r.log.Warn("ack envelope failed", zap.String("message_id", env.MessageID), zap.Error(err))
+				return fmt.Errorf("ack envelope %s: %w", env.MessageID, err)
 			}
 		}
 	}
@@ -129,10 +187,13 @@ type RabbitOptions struct {
 // 为什么发布 channel 要单独一条：消费 channel 是阻塞读取的，共用一个 channel
 // 会让发布和消费互相卡住（amqp091 的 channel 不是并发安全的）。
 type Rabbit struct {
-	conn    *amqp.Connection
-	channel *amqp.Channel
-	opts    RabbitOptions
-	log     *zap.Logger
+	conn            *amqp.Connection
+	channel         *amqp.Channel
+	opts            RabbitOptions
+	log             *zap.Logger
+	returns         <-chan amqp.Return
+	pendingPublish  *amqp.DeferredConfirmation
+	publishSequence uint64
 
 	mu     sync.Mutex
 	closed bool
@@ -170,7 +231,12 @@ func OpenRabbit(opts RabbitOptions, log *zap.Logger) (*Rabbit, error) {
 		return nil, fmt.Errorf("declare queue %q: %w", opts.Queue, err)
 	}
 
-	return &Rabbit{conn: conn, channel: ch, opts: opts, log: log}, nil
+	if err := ch.Confirm(false); err != nil {
+		_ = ch.Close()
+		_ = conn.Close()
+		return nil, fmt.Errorf("enable rabbitmq publisher confirms: %w", err)
+	}
+	return &Rabbit{conn: conn, channel: ch, opts: opts, log: log, returns: ch.NotifyReturn(make(chan amqp.Return, 1))}, nil
 }
 
 // Healthy 报告连接是否还活着，供 /readyz 使用。

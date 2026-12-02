@@ -68,22 +68,22 @@ func (r *Repository) Pending(ctx context.Context, limit int) ([]Message, error) 
 }
 
 // MarkSent 记录投递成功。
-func (r *Repository) MarkSent(ctx context.Context, id int64) error {
-	err := r.db.WithContext(ctx).Model(&Message{}).Where("id = ?", id).
+func (r *Repository) MarkSent(ctx context.Context, snapshot Message) error {
+	err := r.pendingPublication(ctx, snapshot).
 		Updates(map[string]any{
 			"status":       StatusSent,
 			"published_at": time.Now().UTC(),
 			"last_error":   nil,
 		}).Error
 	if err != nil {
-		return fmt.Errorf("mark outbox message %d sent: %w", id, err)
+		return fmt.Errorf("mark outbox message %d sent: %w", snapshot.ID, err)
 	}
 	return nil
 }
 
 // Reschedule 投递失败后重新排队：次数 +1、推迟到 delay 之后、记下原因。
-func (r *Repository) Reschedule(ctx context.Context, id int64, delay time.Duration, reason string) error {
-	err := r.db.WithContext(ctx).Model(&Message{}).Where("id = ?", id).
+func (r *Repository) Reschedule(ctx context.Context, snapshot Message, delay time.Duration, reason string) error {
+	err := r.pendingPublication(ctx, snapshot).
 		Updates(map[string]any{
 			"status":           StatusPending,
 			"publish_attempts": gorm.Expr("publish_attempts + 1"),
@@ -91,7 +91,7 @@ func (r *Repository) Reschedule(ctx context.Context, id int64, delay time.Durati
 			"last_error":       reason,
 		}).Error
 	if err != nil {
-		return fmt.Errorf("reschedule outbox message %d: %w", id, err)
+		return fmt.Errorf("reschedule outbox message %d: %w", snapshot.ID, err)
 	}
 	return nil
 }
@@ -100,18 +100,27 @@ func (r *Repository) Reschedule(ctx context.Context, id int64, delay time.Durati
 //
 // 按 message_id 而不是主键定位：消费端手里只有信封，没有表内 id。
 // 同时把 published_at 清空——不清的话它会被误判成"早已投递、无人认领"。
-func (r *Repository) RescheduleByMessageID(ctx context.Context, messageID string, delay time.Duration, reason string) error {
-	err := r.db.WithContext(ctx).Model(&Message{}).
-		Where("message_id = ?", messageID).
+func (r *Repository) RescheduleByMessageID(ctx context.Context, messageID string, attempt int, delay time.Duration, reason string) error {
+	result := r.db.WithContext(ctx).Model(&Message{}).
+		Where("message_id = ? AND attempts = ?", messageID, attempt).
 		Updates(map[string]any{
 			"status":       StatusPending,
 			"attempts":     gorm.Expr("attempts + 1"),
 			"available_at": time.Now().UTC().Add(delay),
 			"last_error":   reason,
 			"published_at": nil,
-		}).Error
-	if err != nil {
-		return fmt.Errorf("reschedule outbox message %s: %w", messageID, err)
+		})
+	if result.Error != nil {
+		return fmt.Errorf("reschedule outbox message %s: %w", messageID, result.Error)
+	}
+	if result.RowsAffected == 0 {
+		var current Message
+		if err := r.db.WithContext(ctx).Select("attempts").Where("message_id = ?", messageID).Take(&current).Error; err != nil {
+			return fmt.Errorf("verify rescheduled outbox message %s: %w", messageID, err)
+		}
+		if current.Attempts <= attempt {
+			return fmt.Errorf("retry not persisted for outbox message %s", messageID)
+		}
 	}
 	return nil
 }
@@ -164,17 +173,23 @@ WHERE message_id IN (
 }
 
 // GiveUp 把消息标成失败：重试次数用尽，需要人工看过。
-func (r *Repository) GiveUp(ctx context.Context, id int64, reason string) error {
-	err := r.db.WithContext(ctx).Model(&Message{}).Where("id = ?", id).
+func (r *Repository) GiveUp(ctx context.Context, snapshot Message, reason string) error {
+	err := r.pendingPublication(ctx, snapshot).
 		Updates(map[string]any{
 			"status":           StatusFailed,
 			"publish_attempts": gorm.Expr("publish_attempts + 1"),
 			"last_error":       reason,
 		}).Error
 	if err != nil {
-		return fmt.Errorf("give up outbox message %d: %w", id, err)
+		return fmt.Errorf("give up outbox message %d: %w", snapshot.ID, err)
 	}
 	return nil
+}
+
+func (r *Repository) pendingPublication(ctx context.Context, snapshot Message) *gorm.DB {
+	return r.db.WithContext(ctx).Model(&Message{}).Where(
+		"id = ? AND status = ? AND attempts = ? AND publish_attempts = ?",
+		snapshot.ID, StatusPending, snapshot.Attempts, snapshot.PublishAttempts)
 }
 
 // RecentlyFor 按业务 key 取最近的若干条消息，供页面展示进度与失败原因。
@@ -215,6 +230,16 @@ func (r *Repository) MarkConsumed(ctx context.Context, messageID, topic string) 
 		messageID, topic).Error
 	if err != nil {
 		return fmt.Errorf("mark message %s consumed: %w", messageID, err)
+	}
+	return nil
+}
+
+// MarkConsumptionFailed 持久记录不可重试的消费失败，错误分类不含原始报文。
+func (r *Repository) MarkConsumptionFailed(ctx context.Context, messageID, topic, code string) error {
+	err := r.db.WithContext(ctx).Exec(`INSERT INTO consumed_messages (message_id, topic, failure_code)
+		VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, messageID, topic, code).Error
+	if err != nil {
+		return fmt.Errorf("mark consumption failed for %s: %w", messageID, err)
 	}
 	return nil
 }

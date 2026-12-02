@@ -24,19 +24,19 @@ func (f *fakeStore) Pending(_ context.Context, limit int) ([]Message, error) {
 	return f.pending, nil
 }
 
-func (f *fakeStore) MarkSent(_ context.Context, id int64) error {
-	f.sent = append(f.sent, id)
+func (f *fakeStore) MarkSent(_ context.Context, msg Message) error {
+	f.sent = append(f.sent, msg.ID)
 	return nil
 }
 
-func (f *fakeStore) Reschedule(_ context.Context, id int64, delay time.Duration, _ string) error {
-	f.resched = append(f.resched, id)
+func (f *fakeStore) Reschedule(_ context.Context, msg Message, delay time.Duration, _ string) error {
+	f.resched = append(f.resched, msg.ID)
 	f.reschedIn = append(f.reschedIn, delay)
 	return nil
 }
 
-func (f *fakeStore) GiveUp(_ context.Context, id int64, _ string) error {
-	f.givenUp = append(f.givenUp, id)
+func (f *fakeStore) GiveUp(_ context.Context, msg Message, _ string) error {
+	f.givenUp = append(f.givenUp, msg.ID)
 	return nil
 }
 
@@ -57,6 +57,26 @@ func (f *fakeQueue) Publish(_ context.Context, m Message) error {
 	}
 	f.sent = append(f.sent, m)
 	return nil
+}
+
+type publisherFunc func(context.Context, Message) error
+
+func (publisher publisherFunc) Publish(ctx context.Context, message Message) error {
+	return publisher(ctx, message)
+}
+
+func TestRelayWaitsForPublisherConfirmation(t *testing.T) {
+	store := &fakeStore{pending: []Message{{ID: 1, Topic: "fixture"}}}
+	publisher := publisherFunc(func(context.Context, Message) error {
+		if len(store.sent) != 0 {
+			t.Fatal("marked sent before publication was confirmed")
+		}
+		return nil
+	})
+	relay := NewRelay(store, publisher, nil, RelayOptions{})
+	if sent, err := relay.Drain(t.Context()); err != nil || sent != 1 || len(store.sent) != 1 {
+		t.Fatalf("confirmed publication: sent=%d persisted=%v err=%v", sent, store.sent, err)
+	}
 }
 
 func TestRelayMarksSentOnSuccess(t *testing.T) {

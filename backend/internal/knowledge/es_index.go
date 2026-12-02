@@ -23,7 +23,7 @@ func EnsureSearchIndexes(ctx context.Context, client *elasticsearch.Client, pref
 		alias string
 		body  string
 	}{
-		{index: prefix + "-chunks-v1", alias: prefix + "-chunks", body: chunksIndexBody},
+		{index: chunksProjectionAlias(prefix) + "-v1", alias: chunksProjectionAlias(prefix), body: chunksIndexBody},
 		{index: prefix + "-messages-v1", alias: prefix + "-messages", body: messagesIndexBody},
 	} {
 		if err := ensureIndex(ctx, client, spec.index, spec.alias, spec.body); err != nil {
@@ -31,6 +31,13 @@ func EnsureSearchIndexes(ctx context.Context, client *elasticsearch.Client, pref
 		}
 	}
 	return nil
+}
+
+func chunksProjectionAlias(prefix string) string {
+	if prefix == "" {
+		prefix = "mindos"
+	}
+	return prefix + "-knowledge-chunks"
 }
 
 func ensureIndex(ctx context.Context, client *elasticsearch.Client, index, alias, body string) error {

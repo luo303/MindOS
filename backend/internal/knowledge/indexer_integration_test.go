@@ -46,7 +46,7 @@ func TestSearchIndexerIntegration(t *testing.T) {
 		t.Fatalf("ensure indexes: %v", err)
 	}
 	t.Cleanup(func() {
-		for _, index := range []string{prefix + "-chunks-v1", prefix + "-messages-v1"} {
+		for _, index := range []string{chunksProjectionAlias(prefix) + "-v1", prefix + "-messages-v1"} {
 			_, _ = esRequest(ctx, client, http.MethodDelete, "/"+index, "")
 		}
 	})
@@ -77,12 +77,12 @@ func TestSearchIndexerIntegration(t *testing.T) {
 		t.Fatalf("index document: %v", err)
 	}
 
-	if got := esCount(t, ctx, client, prefix+"-chunks", map[string]any{
+	if got := esCount(t, ctx, client, chunksProjectionAlias(prefix), map[string]any{
 		"query": map[string]any{"term": map[string]any{"owner_id": owner}},
 	}); got != 2 {
 		t.Errorf("owner hits = %d, want 2", got)
 	}
-	if got := esCount(t, ctx, client, prefix+"-chunks", map[string]any{
+	if got := esCount(t, ctx, client, chunksProjectionAlias(prefix), map[string]any{
 		"query": map[string]any{"match": map[string]any{"content": "正文"}},
 	}); got != 2 {
 		t.Errorf("keyword hits = %d, want 2", got)
@@ -90,7 +90,7 @@ func TestSearchIndexerIntegration(t *testing.T) {
 
 	queryVector := make([]float32, EmbeddingDimensions)
 	queryVector[0] = 0.1
-	if got := esCount(t, ctx, client, prefix+"-chunks", map[string]any{
+	if got := esCount(t, ctx, client, chunksProjectionAlias(prefix), map[string]any{
 		"size": 2,
 		"knn": map[string]any{
 			"field":          "embedding",
@@ -114,10 +114,33 @@ func TestSearchIndexerIntegration(t *testing.T) {
 	}
 
 	other := testsupport.NewUser(t, db, fmt.Sprintf("other-%d@test.local", time.Now().UnixNano()))
-	if got := esCount(t, ctx, client, prefix+"-chunks", map[string]any{
+	if got := esCount(t, ctx, client, chunksProjectionAlias(prefix), map[string]any{
 		"query": map[string]any{"term": map[string]any{"owner_id": other}},
 	}); got != 0 {
 		t.Errorf("other owner hits = %d, want 0", got)
+	}
+
+	isolationIndex := chunksProjectionAlias(prefix) + "-v1"
+	if response, err := esRequest(ctx, client, http.MethodDelete, "/"+isolationIndex, ""); err != nil || response.status != http.StatusOK {
+		t.Fatalf("drop isolated index fixture: status=%d error=%v", response.status, err)
+	}
+	if err := EnsureSearchIndexes(ctx, client, prefix); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := repo.RequeueProjections(ctx, doc.ID, true); err != nil || count != 1 {
+		t.Fatalf("requeue synced projection: count=%d err=%v", count, err)
+	}
+	if count, err := indexer.ReconcileDue(ctx, 10); err != nil || count != 1 {
+		t.Fatalf("rebuild projection: count=%d err=%v", count, err)
+	}
+	statuses, err := repo.ReadProjectionStatus(ctx, doc.ID)
+	if err != nil || len(statuses) != 1 || statuses[0].Status != "synced" {
+		t.Fatalf("rebuild status: %v err=%v", statuses, err)
+	}
+	if got := esCount(t, ctx, client, chunksProjectionAlias(prefix), map[string]any{
+		"query": map[string]any{"term": map[string]any{"owner_id": owner}},
+	}); got != 2 {
+		t.Errorf("rebuilt owner hits = %d, want 2", got)
 	}
 
 	if err := repo.Delete(ctx, owner, doc.ID); err != nil {
@@ -127,8 +150,23 @@ func TestSearchIndexerIntegration(t *testing.T) {
 	if err := indexer.DeleteDocument(ctx, doc.ID); err != nil {
 		t.Fatalf("delete from es: %v", err)
 	}
-	if got := esCount(t, ctx, client, prefix+"-chunks", map[string]any{
-		"query": map[string]any{"term": map[string]any{"document_id": doc.ID}},
+	obsolete := projectionWork{DocumentID: doc.ID, OwnerID: owner, DesiredVersion: 1, Slots: 2}
+	obsoleteBody, err := projectionBulk(chunksProjectionAlias(prefix), obsolete, *doc, []indexChunk{{ID: sources[0].ID, Seq: 0, Content: "旧版本不应复活"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obsoleteResponse, err := indexer.bulk(ctx, obsoleteBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyProjectionBulk(string(obsoleteResponse), obsolete); err == nil {
+		t.Fatal("ES accepted a projection older than the deletion")
+	}
+	if got := esCount(t, ctx, client, chunksProjectionAlias(prefix), map[string]any{
+		"query": map[string]any{"bool": map[string]any{"filter": []any{
+			map[string]any{"term": map[string]any{"document_id": doc.ID}},
+			map[string]any{"term": map[string]any{"status": StatusReady}},
+		}}},
 	}); got != 0 {
 		t.Errorf("after delete hits = %d, want 0", got)
 	}
