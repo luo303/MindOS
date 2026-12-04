@@ -1,6 +1,6 @@
 # 长期记忆 Elasticsearch 召回：任务
 
-Status: Approved
+Status: Implemented
 
 依据：[需求](requirements.md) · [设计](design.md)。审核后按顺序一次实现一项；先补能复现差异的测试，通过本项验证才勾选。文件名是预定落点；实现中若须改变已审核方案，先修规格。
 
@@ -24,8 +24,9 @@ Status: Approved
   - 改动文件：`backend/cmd/memory-index-reconcile/{main,main_test}.go`、`backend/internal/memory/{es_reconcile,es_reconcile_test}.go`（新）；同步 `README.md` 的命令与配置说明。
   - 验收：在隔离测试库和索引运行 dry-run/`--apply`，模拟空索引、漏投、重试耗尽、版本落后和归档；重复对账或与实时写入并行，断言不会倒退。实测先同步后切换，以及只关记忆开关即可回退且不影响知识库、会话冷层。
 
-- [ ] T-05：完成检索对照、端到端回归和文档收尾。
+- [x] T-05：完成检索对照、端到端回归和文档收尾。
   - 对应需求：`R-01` 至 `R-07`，`NFR-01` 至 `NFR-03`。
-  - 改动文件：`backend/internal/memory` 对照和集成夹具（仅合成或脱敏数据）；同步 `README.md`、`docs/architecture.md`、`docs/history.md`，验收后依仓库流程归档本规格。
+  - 改动文件：`backend/internal/memory` 对照和 `backend/internal/chat` 集成夹具（仅合成或脱敏数据）；同步 `README.md`、`docs/architecture.md`、`docs/history.md`，验收后依仓库流程归档本规格。
   - 验收：对同一组查询记录 PG 与 ES 的有效命中和排名，报告 PG 提交到 BM25 可见的实测时差及环境；真环境验证聊天召回成功、归档不召回、故障降级及审批恢复。后端执行 `go build ./...`、`go vet ./...`、`go test -race -count=1 ./...`；真实依赖不可用的验证明确记为未跑，不提前勾选或标记 `Implemented`。
-  - 验证记录：已在隔离的 PG、RabbitMQ、ES 走通索引投递、召回、回填和归档；一次合成样本从保存返回到 BM25 可见为 718 ms（手动触发 Relay，不含轮询和积压）。当前仅有合成夹具和固定向量结果；部署环境的脱敏代表样本对照、正式回填和开关切换尚未执行，保留本项未勾选。
+  - 验证记录：2026-12-04 完成本机 39 条回填及零差异复核；对照包含人工标注的六类查询，并使用真实向量服务、真实对话模型进行合成数据验收。覆盖 ES 失败不回退、归档不召回、审批恢复不重放失效结果。排名、误召回和时差见 [验收记录](evaluation.md)。
+  - 真实依赖回归：`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...` 均通过；PG、RabbitMQ、ES 指向本机，测试使用独立的库、队列和索引。

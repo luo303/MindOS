@@ -41,14 +41,17 @@ func TestMessageMemoryIntegration(t *testing.T) {
 	}
 	prefix := fmt.Sprintf("mindos-chat-test-%d", time.Now().UnixNano())
 	ctx := context.Background()
+	t.Cleanup(func() {
+		for _, index := range []string{prefix + "-knowledge-chunks-v1", prefix + "-messages-v1"} {
+			status, _, err := esCall(ctx, client, http.MethodDelete, "/"+index, "", nil)
+			if err != nil || status != http.StatusOK && status != http.StatusNotFound {
+				t.Errorf("clean up test index %s: status=%d err=%v", index, status, err)
+			}
+		}
+	})
 	if err := knowledge.EnsureSearchIndexes(ctx, client, prefix); err != nil {
 		t.Fatalf("ensure indexes: %v", err)
 	}
-	t.Cleanup(func() {
-		for _, index := range []string{prefix + "-chunks-v1", prefix + "-messages-v1"} {
-			_, _, _ = esCall(ctx, client, http.MethodDelete, "/"+index, "", nil)
-		}
-	})
 
 	repo, gdb, owner := newConversationDB(t)
 	conv := &Conversation{OwnerID: owner, Title: "冷层测试"}
