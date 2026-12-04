@@ -165,6 +165,22 @@ describe('Markdown 回答', () => {
 })
 
 describe('问答页', () => {
+  it('上次会话已失效时回到最近会话，主动新建后保留空白草稿', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('mindos.chat.conversationId', '999')
+    stubChatFetch()
+    renderApp('/chat')
+
+    const conversation = await screen.findByRole('button', { name: conversationFixture.title })
+    await waitFor(() => expect(conversation).toHaveAttribute('aria-current', 'true'))
+    await user.click(screen.getByRole('button', { name: '新对话' }))
+
+    expect(await screen.findByRole('heading', { name: '今天想聊什么？' })).toBeVisible()
+    expect(conversation).not.toHaveAttribute('aria-current')
+    expect(localStorage.getItem('mindos.chat.conversationId')).toBeNull()
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  })
+
   it('右键删除时只删除弹框中确认的会话', async () => {
     const user = userEvent.setup()
     const target = { ...conversationFixture, id: 2, title: '待删除会话' }

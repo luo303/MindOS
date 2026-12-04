@@ -46,11 +46,6 @@ type Result struct {
 	ToolCalls        int
 	PromptTokens     int64
 	CompletionTokens int64
-	// Hits 是本次 run 登记过的全部片段（含编号），按登记顺序。
-	//
-	// 带上它而不是让调用方再去问 registry：一次问答的片段与答案是一体的，
-	// 分两处取很容易出现"答案用 A 批片段、引用列表却是 B 批"的错位。
-	Hits []Numbered
 	// SQLAudits 是本次 run 的 SQL 调用审计（可能为空）。
 	SQLAudits []SQLAudit
 }

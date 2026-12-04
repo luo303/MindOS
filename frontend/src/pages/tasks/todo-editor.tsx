@@ -9,11 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 
-const priorityOptions = [
-  { value: '1', label: '高' },
-  { value: '2', label: '中' },
-  { value: '3', label: '低' },
-]
+import { priorityOptions } from './todo-format'
 
 function toDateTimeInput(iso?: string | null): string {
   if (!iso) {

@@ -5,12 +5,34 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+
+	"github.com/luo303/mindos/backend/internal/outbox"
 )
+
+// 检索投影事件只携带文档 ID，索引器从 PostgreSQL 读取最新内容。
+const (
+	SearchTopicDocumentUpsert = "search.document.upsert"
+	SearchTopicDocumentDelete = "search.document.delete"
+)
+
+// appendSearchEventTx 在业务事务中按需推进投影版本，并写入检索事件。
+func appendSearchEventTx(ctx context.Context, tx *gorm.DB, topic string, documentID int64) error {
+	if topic == SearchTopicDocumentUpsert {
+		if err := advanceDocumentProjection(tx, documentID); err != nil {
+			return err
+		}
+	}
+	msg := outbox.New(topic, strconv.FormatInt(documentID, 10), map[string]any{
+		"document_id": documentID,
+	})
+	return outbox.AppendTx(ctx, tx, msg)
+}
 
 const projectionAdvance = ` ON CONFLICT (document_id) DO UPDATE SET
 	desired_version = document_search_sync.desired_version + 1,
@@ -111,7 +133,7 @@ func (indexer *SearchIndexer) RunReconciliation(ctx context.Context) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	for {
-		if err := indexer.reconcileDue(ctx); err != nil && ctx.Err() == nil {
+		if _, err := indexer.ReconcileDue(ctx, 20); err != nil && ctx.Err() == nil {
 			indexer.log.Warn("reconcile knowledge projections", zap.Error(err))
 		}
 		select {
@@ -120,11 +142,6 @@ func (indexer *SearchIndexer) RunReconciliation(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
-}
-
-func (indexer *SearchIndexer) reconcileDue(ctx context.Context) error {
-	_, err := indexer.ReconcileDue(ctx, 20)
-	return err
 }
 
 // ReconcileDue 处理至多 limit 条到期任务，返回开始处理的批次大小。

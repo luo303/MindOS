@@ -4,15 +4,10 @@ import { useRef } from 'react'
 import type { DocumentView } from '@/api/types'
 import { SlidingPill } from '@/components/sliding-pill'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 
 import { formatDate, PAGE_SIZE, sourceLabel, statusMeta } from './format'
 
-/**
- * 文档列表。
- *
- * 只负责渲染与"点了哪一条"，取数与分页状态都留在页面入口：
- * 列表组件一旦自己取数，就和页面的筛选条件、选中态脱钩，容易各查各的。
- */
 export function DocumentList({
   items,
   total,
@@ -85,6 +80,15 @@ export function DocumentList({
           </Button>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+export function DocumentSkeleton() {
+  return (
+    <div aria-busy="true" className="space-y-3">
+      <Skeleton className="h-20 w-full" />
+      <Skeleton className="h-20 w-full" />
     </div>
   )
 }

@@ -33,22 +33,6 @@ export type AskHandlers = {
   onDone?: (payload: AskDonePayload) => void
 }
 
-/**
- * 一次流式问答。
- *
- * 【为什么不用 EventSource】
- * 它只支持 GET，无法带 JSON body，也设不了自定义头。而 /ask 的问题是 body 里的，
- * 且要 POST（有副作用、不该被缓存）。所以这里用 fetch + ReadableStream 手写
- * SSE 解析——这是与 frontend/README.md 里"用原生 EventSource"约定的
- * **一处有意偏离**，README 里已同步说明理由。
- *
- * 【为什么自己切分】
- * read() 返回的是任意大小的字节块，一个事件可能被拆成两半、也可能一次来三个。
- * 所以必须自己缓冲，按空行（\n\n）切事件。这是手写 SSE 唯一容易写错的地方。
- *
- * Promise 在流结束（收到 done 或服务端关闭）时 resolve；
- * 网络错误、HTTP 错误、用户 Abort 时 reject。
- */
 export async function askStream(input: AskInput, handlers: AskHandlers, signal?: AbortSignal): Promise<void> {
   return streamSSE(
     '/ask',
@@ -62,11 +46,7 @@ export async function askStream(input: AskInput, handlers: AskHandlers, signal?:
   )
 }
 
-/**
- * streamSSE 是通用入口：单轮 /ask 与会话消息共用同一套解析。
- *
- * path 必须是相对 API_BASE 的路径；body 由调用方按接口拼。
- */
+/** SSE 请求需要发送 JSON 请求体，因此使用 fetch 读取响应流。 */
 export async function streamSSE(
   path: string,
   body: unknown,
@@ -113,8 +93,7 @@ export async function streamSSE(
       if (done) {
         break
       }
-      // 去掉 \r：某些代理会把 \n\n 改写成 \r\n\r\n，不处理就永远匹配不到分隔符，
-      // 表现为"请求成功但界面一直转圈"。
+      // 代理可能使用 CRLF；归一化后缓冲跨字节块的事件。
       buffer += decoder.decode(value, { stream: true }).replace(/\r/g, '')
 
       let boundary = buffer.indexOf('\n\n')
@@ -191,7 +170,6 @@ function route(event: AskEvent, handlers: AskHandlers): void {
       handlers.onDone?.(event.payload)
       break
     default:
-      // 联合类型已穷尽：新增事件类型时这里会编译报错，提醒补分支。
       break
   }
 }

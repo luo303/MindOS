@@ -47,7 +47,7 @@ func NewRabbitManager(opts RabbitOptions, log *zap.Logger) *RabbitManager {
 		log = zap.NewNop()
 	}
 	return &RabbitManager{
-		open: func(ctx context.Context) (rabbitLink, error) { return openRabbit(ctx, opts, log) },
+		open: func(ctx context.Context) (rabbitLink, error) { return OpenRabbit(ctx, opts, log) },
 		log:  log, retryMin: time.Second, publishTimeout: publishConfirmTimeout,
 	}
 }

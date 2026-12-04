@@ -1,53 +1,26 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, Loader2, PlugZap, Plus, Star, Trash2, XCircle } from 'lucide-react'
-import { useState, type FormEvent } from 'react'
+import { Loader2, PlugZap, Plus, Star, Trash2 } from 'lucide-react'
+import { useState } from 'react'
 
 import {
   chatModelKeys,
-  createChatModel,
   deleteChatModel,
   fetchChatModels,
   setDefaultChatModel,
   testChatModel,
-  updateChatModel,
 } from '@/api/chat-models'
 import { describeError } from '@/api/errors'
-import type { ChatModel, ChatModelInput } from '@/api/types'
+import type { ChatModel } from '@/api/types'
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
 import { Alert } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/empty-state'
-import { Input } from '@/components/ui/input'
-import { Modal } from '@/components/ui/modal'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/lib/toast'
 
-type Draft = {
-  name: string
-  base_url: string
-  model: string
-  /** 编辑态留空表示"不改"；新增态留空表示该端点不需要 Key */
-  api_key: string
-  temperature: string
-  max_tokens: string
-}
+import { ChatModelDialog } from './chat-model-dialog'
 
-const emptyDraft: Draft = {
-  name: '',
-  base_url: '',
-  model: '',
-  api_key: '',
-  temperature: '',
-  max_tokens: '',
-}
-
-/**
- * 对话模型管理。
- *
- * 为什么单独抽一个文件：设置页本身已经有系统状态与运行配置两块，
- * 再塞一个带表单的 CRUD 会让那个文件迅速越过 500 行。
- */
 export function ChatModelsCard() {
   const queryClient = useQueryClient()
   const notify = useToast()
@@ -58,16 +31,10 @@ export function ChatModelsCard() {
   const models = modelsQuery.data ?? []
 
   const [editing, setEditing] = useState<ChatModel | 'new' | null>(null)
-  const [draft, setDraft] = useState<Draft>(emptyDraft)
-  const [clearKey, setClearKey] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ChatModel | null>(null)
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: chatModelKeys.all })
 
-  const createMutation = useMutation({ mutationFn: createChatModel })
-  const updateMutation = useMutation({
-    mutationFn: (vars: { id: number; input: ChatModelInput }) => updateChatModel(vars.id, vars.input),
-  })
   const deleteMutation = useMutation({
     mutationFn: deleteChatModel,
     onSuccess: () => {
@@ -78,76 +45,11 @@ export function ChatModelsCard() {
   const defaultMutation = useMutation({ mutationFn: setDefaultChatModel })
   const testMutation = useMutation({ mutationFn: (id: number) => testChatModel(id) })
 
-  const openCreate = () => {
-    setEditing('new')
-    setDraft(emptyDraft)
-    setClearKey(false)
-  }
-
-  const openEdit = (model: ChatModel) => {
-    setEditing(model)
-    setDraft({
-      name: model.name,
-      base_url: model.base_url,
-      model: model.model,
-      api_key: '',
-      temperature: model.temperature === null ? '' : String(model.temperature),
-      max_tokens: model.max_tokens === null ? '' : String(model.max_tokens),
-    })
-    // 关键：绝不把 hint 回填进密码框，否则一保存就把真 Key 覆盖成四个星号。
-    setClearKey(false)
-  }
-
-  const closeForm = () => {
-    setEditing(null)
-    setDraft(emptyDraft)
-    setClearKey(false)
-    createMutation.reset()
-    updateMutation.reset()
-  }
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    if (saving) {
-      return
-    }
-
-    let apiKey: string | undefined
-    if (clearKey) {
-      apiKey = ''
-    } else if (draft.api_key.trim() !== '') {
-      apiKey = draft.api_key.trim()
-    }
-
-    const input: ChatModelInput = {
-      name: draft.name.trim(),
-      base_url: draft.base_url.trim(),
-      model: draft.model.trim(),
-      temperature: draft.temperature.trim() === '' ? null : Number(draft.temperature),
-      max_tokens: draft.max_tokens.trim() === '' ? null : Number(draft.max_tokens),
-      ...(apiKey === undefined ? {} : { api_key: apiKey }),
-    }
-
-    const onSuccess = () => {
-      closeForm()
-      notify(editing === 'new' ? '对话模型已添加' : '对话模型已更新')
-      void invalidate()
-    }
-    if (editing === 'new') {
-      createMutation.mutate({ ...input, is_default: models.length === 0 }, { onSuccess })
-    } else if (editing) {
-      updateMutation.mutate({ id: editing.id, input }, { onSuccess })
-    }
-  }
-
-  const saving = createMutation.isPending || updateMutation.isPending
-  const formError = createMutation.error ?? updateMutation.error
-
   return (
     <section aria-labelledby="chat-models-heading" className="glass-surface space-y-4 p-4 sm:p-6">
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="chat-models-heading" className="font-semibold">对话模型</h2>
-        <Button variant="secondary" size="sm" onClick={openCreate}>
+        <Button variant="secondary" size="sm" onClick={() => setEditing('new')}>
           <Plus aria-hidden="true" />
           添加模型
         </Button>
@@ -225,7 +127,7 @@ export function ChatModelsCard() {
                       设为默认
                     </Button>
                   )}
-                  <Button variant="ghost" size="sm" onClick={() => openEdit(model)}>
+                  <Button variant="ghost" size="sm" onClick={() => setEditing(model)}>
                     编辑
                   </Button>
                   <Button
@@ -257,115 +159,14 @@ export function ChatModelsCard() {
         ) : null}
 
         {editing ? (
-          <Modal
-            open
-            title={editing === 'new' ? '新增对话模型' : `编辑：${editing.name}`}
-            onClose={closeForm}
-            dismissible={!saving}
-            className="max-w-xl"
-          >
-          <form onSubmit={submit} className="space-y-4" aria-busy={saving}>
-            <fieldset className="grid min-w-0 gap-3 sm:grid-cols-2" disabled={saving}>
-              <Field label="名称（唯一）">
-                <Input
-                  data-initial-focus
-                  value={draft.name}
-                  onChange={(event) => setDraft({ ...draft, name: event.target.value })}
-                  placeholder="例如：讯飞 Spark"
-                  required
-                  maxLength={64}
-                />
-              </Field>
-              <Field label="模型 ID">
-                <Input
-                  value={draft.model}
-                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
-                  placeholder="spark-x2.6"
-                  required
-                  maxLength={128}
-                />
-              </Field>
-              <Field label="Base URL（不含 /chat/completions）" className="sm:col-span-2">
-                <Input
-                  value={draft.base_url}
-                  onChange={(event) => setDraft({ ...draft, base_url: event.target.value })}
-                  placeholder="https://maas-api.cn-huabei-1.xf-yun.com/v2"
-                  required
-                />
-              </Field>
-              <Field label="API Key">
-                <Input
-                  type="password"
-                  value={draft.api_key}
-                  onChange={(event) => setDraft({ ...draft, api_key: event.target.value })}
-                  placeholder={
-                    editing === 'new' ? '该端点不需要就留空' : '留空表示不修改'
-                  }
-                  disabled={clearKey}
-                  autoComplete="off"
-                />
-              </Field>
-                {editing === 'new' ? null : (
-                  <label className="flex items-center gap-2 self-end py-2 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={clearKey}
-                      onChange={(event) => setClearKey(event.target.checked)}
-                    />
-                    清除已保存的 Key
-                  </label>
-                )}
-              <Field label="temperature（可空）">
-                <Input
-                  value={draft.temperature}
-                  onChange={(event) => setDraft({ ...draft, temperature: event.target.value })}
-                  placeholder="0 ~ 2，留空用厂商默认"
-                  inputMode="decimal"
-                />
-              </Field>
-              <Field label="max_tokens（可空）">
-                <Input
-                  value={draft.max_tokens}
-                  onChange={(event) => setDraft({ ...draft, max_tokens: event.target.value })}
-                  placeholder="留空用厂商默认"
-                  inputMode="numeric"
-                />
-              </Field>
-            </fieldset>
-            {formError ? (
-              <Alert>{describeError(formError)}</Alert>
-            ) : null}
-            <div className="flex items-center justify-end gap-2 border-t pt-3">
-              <Button type="button" variant="ghost" size="sm" onClick={closeForm} disabled={saving}>
-                <XCircle aria-hidden="true" />
-                取消
-              </Button>
-              <Button type="submit" size="sm" disabled={saving}>
-                {saving ? <Loader2 className="animate-spin" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
-                {saving ? '保存中' : '保存'}
-              </Button>
-            </div>
-          </form>
-          </Modal>
+          <ChatModelDialog
+            key={editing === 'new' ? 'new' : editing.id}
+            model={editing === 'new' ? null : editing}
+            isFirstModel={models.length === 0}
+            onClose={() => setEditing(null)}
+          />
         ) : null}
       </div>
     </section>
-  )
-}
-
-function Field({
-  label,
-  children,
-  className,
-}: {
-  label: string
-  children: React.ReactNode
-  className?: string
-}) {
-  return (
-    <label className={`space-y-1 ${className ?? ''}`}>
-      <span className="text-muted-foreground block text-xs">{label}</span>
-      {children}
-    </label>
   )
 }

@@ -18,8 +18,8 @@ func TestRegistryAllocatesSequentialNumbers(t *testing.T) {
 	if second[0].N != 3 {
 		t.Fatalf("second batch started at %d, want 3", second[0].N)
 	}
-	if r.Len() != 3 {
-		t.Errorf("registry size = %d, want 3", r.Len())
+	if size := len(r.All()); size != 3 {
+		t.Errorf("registry size = %d, want 3", size)
 	}
 }
 
@@ -36,8 +36,8 @@ func TestRegistryReusesNumberForSameChunk(t *testing.T) {
 	if again[1].N != 2 {
 		t.Errorf("new chunk got number %d, want 2", again[1].N)
 	}
-	if r.Len() != 2 {
-		t.Errorf("registry size = %d, want 2", r.Len())
+	if size := len(r.All()); size != 2 {
+		t.Errorf("registry size = %d, want 2", size)
 	}
 }
 
@@ -120,8 +120,8 @@ func TestSearchToolRegistersHits(t *testing.T) {
 	if retriever.gotN != 5 {
 		t.Errorf("limit = %d, want 5", retriever.gotN)
 	}
-	if registry.Len() != 1 {
-		t.Fatalf("registry size = %d, want 1", registry.Len())
+	if size := len(registry.All()); size != 1 {
+		t.Fatalf("registry size = %d, want 1", size)
 	}
 	// 宿主靠这个回调发 retrieval 事件：漏了它，前端就永远看不到"本次依据"。
 	if len(pushed) != 1 || pushed[0].N != 1 || pushed[0].ChunkID != 7 {

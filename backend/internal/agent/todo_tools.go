@@ -2,16 +2,18 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/luo303/mindos/backend/internal/todo"
 )
 
 type listTodosInput struct {
-	Status string `json:"status,omitempty" jsonschema:"description=可选状态：open 待处理 / in_progress 进行中 / done 已完成 / cancelled 已取消。省略则不按状态筛选"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"description=可选返回条数，默认 10，最多 20"`
+	Status string `json:"status,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
 }
 
 type todoOutput struct {
@@ -51,49 +53,27 @@ func listTodos(ctx context.Context, in listTodosInput, svc *todo.Service, ownerI
 }
 
 type createTodoInput struct {
-	Title       string `json:"title" jsonschema:"description=待办标题，必填，不超过 200 字"`
-	Description string `json:"description,omitempty" jsonschema:"description=可选说明，按用户给出的要求补充背景或验收条件"`
-	Priority    int    `json:"priority,omitempty" jsonschema:"description=可选优先级 1 高 / 2 中 / 3 低，省略则默认 2"`
-	DueAt       string `json:"due_at,omitempty" jsonschema:"description=可选截止时间，用 RFC3339 且带时区，例如 2026-11-25T18:00:00+08:00。没有明确时间或时区时不要猜"`
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Priority    int    `json:"priority,omitempty"`
+	DueAt       string `json:"due_at,omitempty"`
 }
 
 type updateTodoInput struct {
-	ID          int64  `json:"id" jsonschema:"description=已确认的待办 ID。不确定时先用 list_todos 定位"`
-	Title       string `json:"title,omitempty" jsonschema:"description=新标题，省略则不变"`
-	Description string `json:"description,omitempty" jsonschema:"description=新说明，省略或传空字符串都不变，不支持清空"`
-	Status      string `json:"status,omitempty" jsonschema:"description=新状态 open 待处理 / in_progress 进行中 / done 已完成 / cancelled 已取消"`
-	Priority    int    `json:"priority,omitempty" jsonschema:"description=新优先级 1 高 / 2 中 / 3 低，省略则不变"`
+	ID          int64  `json:"id"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Priority    int    `json:"priority,omitempty"`
 }
 
 type deleteTodoInput struct {
-	IDs []int64 `json:"ids" jsonschema:"description=要删除的待办 ID 列表，支持一次删除多条；不确定时先用 list_todos 定位"`
+	IDs []int64 `json:"ids"`
 	// ID 保留给模型/历史调用只传单条的情况。
-	ID int64 `json:"id,omitempty" jsonschema:"description=兼容单条删除；新调用优先使用 ids"`
-}
-
-func normalizeTodoIDs(ids []int64, legacy int64) []int64 {
-	seen := map[int64]struct{}{}
-	out := make([]int64, 0, len(ids)+1)
-	for _, id := range ids {
-		if id <= 0 {
-			continue
-		}
-		if _, ok := seen[id]; ok {
-			continue
-		}
-		seen[id] = struct{}{}
-		out = append(out, id)
-	}
-	if len(out) == 0 && legacy > 0 {
-		out = append(out, legacy)
-	}
-	return out
+	ID int64 `json:"id,omitempty"`
 }
 
 func deleteSummary(ids []int64) string {
-	if len(ids) == 1 {
-		return "删除待办 #" + fmt.Sprint(ids[0])
-	}
 	parts := make([]string, 0, len(ids))
 	for _, id := range ids {
 		parts = append(parts, "#"+fmt.Sprint(id))
@@ -103,4 +83,117 @@ func deleteSummary(ids []int64) string {
 		return "删除 " + fmt.Sprint(len(ids)) + " 条待办"
 	}
 	return summary
+}
+
+func todoWriteTools(service *todo.Service, owner int64) []runtimeTool {
+	const textFields = `"title":{"type":"string","maxLength":200},"description":{"type":"string","maxLength":5000},"priority":{"type":"integer","enum":[1,2,3]}`
+	return []runtimeTool{
+		writeTool("create_todo", "提交新增一条待办的审批；只要计划或草稿时不用此工具。截止时间必须明确且带时区。",
+			`{`+textFields+`,"due_at":{"type":"string","format":"date-time"}}`, []string{"title"}, validateCreateTodo,
+			func(ctx context.Context, input createTodoInput, approvalID int64) (string, error) {
+				var dueAt *time.Time
+				if input.DueAt != "" {
+					due, _ := time.Parse(time.RFC3339, input.DueAt)
+					dueAt = &due
+				}
+				item, err := service.Create(ctx, owner, todo.CreateInput{Title: input.Title, Description: input.Description,
+					Priority: input.Priority, DueAt: dueAt, Source: todo.SourceAI, ApprovalID: &approvalID,
+					SourceRef: todo.JSON{"approval_id": approvalID, "tool": "create_todo"}})
+				if err != nil {
+					return "", err
+				}
+				return "已创建待办：" + item.Title, nil
+			}),
+		writeTool("update_todo", "提交一条待办的修改审批。仅传要改的字段；标记完成用 status=done。",
+			`{"id":{"type":"integer","minimum":1},`+textFields+`,"status":{"type":"string","enum":["open","in_progress","done","cancelled"]}}`, []string{"id"}, validateUpdateTodo,
+			func(ctx context.Context, input updateTodoInput, _ int64) (string, error) {
+				update := todo.UpdateInput{}
+				if input.Title != "" {
+					update.Title = &input.Title
+				}
+				if input.Description != "" {
+					update.Description = &input.Description
+				}
+				if input.Status != "" {
+					update.Status = &input.Status
+				}
+				if input.Priority != 0 {
+					update.Priority = &input.Priority
+				}
+				item, err := service.Update(ctx, owner, input.ID, update)
+				if err != nil {
+					return "", err
+				}
+				return "已修改待办：" + item.Title, nil
+			}),
+		writeTool("delete_todo", "提交删除一条或多条待办的审批。参数用 ids 数组；完成或取消应改状态，不删除。",
+			`{"ids":{"type":"array","items":{"type":"integer","minimum":1},"maxItems":100}}`, []string{"ids"}, validateDeleteTodo,
+			func(ctx context.Context, input deleteTodoInput, _ int64) (string, error) {
+				deleted, err := service.DeleteMany(ctx, owner, input.IDs)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("已删除 %d 条待办。", deleted), nil
+			}),
+	}
+}
+
+func validateCreateTodo(input *createTodoInput) (string, error) {
+	input.Title, input.Description = strings.TrimSpace(input.Title), strings.TrimSpace(input.Description)
+	if input.Title == "" || utf8.RuneCountInString(input.Title) > 200 || utf8.RuneCountInString(input.Description) > 5000 || input.Priority < 0 || input.Priority > 3 {
+		return "", errors.New("invalid create todo arguments")
+	}
+	if input.Priority == 0 {
+		input.Priority = 2
+	}
+	if input.DueAt != "" {
+		dueAt, err := time.Parse(time.RFC3339, input.DueAt)
+		if err != nil {
+			return "", err
+		}
+		input.DueAt = dueAt.UTC().Format(time.RFC3339)
+	}
+	return "创建待办：" + input.Title, nil
+}
+
+func validateUpdateTodo(input *updateTodoInput) (string, error) {
+	if input.ID <= 0 || utf8.RuneCountInString(input.Title) > 200 || utf8.RuneCountInString(input.Description) > 5000 || input.Priority < 0 || input.Priority > 3 ||
+		(input.Title != "" && strings.TrimSpace(input.Title) == "") || (input.Title == "" && input.Description == "" && input.Status == "" && input.Priority == 0) {
+		return "", errors.New("invalid update todo arguments")
+	}
+	switch input.Status {
+	case "", todo.StatusOpen, todo.StatusInProgress, todo.StatusDone, todo.StatusCancelled:
+		return fmt.Sprintf("修改待办 #%d", input.ID), nil
+	default:
+		return "", todo.ErrInvalidStatus
+	}
+}
+
+func validateDeleteTodo(input *deleteTodoInput) (string, error) {
+	ids := make([]int64, 0, len(input.IDs)+1)
+	seen := make(map[int64]struct{}, len(input.IDs))
+	for _, id := range input.IDs {
+		if id <= 0 {
+			return "", todo.ErrNoIDs
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 && input.ID > 0 {
+		ids = append(ids, input.ID)
+	}
+	if len(ids) == 0 || len(ids) > 100 {
+		return "", todo.ErrNoIDs
+	}
+	input.IDs, input.ID = ids, 0
+	return deleteSummary(ids), nil
+}
+
+func isTodoBusinessError(err error) bool {
+	return errors.Is(err, todo.ErrNotFound) || errors.Is(err, todo.ErrInvalidStatus) || errors.Is(err, todo.ErrInvalidPriority) ||
+		errors.Is(err, todo.ErrInvalidTitle) || errors.Is(err, todo.ErrTitleTooLong) || errors.Is(err, todo.ErrDescriptionTooLong) ||
+		errors.Is(err, todo.ErrNoIDs) || errors.Is(err, todo.ErrTooManyIDs)
 }

@@ -75,7 +75,7 @@ export function MessageViewport({ streaming, children }: Props) {
         aria-label="会话消息"
         tabIndex={0}
         onScroll={handleScroll}
-        className="chat-scroll min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-1 overflow-y-auto"
       >
         <div ref={contentRef}>{children}</div>
       </div>

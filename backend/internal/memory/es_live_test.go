@@ -33,7 +33,7 @@ func deliverLiveMemoryEvent(t *testing.T, service *Service, index *Index, broker
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	queue := "mindos-test-memory-" + uuid.NewString()
-	rabbit, err := platform.OpenRabbit(platform.RabbitOptions{URL: brokerURL, Queue: queue, Prefetch: 1}, zap.NewNop())
+	rabbit, err := platform.OpenRabbit(ctx, platform.RabbitOptions{URL: brokerURL, Queue: queue, Prefetch: 1}, zap.NewNop())
 	if err != nil {
 		t.Fatalf("open isolated RabbitMQ queue failed")
 	}

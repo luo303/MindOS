@@ -124,3 +124,18 @@ func (j *RawJSON) Scan(src any) error {
 	}
 	return nil
 }
+
+// marshalJSON 把载荷序列化成 jsonb 列的内容。
+//
+// nil 走 '[]'：两列都是 jsonb NOT NULL，写 null 会直接违反约束。
+func marshalJSON(v any) RawJSON {
+	if v == nil {
+		return RawJSON("[]")
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		// 这里的类型都是我们自己定义的、可序列化的结构，失败说明代码写错了。
+		return RawJSON("[]")
+	}
+	return RawJSON(data)
+}

@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"go.uber.org/zap"
+
+	"github.com/luo303/mindos/backend/internal/memory"
 )
 
 // ConversationMemory 组装摘要 + 冷层原文，作为 system 上下文交给模型。
@@ -104,4 +107,48 @@ func (m *ConversationMemory) Context(ctx context.Context, ownerID, conversationI
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// WithPreferences 在启动装配时接入长期偏好；必须在启用 HTTP 和消费者前调用。
+func (s *Service) WithPreferences(preferences *memory.Service) *Service {
+	s.preferences = preferences
+	return s
+}
+
+// ReadMemoryTurn 仅供后台提炼读取同账号同会话内配对的已完成轮次。
+func (s *Service) ReadMemoryTurn(ctx context.Context, ownerID, conversationID, messageID, answerID int64) (memory.Source, error) {
+	source, err := s.convs.memorySource(ctx, ownerID, conversationID, messageID, RoleUser)
+	if err != nil || source.Content == "" {
+		return memory.Source{}, err
+	}
+	answer, err := s.convs.memorySource(ctx, ownerID, conversationID, answerID, RoleAssistant)
+	if err != nil || answer.Seq <= source.Seq {
+		return memory.Source{}, err
+	}
+	return memory.Source{Content: source.Content, CreatedAt: source.CreatedAt, Answer: answer.Content}, nil
+}
+
+func (s *Service) memoryEnabled(ctx context.Context, ownerID, conversationID int64) bool {
+	if s.preferences == nil || conversationID <= 0 {
+		return false
+	}
+	settingsCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	settings, err := s.preferences.Settings(settingsCtx, ownerID, conversationID)
+	if err != nil {
+		s.log.Warn("load memory settings failed", zap.Error(err))
+		return false
+	}
+	return settings.Mode != "off" && !settings.ConversationOff
+}
+
+func truncateRunes(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	return string(runes[:limit]) + "…"
 }

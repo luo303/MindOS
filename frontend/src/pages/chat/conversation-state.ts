@@ -7,27 +7,28 @@ import { REFUSAL_TEXT, WITHDRAWN_TEXT, type Turn } from './format'
 const MODEL_STORAGE_KEY = 'mindos.chat.modelId'
 const CONVERSATION_STORAGE_KEY = 'mindos.chat.conversationId'
 
-export function readStoredModelId(): number | null {
+function readStoredId(key: string): number | null {
   try {
-    const raw = localStorage.getItem(MODEL_STORAGE_KEY)
-    if (!raw) {
-      return null
-    }
-    const parsed = Number(raw)
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+    const id = Number(localStorage.getItem(key))
+    return Number.isFinite(id) && id > 0 ? id : null
   } catch {
-    // 隐私模式下 localStorage 会抛异常，不值得为此让页面挂掉。
     return null
   }
 }
 
+export function readStoredModelId(): number | null {
+  return readStoredId(MODEL_STORAGE_KEY)
+}
+
 export function readStoredConversationId(): number | null {
+  return readStoredId(CONVERSATION_STORAGE_KEY)
+}
+
+export function rememberModelId(id: number) {
   try {
-    const raw = localStorage.getItem(CONVERSATION_STORAGE_KEY)
-    const parsed = Number(raw)
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+    localStorage.setItem(MODEL_STORAGE_KEY, String(id))
   } catch {
-    return null
+    // 无法访问 localStorage 时仍可切换当前模型。
   }
 }
 
@@ -41,10 +42,6 @@ export function rememberConversationId(id: number | null) {
   } catch {
     // 隐私模式存不了不影响当前会话。
   }
-}
-
-export function newId(): string {
-  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
 }
 
 /**
@@ -126,14 +123,8 @@ export function withStreamResults(history: Turn[], results: Turn[]): Turn[] {
   }, history)
 }
 
-export function rememberModelId(id: number) {
-  localStorage.setItem(MODEL_STORAGE_KEY, String(id))
-}
-
 export function applyVerdict(turn: Turn, status: AskVerdict, reason: string): Turn {
   switch (status) {
-    case 'answered':
-      return { ...turn, verdict: status, reason }
     case 'refused':
       return { ...turn, verdict: status, reason, phase: 'refused', answer: turn.answer || REFUSAL_TEXT }
     case 'ungrounded':

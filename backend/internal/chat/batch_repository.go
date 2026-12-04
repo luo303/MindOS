@@ -12,8 +12,6 @@ import (
 
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/approval"
-	"github.com/luo303/mindos/backend/internal/middleware"
-	"github.com/luo303/mindos/backend/internal/todo"
 )
 
 const (
@@ -29,16 +27,12 @@ const (
 )
 
 var (
+	// ErrApprovalPending 表示会话中还有未收口的审批批次。
+	ErrApprovalPending  = errors.New("conversation has a pending approval")
 	errInvalidDecisions = errors.New("decisions must cover exactly this approval batch")
 	errBatchBusy        = errors.New("approval batch is resuming")
 	errBatchClosed      = errors.New("approval batch is closed")
 )
-
-// BatchDecision 是用户对一条提案的决定，不携带工具参数或执行结果。
-type BatchDecision struct {
-	ApprovalID int64  `json:"approval_id" binding:"required,gt=0"`
-	Decision   string `json:"decision" binding:"required,oneof=approve reject"`
-}
 
 type approvalBatch struct {
 	ID             int64
@@ -109,11 +103,14 @@ func requireOwned(update *gorm.DB) error {
 	return nil
 }
 
-func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation int64, appendUser func(context.Context, *gorm.DB) error) error {
-	return approvalTx(ctx, repo.db, func(ctx context.Context, tx *gorm.DB) error {
+// prepareAsk 在同一个事务中处理已过期的批次并追加用户消息。
+func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation int64, question string, extractModelID int64) (*Message, error) {
+	var userMsg *Message
+	err := approvalTx(ctx, repo.db, func(ctx context.Context, tx *gorm.DB) error {
 		if err := lockConversation(tx, owner, conversation); err != nil {
 			return err
 		}
+		conversations := NewConversationRepository(tx)
 		var row approvalBatch
 		err := tx.Where("owner_id = ? AND conversation_id = ? AND status IN ?", owner, conversation, []string{batchPending, batchResuming}).
 			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error
@@ -129,13 +126,12 @@ func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation
 				if err := json.Unmarshal(row.State, &state); err != nil {
 					return err
 				}
-				conversations := NewConversationRepository(tx)
 				if _, err := conversations.appendMessage(ctx, owner, conversation, RoleAssistant, state.Answer, nil,
-					stringPtr(ReasonCancelled), stringPtr("审批续答已中断。已执行的操作不会撤销。"), 0,
+					new(ReasonCancelled), new("审批续答已中断。已执行的操作不会撤销。"), 0,
 					turnCompletion{userMessageID: row.UserMessageID, eligible: false}); err != nil {
 					return err
 				}
-			} else if err := NewConversationRepository(tx).abandonMemoryTurn(ctx, owner, conversation, row.UserMessageID); err != nil {
+			} else if err := conversations.abandonMemoryTurn(ctx, owner, conversation, row.UserMessageID); err != nil {
 				return err
 			}
 			if err := repo.close(ctx, tx, &row, status, nil); err != nil {
@@ -144,8 +140,10 @@ func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		return appendUser(ctx, tx)
+		userMsg, err = conversations.appendMessage(ctx, owner, conversation, RoleUser, question, RawJSON("[]"), nil, nil, extractModelID)
+		return err
 	})
+	return userMsg, err
 }
 
 func (repo *batchRepository) pause(ctx context.Context, meta agent.RunMeta, prior *approvalBatch, state *agent.State) (DonePayload, error) {
@@ -202,184 +200,6 @@ func (repo *batchRepository) pause(ctx context.Context, meta agent.RunMeta, prio
 	return done, err
 }
 
-func decisionsByID(decisions []BatchDecision) (map[int64]string, error) {
-	byID := make(map[int64]string, len(decisions))
-	if len(decisions) == 0 || len(decisions) > agent.DefaultLimits().MaxToolCalls {
-		return nil, errInvalidDecisions
-	}
-	for _, item := range decisions {
-		if item.ApprovalID <= 0 || item.Decision != "approve" && item.Decision != "reject" || byID[item.ApprovalID] != "" {
-			return nil, errInvalidDecisions
-		}
-		byID[item.ApprovalID] = item.Decision
-	}
-	return byID, nil
-}
-
-func (repo *batchRepository) claim(ctx context.Context, owner, id int64, decisions []BatchDecision) (*approvalBatch, *agent.State, *DonePayload, error) {
-	byID, err := decisionsByID(decisions)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	var row approvalBatch
-	var state agent.State
-	var replay *DonePayload
-	err = approvalTx(ctx, repo.db, func(ctx context.Context, tx *gorm.DB) error {
-		if err := tx.Model(&approvalBatch{}).Select("conversation_id").Where("owner_id = ? AND id = ?", owner, id).Take(&row).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return approval.ErrNotFound
-			}
-			return err
-		}
-		// 恢复、下一轮提问、最终落库始终按会话→批次的顺序锁行。
-		if err := lockConversation(tx, owner, row.ConversationID); err != nil {
-			return err
-		}
-		if err := batchQuery(tx, owner, row.ConversationID, id).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row).Error; err != nil {
-			return err
-		}
-		approvals := repo.approvals.InTransaction(tx)
-		items, err := approvals.BatchItems(ctx, owner, row.ConversationID, row.ID)
-		if err != nil {
-			return err
-		}
-		if len(byID) != len(items) {
-			return errInvalidDecisions
-		}
-		for _, item := range items {
-			if byID[item.ID] == "" || item.Decision != nil && *item.Decision != byID[item.ID] {
-				return errInvalidDecisions
-			}
-		}
-		now := time.Now().UTC()
-		switch row.Status {
-		case batchContinued, batchCompleted:
-			replay = &DonePayload{}
-			return json.Unmarshal(row.Response, replay)
-		case batchResuming:
-			if row.LeaseUntil != nil && row.LeaseUntil.After(now) {
-				return errBatchBusy
-			}
-		case batchPending:
-		default:
-			return errBatchClosed
-		}
-		if !row.ExpiresAt.After(now) {
-			return errBatchClosed
-		}
-		if len(row.State) > maxBatchStateBytes {
-			return errBatchClosed
-		}
-		if err := json.Unmarshal(row.State, &state); err != nil {
-			return fmt.Errorf("read agent state: %w", err)
-		}
-		if state.Version != 1 {
-			return errors.New("unsupported agent state version")
-		}
-		byOrdinal := make(map[int]approval.Request, len(items))
-		for _, item := range items {
-			if item.CallOrdinal == nil || item.ToolCallID == nil || row.Status != batchPending && item.Decision == nil {
-				return errors.New("approval record is incomplete")
-			}
-			byOrdinal[*item.CallOrdinal] = item
-			if row.Status == batchPending {
-				if err := approvals.SetBatchDecision(ctx, owner, row.ConversationID, row.ID, item.ID, byID[item.ID]); err != nil {
-					return err
-				}
-			}
-		}
-		matched := 0
-		for index := range state.Steps {
-			step := &state.Steps[index]
-			if item, ok := byOrdinal[step.Ordinal]; ok {
-				if step.Proposal == nil || *item.ToolCallID != step.Call.ID || item.ToolName != step.Call.Name ||
-					(index < state.Cursor) != (item.Status != approval.StatusPending) {
-					return errors.New("approval does not match checkpoint step")
-				}
-				step.ApprovalID, step.Decision = item.ID, byID[item.ID]
-				matched++
-			} else if step.ApprovalID != 0 || step.Decision != "" {
-				return errors.New("checkpoint contains a decision from another batch")
-			}
-		}
-		if row.Status == batchPending && matched != len(items) {
-			return errors.New("checkpoint does not cover pending batch")
-		}
-		row.Generation++
-		row.Status = batchResuming
-		serialized, err := encodeBatchState(&state)
-		if err != nil {
-			return err
-		}
-		return requireOwned(batchQuery(tx, owner, row.ConversationID, row.ID).Updates(map[string]any{
-			"status": row.Status, "generation": row.Generation, "lease_until": now.Add(batchLease), "state": RawJSON(serialized),
-		}))
-	})
-	return &row, &state, replay, err
-}
-
-func (repo *batchRepository) journal(meta agent.RunMeta, claimed *approvalBatch) agent.Journal {
-	if repo == nil {
-		return agent.Journal{}
-	}
-	journal := agent.Journal{Commit: func(ctx context.Context, state *agent.State, step agent.Step, execute func(context.Context) (agent.ToolResult, error)) error {
-		return approvalTx(ctx, repo.db, func(ctx context.Context, tx *gorm.DB) error {
-			generation := 0
-			if claimed != nil {
-				generation = claimed.Generation
-				if err := requireOwned(claimed.owned(tx).Update("lease_until", time.Now().UTC().Add(batchLease))); err != nil {
-					return err
-				}
-			}
-			if step.ApprovalID != 0 && claimed == nil {
-				return errors.New("tool has no claimed approval batch")
-			}
-			result, err := execute(todo.WithWriteTransaction(ctx, tx))
-			if err != nil {
-				return err
-			}
-			if err := auditStep(ctx, tx, meta, generation, step, "execute", result); err != nil {
-				return err
-			}
-			if claimed == nil {
-				return nil
-			}
-			if step.ApprovalID != 0 {
-				status := approval.StatusCompleted
-				switch result.Outcome {
-				case "rejected":
-					status = approval.StatusRejected
-				case "failed":
-					status = approval.StatusFailed
-				}
-				if err := repo.approvals.InTransaction(tx).FinishBatchItem(ctx, meta.OwnerID, meta.ConversationID, claimed.ID,
-					step.ApprovalID, step.Decision, status, result.Outcome); err != nil {
-					return err
-				}
-			}
-			return saveBatchState(tx, claimed, state)
-		})
-	}}
-	if claimed != nil {
-		journal.Save = func(ctx context.Context, state *agent.State) error {
-			return approvalTx(ctx, repo.db, func(_ context.Context, tx *gorm.DB) error {
-				return saveBatchState(tx, claimed, state)
-			})
-		}
-	}
-	return journal
-}
-
-func saveBatchState(tx *gorm.DB, row *approvalBatch, state *agent.State) error {
-	encoded, err := encodeBatchState(state)
-	if err != nil {
-		return err
-	}
-	return requireOwned(row.owned(tx).Updates(map[string]any{
-		"state": RawJSON(encoded), "partial_answer": state.Answer, "lease_until": time.Now().UTC().Add(batchLease),
-	}))
-}
-
 func encodeBatchState(state *agent.State) ([]byte, error) {
 	encoded, err := json.Marshal(state)
 	if len(encoded) > maxBatchStateBytes {
@@ -401,16 +221,4 @@ func (repo *batchRepository) close(ctx context.Context, tx *gorm.DB, row *approv
 	return requireOwned(batchQuery(tx, row.OwnerID, row.ConversationID, row.ID).Updates(map[string]any{
 		"status": status, "state": nil, "response": response, "lease_until": nil, "partial_answer": "",
 	}))
-}
-
-func auditStep(ctx context.Context, tx *gorm.DB, meta agent.RunMeta, generation int, step agent.Step, phase string, result agent.ToolResult) error {
-	var conversationID *int64
-	if meta.ConversationID > 0 {
-		conversationID = &meta.ConversationID
-	}
-	return tx.Table("tool_audits").Create(map[string]any{
-		"owner_id": meta.OwnerID, "conversation_id": conversationID, "checkpoint_id": meta.CheckpointID,
-		"call_ordinal": step.Ordinal, "generation": generation, "tool_name": truncateRunes(step.Call.Name, 80), "phase": phase,
-		"outcome": result.Outcome, "latency_ms": result.LatencyMS, "result_count": 0, "request_id": middleware.RequestIDFromContext(ctx),
-	}).Error
 }

@@ -1,15 +1,9 @@
-// 本文件是知识模块的 HTTP 入口：绑定参数、把哨兵错误翻译成统一错误码。
-//
-// 它不做任何业务判断——"文件不能为空""内容要 UTF-8"都在 service 里，
-// 这样同样的规则在搬进消费端时不需要重写一份。
 package knowledge
 
 import (
 	"errors"
-	"io"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -22,84 +16,16 @@ type Handler struct {
 	svc *Service
 }
 
-// NewHandler 创建 handler。依赖由 cmd/server 装配，router 只负责挂路由。
+// NewHandler 创建文档 HTTP handler。
 func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// documentView 是文档对外的 JSON 形状。
-//
-// 单独定义而不是直接序列化 model：数据库列会随阶段增加（collection、tags、
-// error_*），把模型直接暴露给前端等于让表结构变成接口契约，加一列就可能
-// 影响前端类型。视图层只挑本次要用的字段。
-type documentView struct {
-	ID          int64    `json:"id"`
-	Title       string   `json:"title"`
-	SourceType  string   `json:"source_type"`
-	MIME        string   `json:"mime"`
-	SizeBytes   int64    `json:"size_bytes"`
-	ContentHash string   `json:"content_hash"`
-	Collection  string   `json:"collection"`
-	Tags        []string `json:"tags"`
-	Status      string   `json:"status"`
-	ChunkCount  int      `json:"chunk_count"`
-	// 处理最终失败时才有值。omitempty 让成功响应保持干净，
-	// 前端也能用"有没有这个字段"直接判断要不要显示失败原因。
-	ErrorCode    string `json:"error_code,omitempty"`
-	ErrorMessage string `json:"error_message,omitempty"`
-	// Embedding 是向量化状态。嵌套一层而不是平铺 embed_*：
-	// 平铺后和上面那两个 error_* 撞语义，读的人分不清哪次失败是哪一步。
-	Embedding embeddingView `json:"embedding"`
-	CreatedAt time.Time     `json:"created_at"`
-	UpdatedAt time.Time     `json:"updated_at"`
-}
-
-// embeddingView 是"这份文档的向量化到哪一步了"的对外形状。
-//
-// status 取值：pending（待做）/ running（进行中）/ done（已完成）/
-// failed（失败，看 error_code）/ skipped（未配置模型，跳过）。
-type embeddingView struct {
-	Status     string `json:"status"`
-	Model      string `json:"model"`
-	Dimensions int    `json:"dimensions"`
-	// Chunks 是已经有向量的分块数，done 时应等于 chunk_count。
-	Chunks       int        `json:"chunks"`
-	EmbeddedAt   *time.Time `json:"embedded_at"`
-	ErrorCode    string     `json:"error_code,omitempty"`
-	ErrorMessage string     `json:"error_message,omitempty"`
-}
-
-// acceptedDocumentView 是"已受理、结果稍后产生"这类响应的公共形状。
-//
-// 导入与重索引都会返回它：两者都只是把活排进队列，响应里能给的只有
-// 当前文档快照与消息编号。抽象出来是为了让两个接口的响应形状不至于漂移。
-type acceptedDocumentView struct {
-	documentView
-	// MessageID 是本次受理写入 outbox 的消息编号（uuid）。
-	//
-	// 不再返回自增的任务 id：任务 id 是内部实现，消息编号才是
-	// "这条事件"的稳定标识——跨进程唯一、消费端用它去重、日志里能直接对上。
-	MessageID string `json:"message_id"`
-}
-
-// importedDocumentView 是导入接口的响应：受理视图 + 本次是否命中既有记录。
-//
-// 分两层内嵌而不是继续往 documentView 加字段：existed 只对"导入"这一个动作
-// 有意义，message_id 只对"受理"有意义，挂在详情/列表上会让人误以为它们是文档属性。
-// 内嵌结构体的字段在 JSON 里被提升到同一层，响应形状仍是扁平的。
-type importedDocumentView struct {
-	acceptedDocumentView
-	Existed bool `json:"existed"`
-}
-
-type chunkView struct {
-	ID          int64  `json:"id"`
-	Seq         int    `json:"seq"`
-	Content     string `json:"content"`
-	Heading     string `json:"heading,omitempty"`
-	StartOffset int    `json:"start_offset"`
-	EndOffset   int    `json:"end_offset"`
-	TokenCount  int    `json:"token_count"`
+// updateDocumentRequest 用 nil 表示未更新字段。
+type updateDocumentRequest struct {
+	Title      *string   `json:"title"`
+	Collection *string   `json:"collection"`
+	Tags       *[]string `json:"tags"`
 }
 
 type documentListView struct {
@@ -109,12 +35,6 @@ type documentListView struct {
 	Offset int            `json:"offset"`
 }
 
-// deletedView 只回一个 id。删掉的东西没法再回详情，
-// 回 id 是为了让调用方确认"删的确实是这一条"，而不是靠状态码猜。
-type deletedView struct {
-	ID int64 `json:"id"`
-}
-
 type chunkListView struct {
 	Items  []chunkView `json:"items"`
 	Total  int64       `json:"total"`
@@ -122,83 +42,8 @@ type chunkListView struct {
 	Offset int         `json:"offset"`
 }
 
-type createNoteRequest struct {
-	Title      string   `json:"title"`
-	Content    string   `json:"content"`
-	Collection string   `json:"collection"`
-	Tags       []string `json:"tags"`
-}
-
-// updateDocumentRequest 是 PATCH 的入参。
-//
-// 三个字段都是指针：JSON 里没出现的键留 nil（不改），出现但为空串/空数组
-// 表示"清空"。用值类型就没法表达"没传 tags"，只能靠额外的字段名列表。
-type updateDocumentRequest struct {
-	Title      *string   `json:"title"`
-	Collection *string   `json:"collection"`
-	Tags       *[]string `json:"tags"`
-}
-
-// CreateFile 处理 multipart 上传：POST /documents，字段名 file。
-func (h *Handler) CreateFile(c *gin.Context) {
-	p, ok := principal(c)
-	if !ok {
-		return
-	}
-	fileHeader, err := c.FormFile("file")
-	if err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage(
-			"请选择要上传的文件"))
-		return
-	}
-	f, err := fileHeader.Open()
-	if err != nil {
-		httpx.Fail(c, httpx.ErrInternal.Wrap(err))
-		return
-	}
-	// defer 写在 Open 之后立刻执行：中间任何一条 return 都会关掉它，
-	// 否则句柄会一直占着临时文件，Windows 下甚至删不掉。
-	defer func() { _ = f.Close() }()
-
-	res, err := h.svc.StartFileImport(c.Request.Context(), p.UserID, FileInput{
-		Filename:   fileHeader.Filename,
-		Content:    f,
-		Collection: c.PostForm("collection"),
-		// 表单里的标签是逗号分隔的一串（`tags=工作,Go`）：
-		// multipart 没有数组语义，前端传多值字段反而要自己拼 index。
-		Tags: splitCSV(c.PostForm("tags")),
-	})
-	if err != nil {
-		httpx.Fail(c, mapError(err))
-		return
-	}
-	respondImported(c, res)
-}
-
-// CreateNote 处理笔记导入：POST /documents/note。
-func (h *Handler) CreateNote(c *gin.Context) {
-	p, ok := principal(c)
-	if !ok {
-		return
-	}
-	var req createNoteRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage(
-			"笔记格式不正确，请填写标题和内容后重试"))
-		return
-	}
-
-	res, err := h.svc.StartNoteImport(c.Request.Context(), p.UserID, NoteInput{
-		Title:      req.Title,
-		Content:    req.Content,
-		Collection: req.Collection,
-		Tags:       req.Tags,
-	})
-	if err != nil {
-		httpx.Fail(c, mapError(err))
-		return
-	}
-	respondImported(c, res)
+type deletedView struct {
+	ID int64 `json:"id"`
 }
 
 // List 返回分页后的文档列表：GET /documents?limit=&offset=&collection=&tag=&status=。
@@ -279,9 +124,7 @@ func (h *Handler) Get(c *gin.Context) {
 	httpx.OK(c, newDocumentView(doc))
 }
 
-// ListChunks 返回分块列表：GET /documents/:id/chunks?limit=&offset=。
-//
-// 分块会按 seq 升序返回；前端用它做"引用跳转"和调试预览。
+// ListChunks 返回按序号排列的分块列表。
 func (h *Handler) ListChunks(c *gin.Context) {
 	p, ok := principal(c)
 	if !ok {
@@ -311,10 +154,7 @@ func (h *Handler) ListChunks(c *gin.Context) {
 	httpx.OK(c, chunkListView{Items: items, Total: total, Limit: limit, Offset: offset})
 }
 
-// Delete 删除文档：DELETE /documents/:id。
-//
-// 用 200 + {"id":n} 而不是 204：本项目所有响应都走统一信封，
-// 204 按规范不能带 body，会让客户端多写一条"这个接口没有信封"的例外。
+// Delete 删除指定文档并返回已删除的 ID。
 func (h *Handler) Delete(c *gin.Context) {
 	p, ok := principal(c)
 	if !ok {
@@ -332,214 +172,7 @@ func (h *Handler) Delete(c *gin.Context) {
 	httpx.OK(c, deletedView{ID: id})
 }
 
-// Reindex 重新切分文档：POST /documents/:id/reindex。
-func (h *Handler) Reindex(c *gin.Context) {
-	p, ok := principal(c)
-	if !ok {
-		return
-	}
-	id, err := parseID(c.Param("id"))
-	if err != nil {
-		httpx.Fail(c, err)
-		return
-	}
-	res, err := h.svc.StartReindex(c.Request.Context(), p.UserID, id)
-	if err != nil {
-		httpx.Fail(c, mapError(err))
-		return
-	}
-	httpx.Accepted(c, acceptedDocumentView{
-		documentView: newDocumentView(res.Document),
-		MessageID:    res.MessageID,
-	})
-}
-
-// Embed 重建某个文档的向量（不重新切分）：POST /documents/:id/embed。
-//
-// 与 /reindex 的分工：reindex 换分块（偏移与 id 全变），embed 只重算向量。
-// 换模型、补配置、修一次向量化失败都该走这个接口。
-func (h *Handler) Embed(c *gin.Context) {
-	p, ok := principal(c)
-	if !ok {
-		return
-	}
-	id, err := parseID(c.Param("id"))
-	if err != nil {
-		httpx.Fail(c, err)
-		return
-	}
-	res, err := h.svc.StartEmbed(c.Request.Context(), p.UserID, id)
-	if err != nil {
-		httpx.Fail(c, mapError(err))
-		return
-	}
-	httpx.Accepted(c, acceptedDocumentView{
-		documentView: newDocumentView(res.Document),
-		MessageID:    res.MessageID,
-	})
-}
-
-// backfillRequest 是批量回填的入参。空 body 合法（用默认条数）。
-type backfillRequest struct {
-	Limit int `json:"limit"`
-}
-
-// backfillView 回报"这次排了多少、跳过多少、还剩多少"。
-//
-// 三项都必要：只回报 enqueued，用户没法判断要不要再点一次；
-// 不回报 skipped，重复点击会看到"排了 0 条"却不知道是因为已经排着了。
-type backfillView struct {
-	Enqueued  int   `json:"enqueued"`
-	Skipped   int   `json:"skipped"`
-	Remaining int64 `json:"remaining"`
-}
-
-// EmbedBackfill 把所有"已就绪但没按当前模型向量化"的文档批量排进队列：
-// POST /documents/embeddings/backfill。
-func (h *Handler) EmbedBackfill(c *gin.Context) {
-	p, ok := principal(c)
-	if !ok {
-		return
-	}
-	var req backfillRequest
-	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
-		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage(
-			"批量向量化参数格式不正确，请检查处理数量后重试"))
-		return
-	}
-	res, err := h.svc.StartEmbedBackfill(c.Request.Context(), p.UserID, req.Limit)
-	if err != nil {
-		httpx.Fail(c, mapError(err))
-		return
-	}
-	httpx.OK(c, backfillView{
-		Enqueued:  res.Enqueued,
-		Skipped:   res.Skipped,
-		Remaining: res.Remaining,
-	})
-}
-
-// Cancel 请求取消进行中的处理：POST /documents/:id/cancel。
-//
-// 返回 200 + 文档当前状态，而不是 202：取消这个动作本身已经生效
-// （排队中的任务立刻转 cancelled，运行中的已转 cancelling），
-// 用户要的是"现在什么状态"，不是"稍后给你个任务号"。
-func (h *Handler) Cancel(c *gin.Context) {
-	p, ok := principal(c)
-	if !ok {
-		return
-	}
-	id, err := parseID(c.Param("id"))
-	if err != nil {
-		httpx.Fail(c, err)
-		return
-	}
-	doc, err := h.svc.CancelProcessing(c.Request.Context(), p.UserID, id)
-	if err != nil {
-		httpx.Fail(c, mapError(err))
-		return
-	}
-	httpx.OK(c, newDocumentView(doc))
-}
-
-// respondImported 按"是否新建"选择状态码。
-//
-// 202 表示"已受理、任务排队中"：文档此时是 pending，分块要等 worker 跑完。
-// 200 表示命中既有文档（幂等命中）：没有新建任务，也没有任何处理在进行。
-//
-// 为什么不再用 201：201 的语义是"资源创建完成"，而异步导入只完成了
-// "记录与任务落库"这一步。用 201 会让调用方以为可以立刻读分块。
-// 区分 200/202 仍然有意义——只凭状态码就知道"要不要等"。
-func respondImported(c *gin.Context, res *ImportResult) {
-	view := importedDocumentView{
-		acceptedDocumentView: acceptedDocumentView{
-			documentView: newDocumentView(res.Document),
-			MessageID:    res.MessageID,
-		},
-		Existed: res.Existed,
-	}
-	if res.Existed {
-		httpx.OK(c, view)
-		return
-	}
-	httpx.Accepted(c, view)
-}
-
-func newDocumentView(doc *Document) documentView {
-	tags := []string(doc.Tags)
-	if tags == nil {
-		// 空切片而不是 null：前端少写一次 `tags ?? []`，
-		// 也让"没有标签"在 JSON 里只有一种形状。
-		tags = []string{}
-	}
-	view := documentView{
-		ID:          doc.ID,
-		Title:       doc.Title,
-		SourceType:  doc.SourceType,
-		MIME:        doc.MIME,
-		SizeBytes:   doc.SizeBytes,
-		ContentHash: doc.ContentHash,
-		Tags:        tags,
-		Status:      doc.Status,
-		ChunkCount:  doc.ChunkCount,
-		Embedding:   newEmbeddingView(doc),
-		CreatedAt:   doc.CreatedAt,
-		UpdatedAt:   doc.UpdatedAt,
-	}
-	if doc.Collection != nil {
-		view.Collection = *doc.Collection
-	}
-	// 失败原因只在有值时出现：成功响应里带 "error_code": "" 会让人怀疑是不是出过错。
-	if doc.ErrorCode != nil {
-		view.ErrorCode = *doc.ErrorCode
-	}
-	if doc.ErrorMessage != nil {
-		view.ErrorMessage = *doc.ErrorMessage
-	}
-	return view
-}
-
-func newEmbeddingView(doc *Document) embeddingView {
-	view := embeddingView{
-		Status:     doc.EmbedStatus,
-		Chunks:     doc.EmbeddedChunks,
-		EmbeddedAt: doc.EmbeddedAt,
-	}
-	if doc.EmbedModel != nil {
-		view.Model = *doc.EmbedModel
-	}
-	if doc.EmbedDimensions != nil {
-		view.Dimensions = *doc.EmbedDimensions
-	}
-	if doc.EmbedErrorCode != nil {
-		view.ErrorCode = *doc.EmbedErrorCode
-	}
-	if doc.EmbedErrorMessage != nil {
-		view.ErrorMessage = *doc.EmbedErrorMessage
-	}
-	return view
-}
-
-func newChunkView(c *Chunk) chunkView {
-	view := chunkView{
-		ID:          c.ID,
-		Seq:         c.Seq,
-		Content:     c.Content,
-		StartOffset: c.StartOffset,
-		EndOffset:   c.EndOffset,
-		TokenCount:  c.TokenCount,
-	}
-	if c.Heading != nil {
-		view.Heading = *c.Heading
-	}
-	return view
-}
-
-// principal 取当前登录用户。
-//
-// 中间件保证它一定存在，取不到说明这条路由没挂鉴权（装配错误）。
-// 直接 401 而不是带着零值继续查："owner_id = 0" 查不到任何数据，
-// 那会让装配错误表现为"数据凭空消失"，更难查。
+// principal 在缺少鉴权上下文时返回 401。
 func principal(c *gin.Context) (auth.Principal, bool) {
 	p, ok := auth.PrincipalFrom(c)
 	if !ok {
@@ -549,8 +182,6 @@ func principal(c *gin.Context) (auth.Principal, bool) {
 	return p, true
 }
 
-// parseID 只接受正整数。strconv 的错误信息是英文且带实现细节，
-// 这里统一换成面向调用方的说法。
 func parseID(raw string) (int64, error) {
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 {
@@ -587,8 +218,7 @@ func parseIntQuery(c *gin.Context, key string) (int, error) {
 	return v, nil
 }
 
-// parseFilter 解析列表筛选条件。空参数一律当作"不过滤"，
-// 而不是"筛出空串的那一类"——前端清空下拉框时不会专门删掉这个键。
+// parseFilter 将空查询参数视为未设置筛选条件。
 func parseFilter(c *gin.Context) (DocumentFilter, error) {
 	var filter DocumentFilter
 	if v := strings.TrimSpace(c.Query("collection")); v != "" {
@@ -608,9 +238,6 @@ func parseFilter(c *gin.Context) (DocumentFilter, error) {
 }
 
 // isKnownStatus 与 documents.status 的 CHECK 约束保持一致。
-//
-// 在 handler 拦一道而不是全靠数据库：非法状态会让查询返回空列表，
-// 用户看到的是"筛选后什么都没有"，而不是"你传错了参数"。
 func isKnownStatus(status string) bool {
 	switch status {
 	case StatusPending, StatusParsing, StatusIndexing, StatusReady, StatusFailed, StatusCancelling:
@@ -620,19 +247,7 @@ func isKnownStatus(status string) bool {
 	}
 }
 
-// splitCSV 把 `tags=a, b` 拆成 []string。空项交给 service 的 normalizeTags 丢弃，
-// 这里不做过滤：拆分与校验是两件事，混在一起以后不好单独测。
-func splitCSV(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
-	return strings.Split(raw, ",")
-}
-
-// mapError 把模块哨兵错误翻译成对外错误码。
-//
-// 默认分支原样返回：不是本模块认识的错误，说明是数据库/IO 故障，
-// 交给 httpx.Fail 兜底成 500，原始原因只进日志不进响应。
+// mapError 将业务错误转换为 HTTP 错误，其余错误交给 httpx.Fail。
 func mapError(err error) error {
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -643,30 +258,24 @@ func mapError(err error) error {
 		return httpx.ErrConflict.WithMessage(
 			"文档原文已丢失，无法重新索引。请重新导入原始文件")
 	case errors.Is(err, ErrStorageUnavailable):
-		// 外部依赖暂时不可用：503 让调用方知道"过一会儿再试"，而不是当成代码 bug。
 		return httpx.ErrServiceUnavailable.WithMessage("暂时无法访问文档存储，请稍后重试").Wrap(err)
 	case errors.Is(err, ErrNoProcessing):
-		// 没有处理可取消不是参数错误：文档存在，只是当前没在跑。
 		return httpx.ErrConflict.WithMessage("此文档没有正在处理的任务，无需取消")
 	case errors.Is(err, ErrReindexRunning):
-		// 不是"参数错"，是"同一动作已经在进行中"——409 比 400 更准确。
 		return httpx.ErrConflict.WithMessage("此文档正在重新索引，请等待当前任务完成")
 	case errors.Is(err, ErrEmbedRunning):
 		return httpx.ErrConflict.WithMessage("此文档正在生成向量，请等待当前任务完成")
 	case errors.Is(err, ErrNotReady):
-		// 文档还在 pending/indexing：现在没有分块可以向量化，等它处理完。
 		return httpx.ErrConflict.WithMessage("文档还未处理完成，请等待就绪后再生成向量")
 	case errors.Is(err, ErrNoChunks):
 		return httpx.ErrConflict.WithMessage("文档没有可生成向量的内容，请检查原文后重新索引")
 	case errors.Is(err, ErrEmbeddingNotConfigured):
-		// 能力缺失而不是请求错：503 让前端据此引导用户去配置，而不是报"参数非法"。
 		return httpx.ErrModelNotConfigured.WithMessage(
 			"尚未配置向量模型，请在 .env 中补齐 EMBEDDING_API_BASE、EMBEDDING_API_KEY 和 EMBEDDING_MODEL 后重启服务")
 	case errors.Is(err, ErrEmbeddingAuth),
 		errors.Is(err, ErrEmbeddingBadRequest),
 		errors.Is(err, ErrEmbeddingDimensionMismatch),
 		errors.Is(err, ErrEmbeddingUnavailable):
-		// 外部模型服务的失败：502，具体原因在 message 里（不含密钥）。
 		return httpx.ErrUpstreamFailed.WithMessage("%s", err.Error())
 	case errors.Is(err, ErrUnsupportedType):
 		return httpx.ErrUnsupportedMediaType.WithMessage(

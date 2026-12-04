@@ -33,8 +33,8 @@ const memorySearchDefaultHits = 6
 var errInvalidMemoryQuery = errors.New("invalid memory search parameters")
 
 type memorySearchInput struct {
-	Query string `json:"query,omitempty" jsonschema:"description=默认检索当前用户问题；仅在需消解代词或指明话题时补充简短关键词。审批恢复没有原问题时传检索词"`
-	Limit int    `json:"limit,omitempty" jsonschema:"description=默认返回最多 6 条；仅在涉及多个主题时扩大，最高 10 条"`
+	Query string `json:"query,omitempty"`
+	Limit int    `json:"limit,omitempty"`
 }
 
 const memoryToolInstruction = `

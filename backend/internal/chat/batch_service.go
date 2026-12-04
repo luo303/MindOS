@@ -16,6 +16,12 @@ import (
 	"github.com/luo303/mindos/backend/internal/middleware"
 )
 
+// BatchDecision 是用户对一条提案的决定，不携带工具参数或执行结果。
+type BatchDecision struct {
+	ApprovalID int64  `json:"approval_id" binding:"required,gt=0"`
+	Decision   string `json:"decision" binding:"required,oneof=approve reject"`
+}
+
 // DecideApprovalBatch 认领已经校验的整批决定，继续同一条问答运行。
 func (s *Service) DecideApprovalBatch(ctx context.Context, owner, batchID int64, decisions []BatchDecision, emit Emitter) error {
 	if s.batches == nil {
@@ -126,13 +132,7 @@ func (s *Service) finishBatch(ctx context.Context, row *approvalBatch, state *ag
 		return err
 	}
 	if runErr != nil {
-		if detailed, ok := emit.(interface {
-			ErrorDetail(string, string, string, bool) error
-		}); ok {
-			_ = detailed.ErrorDetail(*code, *message, errorDetail(runErr), retryable)
-		} else {
-			_ = emit.Error(*code, *message, retryable)
-		}
+		emitRunError(emit, *code, *message, errorDetail(runErr), retryable)
 	} else {
 		postCtx, cancel := context.WithTimeout(persistCtx, 5*time.Second)
 		defer cancel()
@@ -148,4 +148,12 @@ func (s *Service) finishBatch(ctx context.Context, row *approvalBatch, state *ag
 		}
 	}
 	return emit.Done(done)
+}
+
+// ListApprovals 返回当前用户的待审批动作；可按会话过滤。
+func (s *Service) ListApprovals(ctx context.Context, ownerID, conversationID int64, status string) ([]approval.Request, error) {
+	if s.approvals == nil {
+		return nil, nil
+	}
+	return s.approvals.ListByConversation(ctx, ownerID, conversationID, status)
 }

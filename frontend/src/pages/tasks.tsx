@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Pencil, Plus, Trash2 } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useState } from 'react'
 
 import {
@@ -18,45 +18,20 @@ import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { PageHeader } from '@/components/page-header'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Drawer } from '@/components/ui/drawer'
 import { Select } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { TodoEditor } from './tasks/todo-editor'
-
-const statusOptions: Array<{ value: string; label: string }> = [
-  { value: '', label: '全部' },
-  { value: 'open', label: '待办' },
-  { value: 'in_progress', label: '进行中' },
-  { value: 'done', label: '已完成' },
-  { value: 'cancelled', label: '已取消' },
-]
-
-const priorityLabels: Record<number, string> = { 1: '高', 2: '中', 3: '低' }
-const statusLabels: Record<TodoStatus, string> = {
-  open: '待办',
-  in_progress: '进行中',
-  done: '已完成',
-  cancelled: '已取消',
-}
+import { statusOptions } from './tasks/todo-format'
+import { TodoList } from './tasks/todo-list'
 
 type TodoDialog =
   | { kind: 'create' }
   | { kind: 'edit'; todo: Todo }
   | { kind: 'delete'; todo: Todo }
   | { kind: 'batch-delete'; ids: number[] }
-
-function formatDue(iso: string): string {
-  return new Date(iso).toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
 
 export function TasksPage() {
   const queryClient = useQueryClient()
@@ -90,7 +65,7 @@ export function TasksPage() {
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (id: number) => deleteTodo(id),
+    mutationFn: deleteTodo,
     onSuccess: (_result, id) => {
       setDialog(null)
       setSelected((prev) => {
@@ -103,7 +78,7 @@ export function TasksPage() {
   })
 
   const batchDeleteMutation = useMutation({
-    mutationFn: (ids: number[]) => deleteTodos(ids),
+    mutationFn: deleteTodos,
     onSuccess: () => {
       setDialog(null)
       setSelected(new Set())
@@ -143,9 +118,8 @@ export function TasksPage() {
 
   const items = listQuery.data ?? []
   const selectedIDs = items.filter((todo) => selected.has(todo.id)).map((todo) => todo.id)
-  const allSelected = items.length > 0 && selectedIDs.length === items.length
 
-  function toggleSelected(id: number) {
+  function handleToggleSelected(id: number) {
     setSelected((prev) => {
       const next = new Set(prev)
       if (next.has(id)) {
@@ -157,8 +131,8 @@ export function TasksPage() {
     })
   }
 
-  function toggleAll() {
-    setSelected(allSelected ? new Set() : new Set(items.map((todo) => todo.id)))
+  function handleToggleAll() {
+    setSelected(items.length > 0 && selectedIDs.length === items.length ? new Set() : new Set(items.map((todo) => todo.id)))
   }
 
   return (
@@ -202,101 +176,18 @@ export function TasksPage() {
           <EmptyState title={status ? '没有符合条件的待办' : '还没有待办'} />
         </div>
       ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="text-muted-foreground flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                onChange={toggleAll}
-                aria-label="全选待办"
-                className="accent-primary size-4"
-              />
-              全选
-            </label>
-            {selectedIDs.length > 0 ? (
-              <Button variant="destructive" size="sm" onClick={handleOpenBatchDelete}>
-                <Trash2 aria-hidden="true" />
-                批量删除（{selectedIDs.length}）
-              </Button>
-            ) : null}
-          </div>
-          <ul className="space-y-2">
-            {items.map((todo) => (
-            <li key={todo.id}>
-              <Card className="py-0">
-                <CardContent className="flex flex-wrap items-start gap-3 px-4 py-3 sm:px-5">
-                  <input
-                    type="checkbox"
-                    aria-label={`选择待办：${todo.title}`}
-                    checked={selected.has(todo.id)}
-                    onChange={() => toggleSelected(todo.id)}
-                    className="accent-primary mt-0.5 size-4 shrink-0"
-                  />
-                  <button
-                    type="button"
-                    aria-label={todo.status === 'done' ? '标记为未完成' : '标记为完成'}
-                    className={
-                      todo.status === 'done'
-                        ? 'bg-primary text-primary-foreground mt-0.5 flex size-5 shrink-0 items-center justify-center rounded border'
-                        : 'border-input mt-0.5 flex size-5 shrink-0 items-center justify-center rounded border'
-                    }
-                    onClick={() =>
-                      statusMutation.mutate({
-                        id: todo.id,
-                        next: todo.status === 'done' ? 'open' : 'done',
-                      })
-                    }
-                    disabled={statusMutation.isPending}
-                  >
-                    {todo.status === 'done' ? <Check className="size-3" aria-hidden="true" /> : null}
-                  </button>
-
-                  <div className="min-w-0 flex-1 basis-36 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={
-                          todo.status === 'done'
-                            ? 'text-muted-foreground text-sm line-through'
-                            : 'text-sm font-medium'
-                        }
-                      >
-                        {todo.title}
-                      </span>
-                      <Badge variant="outline">{priorityLabels[todo.priority] ?? '中'}</Badge>
-                      <Badge variant="secondary">{statusLabels[todo.status]}</Badge>
-                      {todo.source === 'ai' ? <Badge>AI 创建</Badge> : null}
-                    </div>
-                    {todo.description ? (
-                      <p className="text-muted-foreground text-xs whitespace-pre-wrap">{todo.description}</p>
-                    ) : null}
-                    {todo.due_at ? <p className="text-muted-foreground text-xs">截止：{formatDue(todo.due_at)}</p> : null}
-                  </div>
-
-                  <div className="ml-auto flex shrink-0 gap-1">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label="编辑待办"
-                      onClick={() => handleOpenEditor(todo)}
-                    >
-                      <Pencil aria-hidden="true" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label="删除待办"
-                      onClick={() => handleOpenDelete(todo)}
-                    >
-                      <Trash2 aria-hidden="true" />
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            </li>
-            ))}
-          </ul>
-        </>
+        <TodoList
+          items={items}
+          selected={selected}
+          selectedCount={selectedIDs.length}
+          changingStatus={statusMutation.isPending}
+          onToggleAll={handleToggleAll}
+          onToggle={handleToggleSelected}
+          onBatchDelete={handleOpenBatchDelete}
+          onStatusChange={(id, next) => statusMutation.mutate({ id, next })}
+          onEdit={handleOpenEditor}
+          onDelete={handleOpenDelete}
+        />
       )}
 
       <Drawer open={isEditorOpen} title={editingTodo ? '编辑待办' : '新建待办'} onClose={handleCloseDialog}>

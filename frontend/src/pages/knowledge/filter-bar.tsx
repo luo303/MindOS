@@ -6,17 +6,41 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 
-import { statusOptions } from './format'
+import { emptyFilters, statusOptions } from './format'
 
-const emptyFilters: DocumentFilters = { collection: '', tag: '', status: '' }
+export function DocumentFilterDialog({
+  filters,
+  onChange,
+  onClose,
+}: {
+  filters: DocumentFilters
+  onChange: (next: DocumentFilters) => void
+  onClose: () => void
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/35 p-4 pt-[12vh]"
+      role="presentation"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose()
+        }
+      }}
+    >
+      <div role="dialog" aria-modal="true" aria-label="筛选文档" className="bg-background w-full max-w-xl rounded-2xl border p-4 shadow-2xl">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="text-base font-semibold">筛选</h2>
+          <Button variant="ghost" size="icon" aria-label="关闭筛选" onClick={onClose}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+        <FilterBar filters={filters} onChange={onChange} />
+      </div>
+    </div>
+  )
+}
 
-/**
- * 列表筛选栏。
- *
- * 条件是"点筛选才生效"而不是随输入变化：每敲一个字就发一次请求既浪费，
- * 也会让列表在输入过程中反复跳动。输入中只是草稿，提交后才成为查询条件。
- */
-export function FilterBar({
+function FilterBar({
   filters,
   onChange,
 }: {

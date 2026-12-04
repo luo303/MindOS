@@ -1,10 +1,6 @@
 package agent
 
-// Hit 是一条检索命中的分块。
-//
-// 与 knowledge.Hit 字段相同但不共用类型：agent 包是通用能力，
-// 不该被某个模块的模型绑住。转换发生在装配层（cmd/server），
-// 那段代码只有一行循环，换来的是这个包可以脱离数据库测试。
+// Hit 是知识检索适配器返回的一条分块。
 type Hit struct {
 	DocumentID  int64
 	ChunkID     int64
@@ -26,11 +22,6 @@ type Numbered struct {
 }
 
 // Registry 保存本次问答登记过的片段，并负责分配编号。
-//
-// 为什么编号必须由宿主分配而不是让模型自己数：模型看到的编号是我们给的，
-// 它只能引用已存在的号；输出里出现没登记过的号，一律判 ungrounded。
-// 这样"编造引用"在结构上过不了校验，而不是靠 prompt 求它别编。
-//
 // 工具、回调和快照恢复在运行所在的 goroutine 顺序执行，不共享登记表。
 type Registry struct {
 	order   []Numbered
@@ -44,9 +35,7 @@ func NewRegistry() *Registry {
 }
 
 // Register 给一批片段分配编号，返回带编号的视图。
-//
-// 同一个分块再次出现时复用原编号：模型第二次检索命中同一段内容，
-// 给它一个新号只会让答案里出现 [3] 和 [7] 指向同一处，用户点进去发现一样。
+// 同一个分块再次出现时复用原编号。
 func (r *Registry) Register(hits []Hit) []Numbered {
 	out := make([]Numbered, 0, len(hits))
 	for _, hit := range hits {
@@ -79,11 +68,6 @@ func (r *Registry) All() []Numbered {
 	out := make([]Numbered, len(r.order))
 	copy(out, r.order)
 	return out
-}
-
-// Len 返回已登记的片段数。
-func (r *Registry) Len() int {
-	return len(r.order)
 }
 
 func (r *Registry) restore(entries []Numbered, last int) {

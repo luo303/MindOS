@@ -101,8 +101,7 @@
     scrollbar-gutter: stable;
   }
 
-  /* 对话页自己管理滚动：会话列表 + 固定底部输入框，整页不再滚动。 */
-  .workspace-main-chat,
+  /* 固定工作区页面管理各自的滚动区域。 */
   .workspace-main-fixed {
     min-height: 0;
     overflow: hidden;

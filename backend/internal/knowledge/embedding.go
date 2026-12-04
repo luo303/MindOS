@@ -241,8 +241,6 @@ func mapEmbedError(err error) error {
 		return fmt.Errorf("%w: %v", ErrEmbeddingDimensionMismatch, err)
 	case errors.Is(err, platform.ErrEmbeddingRejected):
 		return fmt.Errorf("%w: %v", ErrEmbeddingBadRequest, err)
-	case errors.Is(err, platform.ErrEmbeddingUnavailable):
-		return fmt.Errorf("%w: %v", ErrEmbeddingUnavailable, err)
 	default:
 		return fmt.Errorf("%w: %v", ErrEmbeddingUnavailable, err)
 	}

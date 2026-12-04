@@ -53,7 +53,7 @@ func TestOutboxDoesNotMarkReturnedPublicationSentIntegration(t *testing.T) {
 	}
 	defer channel.Close()
 	queue := "mindos-test-return-" + uuid.NewString()
-	rabbit, err := platform.OpenRabbit(platform.RabbitOptions{URL: broker, Queue: queue}, nil)
+	rabbit, err := platform.OpenRabbit(ctx, platform.RabbitOptions{URL: broker, Queue: queue}, nil)
 	if err != nil {
 		t.Fatal("open isolated RabbitMQ queue failed")
 	}

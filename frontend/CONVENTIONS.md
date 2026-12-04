@@ -70,7 +70,7 @@
 - 复杂条件拆成语义变量：`const isFirstPage = page === 1`。
 - **`&&` 只用于条件渲染**（`{items.length > 0 && <List />}`），不用于执行业务逻辑；业务分支一律 `if`。
 - 不用三元表达式做业务动作，不用三层嵌套三元，不在 JSX 里塞巨型三元块。
-- 魔法数字、状态码、模式值必须是常量或映射表（`PAGE_SIZE`、`CHUNK_PAGE_SIZE`、`statusMeta`）。
+- 魔法数字、状态码、模式值必须是常量或映射表（`PAGE_SIZE`、`POLL_INTERVAL_MS`、`statusMeta`）。
 - 兼容老数据的判断必须写注释说明兼容的是什么。
 - `map` 只用于产出新数组，不产出新数组用 `forEach`；`filter` 回调必须返回 boolean。
 - **不直接修改数组、对象、嵌套配置**，更新时创建新对象（`{ ...doc, status: 'ready' }`）。

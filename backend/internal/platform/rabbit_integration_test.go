@@ -16,7 +16,7 @@ func TestRabbitConfirmedPublishAndRedeliveryIntegration(t *testing.T) {
 		t.Skip("MINDOS_TEST_RABBIT_URL not set")
 	}
 	queue := "mindos-test-confirm-" + uuid.NewString()
-	rabbit, err := OpenRabbit(RabbitOptions{URL: url, Queue: queue, Prefetch: 1}, nil)
+	rabbit, err := OpenRabbit(t.Context(), RabbitOptions{URL: url, Queue: queue, Prefetch: 1}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestRabbitManagerResubscribesAfterTransportLossIntegration(t *testing.T) {
 	}
 	queue := "mindos-test-reconnect-" + uuid.NewString()
 	opts := RabbitOptions{URL: url, Queue: queue, Prefetch: 1}
-	admin, err := OpenRabbit(opts, nil)
+	admin, err := OpenRabbit(t.Context(), opts, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

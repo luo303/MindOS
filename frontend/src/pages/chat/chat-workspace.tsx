@@ -107,7 +107,7 @@ export function ChatWorkspace({
           </Button>
         </div>
 
-        <div className="chat-scroll min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
           {conversationsQuery.isPending ? (
             <div className="space-y-2 p-1">
               <Skeleton className="h-8 w-full" />

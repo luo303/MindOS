@@ -25,24 +25,6 @@ export function Card({ className, interactive = false, children, ...props }: Car
   )
 }
 
-export function CardHeader({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div data-slot="card-header" className={cn('flex flex-col gap-1 px-5', className)} {...props} />
-}
-
-export function CardTitle({ className, ...props }: HTMLAttributes<HTMLHeadingElement>) {
-  return <h3 data-slot="card-title" className={cn('font-semibold leading-none', className)} {...props} />
-}
-
-export function CardDescription({ className, ...props }: HTMLAttributes<HTMLParagraphElement>) {
-  return (
-    <p data-slot="card-description" className={cn('text-muted-foreground text-sm', className)} {...props} />
-  )
-}
-
 export function CardContent({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return <div data-slot="card-content" className={cn('px-5', className)} {...props} />
-}
-
-export function CardFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  return <div data-slot="card-footer" className={cn('flex items-center px-5', className)} {...props} />
 }

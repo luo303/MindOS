@@ -8,12 +8,9 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-/**
- * 导航项也供工作台入口和未接入页复用，避免同一入口有多套名称。
- */
 export type ModuleKey = 'dashboard' | 'chat' | 'knowledge' | 'memory' | 'tasks' | 'settings'
 
-export type ModuleDef = {
+type ModuleDef = {
   key: ModuleKey
   path: string
   label: string

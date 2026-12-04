@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 
+	"github.com/luo303/mindos/backend/internal/chatmodel"
 	"github.com/luo303/mindos/backend/internal/todo"
 )
 
@@ -48,4 +49,54 @@ func NewBuilder(retriever Retriever, sqlRunner SQLRunner, todos *todo.Service, l
 		maxResults = 8
 	}
 	return &Builder{retriever: retriever, sqlRunner: sqlRunner, todos: todos, limits: limits, maxResults: min(maxResults, maxToolLimit)}
+}
+
+// Build 装配本次运行允许使用的工具。恢复时会重新应用当前账号策略。
+func (builder *Builder) Build(target *chatmodel.Resolved, meta RunMeta, registry *Registry, question string, onHits func([]Numbered)) Runner {
+	client := newModelClient(FromResolved(target, 0))
+	runner := &Native{stream: client.stream, registry: registry, audits: &auditLog{}, limits: builder.limits}
+	runner.modelIdentity = modelIdentity(target)
+	if builder.visibleChunks != nil {
+		runner.visibleChunks = func(ctx context.Context, ids []int64) ([]int64, error) {
+			return builder.visibleChunks(ctx, meta.OwnerID, ids)
+		}
+	}
+	canWrite := builder.todos != nil && meta.ConversationID > 0 && meta.CheckpointID != ""
+	runner.instruction = lorePrompt(builder.sqlRunner != nil, builder.todos != nil, canWrite)
+	if builder.retriever != nil {
+		runner.tools = append(runner.tools, readTool("search_knowledge", "查文档或笔记正文，返回片段和引用编号 n；空数组仅表示本次未命中。",
+			`{"query":{"type":"string","description":"用原文可能出现的实体名、主题词或标题"},"limit":{"type":"integer","description":"默认 5，最多 10"}}`, []string{"query"},
+			func(ctx context.Context, input searchInput) ([]searchOutput, error) {
+				return searchKnowledge(ctx, input, builder.retriever, meta.OwnerID, registry, builder.maxResults, onHits)
+			}))
+	}
+	if builder.sqlRunner != nil {
+		runner.tools = append(runner.tools, readTool("query_knowledge", sqlToolDescription,
+			`{"sql":{"type":"string","description":"单条只读查询，显式选择允许的列"}}`, []string{"sql"},
+			func(ctx context.Context, input sqlInput) (sqlOutput, error) {
+				return queryKnowledge(ctx, input, builder.sqlRunner, meta.OwnerID, runner.audits)
+			}))
+	}
+	if builder.memory != nil && meta.MemoryEnabled && meta.ConversationID > 0 {
+		runner.visibleMemories = func(ctx context.Context, ids []int64) (map[int64]int, error) {
+			return builder.memory.VisibleMemoryVersions(ctx, meta.OwnerID, ids)
+		}
+		runner.instruction += memoryToolInstruction
+		runner.tools = append(runner.tools, readTool("search_memory", "按需查当前用户确认或自动保存的跨会话记忆，不查原始聊天记录。",
+			`{"query":{"type":"string","description":"默认检索当前用户问题，仅在需要时补充简短关键词"},"limit":{"type":"integer","description":"默认 6，最多 10"}}`, nil,
+			func(ctx context.Context, input memorySearchInput) ([]MemoryHit, error) {
+				return searchMemories(ctx, input, builder.memory, meta.OwnerID, meta.ConversationID, question)
+			}))
+	}
+	if builder.todos != nil {
+		runner.tools = append(runner.tools, readTool("list_todos", "查看当前用户的待办，返回 ID 和进度。有限列表不代表全量。",
+			`{"status":{"type":"string","enum":["open","in_progress","done","cancelled"]},"limit":{"type":"integer","description":"默认 10，最多 20"}}`, nil,
+			func(ctx context.Context, input listTodosInput) ([]todoOutput, error) {
+				return listTodos(ctx, input, builder.todos, meta.OwnerID)
+			}))
+	}
+	if canWrite {
+		runner.tools = append(runner.tools, todoWriteTools(builder.todos, meta.OwnerID)...)
+	}
+	return runner
 }

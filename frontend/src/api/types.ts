@@ -60,7 +60,6 @@ export type SettingsView = {
   agent: { max_steps: number; token_budget: number }
 }
 
-/** 文档状态。Phase 4 同步导入，成功即 ready。 */
 export type DocumentStatus = 'pending' | 'parsing' | 'indexing' | 'ready' | 'failed' | 'cancelling'
 
 /**
@@ -249,10 +248,6 @@ export type AskDonePayload = {
   user_message_id?: number
 }
 
-/**
- * SSE 事件。用可辨识联合而不是 any[]：新增一种事件时，
- * 忘记处理的 switch 分支会让 TS 报错，而不是静默忽略。
- */
 export type AgentStatus = {
   kind: 'tool_started' | 'tool_ended'
   tool: string

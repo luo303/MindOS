@@ -287,7 +287,7 @@ func TestOpenRabbitStopsDuringHandshake(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		link, err := openRabbit(ctx, RabbitOptions{URL: "amqp://" + listener.Addr().String()}, nil)
+		link, err := OpenRabbit(ctx, RabbitOptions{URL: "amqp://" + listener.Addr().String()}, nil)
 		if link != nil {
 			link.abort()
 		}

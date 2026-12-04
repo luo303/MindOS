@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"time"
 )
 
 // Native 执行一个有界模型循环；每次问答或恢复使用独立实例。
@@ -19,13 +17,6 @@ type Native struct {
 	modelIdentity   string
 	visibleChunks   func(context.Context, []int64) ([]int64, error)
 	visibleMemories func(context.Context, []int64) (map[int64]int, error)
-}
-
-type runtimeTool struct {
-	definition ModelTool
-	read       func(context.Context, string) (string, error)
-	propose    func(string) (*Proposal, error)
-	write      func(context.Context, json.RawMessage, int64) (string, error)
 }
 
 // Proposal 是通过静态校验、尚未执行的写请求。
@@ -132,7 +123,7 @@ func (runner *Native) loop(ctx context.Context, state *State, journal Journal, e
 		}
 		if state.Complete {
 			return &Result{Answer: state.Answer, ToolCalls: state.ToolCalls, PromptTokens: state.PromptTokens,
-				CompletionTokens: state.CompletionTokens, Hits: state.Hits, SQLAudits: state.SQLAudits}, nil
+				CompletionTokens: state.CompletionTokens, SQLAudits: state.SQLAudits}, nil
 		}
 		if state.Cursor < len(state.Steps) {
 			step := state.Steps[state.Cursor]
@@ -211,84 +202,6 @@ func (runner *Native) loop(ctx context.Context, state *State, journal Journal, e
 			}
 		}
 	}
-}
-
-func (runner *Native) execute(ctx context.Context, state *State, step Step, tool runtimeTool, journal Journal) error {
-	progress, _ := ctx.Value(progressKey{}).(func(ToolProgress) error)
-	if progress != nil {
-		if err := progress(ToolProgress{Kind: "tool_started", Tool: step.Call.Name, CallID: step.Call.ID}); err != nil {
-			return err
-		}
-	}
-	start := time.Now()
-	result := ToolResult{Outcome: "ok"}
-	if step.Invalid != "" {
-		result.Content, result.Outcome = step.Invalid, "invalid"
-	} else if step.Proposal == nil {
-		if tool.read == nil {
-			result.Content, result.Outcome = "工具已不可用。", "unavailable"
-		} else {
-			content, err := tool.read(ctx, step.Call.Arguments)
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if err != nil {
-				result.Content, result.Outcome = "工具执行失败，请核对参数或依据其他信息回答。", "failed"
-			} else {
-				result.Content = content
-			}
-		}
-	}
-	advance := func(txCtx context.Context) (ToolResult, error) {
-		if step.Proposal != nil {
-			switch step.Decision {
-			case "reject":
-				result.Content, result.Outcome = "用户拒绝了这项操作；没有执行。", "rejected"
-			case "approve":
-				if tool.write == nil || step.Proposal.Version != 1 {
-					return ToolResult{}, errors.New("approved tool definition is unavailable")
-				}
-				content, err := tool.write(txCtx, step.Proposal.Arguments, step.ApprovalID)
-				if err != nil {
-					if !isTodoBusinessError(err) {
-						return ToolResult{}, fmt.Errorf("apply approved tool: %w", err)
-					}
-					result.Content, result.Outcome = "这项操作未完成，待办不存在或参数已不适用。", "failed"
-				} else {
-					result.Content = content
-				}
-			default:
-				return ToolResult{}, errors.New("approved tool has no decision")
-			}
-		}
-		result.LatencyMS = time.Since(start).Milliseconds()
-		state.Messages = append(state.Messages, ModelMessage{Role: "tool", ToolCallID: step.Call.ID, Content: result.Content})
-		state.Cursor++
-		state.Hits = runner.registry.All()
-		state.LastCitation = runner.registry.last
-		if runner.audits != nil {
-			state.SQLAudits = runner.audits.all()
-		}
-		return result, nil
-	}
-	if journal.Commit != nil {
-		if err := journal.Commit(ctx, state, step, advance); err != nil {
-			return err
-		}
-	} else if step.Proposal != nil {
-		return errors.New("approved tool requires a journal transaction")
-	} else if _, err := advance(ctx); err != nil {
-		return err
-	}
-	if progress != nil {
-		return progress(ToolProgress{Kind: "tool_ended", Tool: step.Call.Name, CallID: step.Call.ID})
-	}
-	return nil
-}
-
-func isJSONObject(raw string) bool {
-	var object map[string]json.RawMessage
-	return len(raw) <= 64*1024 && json.Unmarshal([]byte(raw), &object) == nil && object != nil
 }
 
 func estimateMessages(messages []ModelMessage, tools []ModelTool) int64 {

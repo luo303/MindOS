@@ -2,8 +2,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useSearchParams } from 'react-router'
 
-import { approvalKeys, fetchConversationApprovals, streamApprovalBatch, type BatchDecision } from '@/api/approvals'
-import type { AskHandlers } from '@/api/ask'
+import { approvalKeys, fetchConversationApprovals, type BatchDecision } from '@/api/approvals'
 import { authQueryKeys, type AuthUser } from '@/api/auth'
 import { chatModelKeys, fetchChatModels } from '@/api/chat-models'
 import {
@@ -12,17 +11,13 @@ import {
   deleteConversation,
   fetchConversations,
   fetchMessages,
-  sendConversationMessage,
   type Conversation,
 } from '@/api/conversations'
-import { ApiError, describeError } from '@/api/errors'
+import { describeError } from '@/api/errors'
 import { memoryKeys } from '@/api/memory'
 
-import { applyAgentStatus, pauseToolSteps } from './chat/agent-progress'
 import { ChatWorkspace, type ConversationMenu } from './chat/chat-workspace'
 import {
-  applyVerdict,
-  newId,
   readStoredConversationId,
   readStoredModelId,
   rememberConversationId,
@@ -31,22 +26,16 @@ import {
   withLiveTurn,
   withStreamResults,
 } from './chat/conversation-state'
+import { streamApprovalTurn, streamConversationTurn } from './chat/conversation-stream'
+import type { Turn } from './chat/format'
 import {
   clearLive,
   clearApprovalDraft,
   liveControllerOf,
   liveTurnOf,
-  publishLive,
   subscribeLive,
 } from './chat/live'
-import { STOPPED_TEXT, type Turn } from './chat/format'
 
-/**
- * 对话页：多轮会话 + 流式回答。
- *
- * 每轮把"最近 16 条历史 + 当前问题"交给后端；历史、标题、消息落库都由后端负责。
- * 页面只保留当前会话的展示状态，刷新后从 messages 重新还原。
- */
 export function ChatPage() {
   const queryClient = useQueryClient()
   const ownerId = queryClient.getQueryData<AuthUser | null>(authQueryKeys.me)?.id
@@ -59,6 +48,11 @@ export function ChatPage() {
   const models = useMemo(() => modelsQuery.data ?? [], [modelsQuery.data])
 
   const [selectedId, setSelectedId] = useState<number | null>(() => readStoredModelId())
+  const fallbackModel = models.find((model) => model.is_default) ?? models[0]
+  if (fallbackModel && !models.some((model) => model.id === selectedId)) {
+    setSelectedId(fallbackModel.id)
+  }
+
   const [activeId, setActiveId] = useState<number | null>(() => {
     const sourceId = Number(searchParams.get('conversation'))
     return Number.isSafeInteger(sourceId) && sourceId > 0 ? sourceId : readStoredConversationId()
@@ -79,7 +73,7 @@ export function ChatPage() {
   const creatingRef = useRef(false)
   const activeIdRef = useRef(activeId)
   // 用户主动点“新对话”后进入空白草稿，不要被自动选择逻辑选回旧会话。
-  const draftRef = useRef(false)
+  const [isDraft, setIsDraft] = useState(false)
   const deleteMutation = useMutation({
     mutationFn: (conversationId: number) => deleteConversation(conversationId),
     onSuccess: (_result, conversationId) => {
@@ -94,7 +88,7 @@ export function ChatPage() {
       setActiveId((current) => (current === conversationId ? null : current))
       // 删除当前会话后允许自动选下一条；如果删的是别的，不影响当前。
       if (activeId === conversationId) {
-        draftRef.current = false
+        setIsDraft(false)
         rememberConversationId(null)
       }
       setDeleteTarget(null)
@@ -109,6 +103,15 @@ export function ChatPage() {
     enabled: models.length > 0,
     staleTime: 10_000,
   })
+  if (conversationsQuery.isSuccess && models.length > 0) {
+    const list = conversationsQuery.data
+    if (list.length === 0 && activeId !== null) {
+      setActiveId(null)
+    } else if (list.length > 0 && (activeId === null ? !isDraft : !list.some((conv) => conv.id === activeId))) {
+      setActiveId(list[0].id)
+    }
+  }
+
   // 点击任意位置/按 Esc 关闭右键菜单。
   useEffect(() => {
     if (!contextMenu) {
@@ -163,175 +166,32 @@ export function ChatPage() {
       : turn)
     : history
 
-  function finishTurn(conversationId: number, turn: Turn, controller: AbortController) {
-    if (liveControllerOf(conversationId) !== controller) return
-    const currentOwner = queryClient.getQueryData<AuthUser | null>(authQueryKeys.me)?.id
-    if (ownerId !== undefined && currentOwner === ownerId) {
-      queryClient.setQueryData<Turn[]>(conversationKeys.streamResults(conversationId), (previous) =>
-        withLiveTurn(previous ?? [], turn).slice(-25),
-      )
-      void queryClient.invalidateQueries({
-        queryKey: conversationKeys.messages(conversationId),
-        refetchType: 'none',
-      })
-    }
-    clearLive(conversationId, controller)
-  }
-
-  const decide = async (decisions: BatchDecision[]) => {
+  function decide(decisions: BatchDecision[]) {
     const batchId = pendingApproval?.batch_id
-    if (!pendingApproval || !batchId) {
-      return
-    }
+    if (!pendingApproval || !batchId) return
+
     const conversationId = pendingApproval.conversation_id ?? activeId
-    if (conversationId === null) {
-      return
-    }
-    if (liveTurnOf(conversationId)?.phase === 'streaming') return
-    const approvalId = pendingApproval.id
-    const previousPause = liveTurnOf(conversationId)
-    const messageId = pendingApproval.user_message_id ?? undefined
-    const partial = pendingApproval.partial_answer ?? ''
-    const live = liveTurnOf(conversationId)
-    const local = turns.find((turn) => turn.messageId === messageId)
-    const question =
-      live?.question ??
-      local?.question ??
-      messagesQuery.data?.find((message) => message.id === messageId)?.content ??
-      '审批操作'
-    const base = live ?? local
-    let current: Turn = {
-      ...(base ?? {
-        id: 'approval-' + approvalId,
-        messageId,
-        question,
-        hits: [],
-        citations: [],
-      }),
-      messageId,
-      question,
-      answer: partial.startsWith(base?.answer ?? '') ? partial : (base?.answer ?? '') || partial,
-      phase: 'streaming',
-      writing: false,
-      done: undefined,
-      error: undefined,
-    }
-    const controller = new AbortController()
+    if (conversationId === null || liveTurnOf(conversationId)?.phase === 'streaming') return
+
     setDecisionError(null)
-    publishLive(conversationId, current, controller)
-    let awaitingApproval = false
-    let receivedTerminal = false
-
-    const patch = (next: (turn: Turn) => Turn) => {
-      current = next(current)
-      publishLive(conversationId, current, controller)
-    }
-
-    try {
-      const handlers: AskHandlers = {
-          onAgentStatus: (status) => patch((turn) => applyAgentStatus(turn, status)),
-          onRetrieval: (hits) => patch((turn) => {
-            const byNumber = new Map([...turn.hits, ...hits].map((item) => [item.n, item]))
-            return { ...turn, hits: [...byNumber.values()].sort((first, second) => first.n - second.n) }
-          }),
-          onDelta: (text) => patch((turn) => ({ ...turn, writing: true, answer: turn.answer + text })),
-          onVerdict: (status, reason) => patch((turn) => applyVerdict(turn, status, reason)),
-          onCitation: (items) => patch((turn) => ({ ...turn, citations: items })),
-          onDone: (payload) => {
-            receivedTerminal = true
-            awaitingApproval = payload.awaiting_approval === true
-            clearApprovalDraft(batchId)
-            patch((turn) => ({
-              ...(awaitingApproval ? pauseToolSteps(turn) : turn),
-              messageId: payload.user_message_id ?? turn.messageId,
-              done: payload,
-              phase: turn.phase === 'failed' ? 'failed' : 'settled',
-            }))
-            void queryClient.invalidateQueries({
-              queryKey: approvalKeys.conversation(conversationId),
-            })
-            void queryClient.invalidateQueries({ queryKey: conversationKeys.all, exact: true })
-          },
-          onError: (code, message) => {
-            patch((turn) => ({
-              ...turn,
-              phase: 'failed',
-              error: { code, message },
-            }))
-            if (activeIdRef.current === conversationId) {
-              setDecisionError({ conversationId, message })
-            }
-          },
-      }
-      await streamApprovalBatch(batchId, decisions, handlers, controller.signal)
-      if (!receivedTerminal) throw new Error('审批连接已断开，请刷新状态后重试')
-    } catch (error) {
-      const aborted = error instanceof ApiError && error.kind === 'aborted'
-      if (!receivedTerminal) {
-        // 断流后以持久化批次为准，不能先把轮次收成失败或重发一次聊天。
-        if (previousPause?.done?.awaiting_approval) {
-          publishLive(conversationId, previousPause, controller)
-          awaitingApproval = true
-        } else {
-          clearLive(conversationId, controller)
+    void streamApprovalTurn({ queryClient, ownerId, conversationId }, {
+      approval: pendingApproval,
+      batchId,
+      decisions,
+      turns,
+      messages: messagesQuery.data,
+      onError: (message) => {
+        if (activeIdRef.current === conversationId) {
+          setDecisionError({ conversationId, message })
         }
-      }
-      if (!aborted && activeIdRef.current === conversationId) {
-        setDecisionError({ conversationId, message: describeError(error) })
-      }
-    } finally {
-      if (!awaitingApproval) {
-        finishTurn(conversationId, current, controller)
-        void queryClient.invalidateQueries({ queryKey: conversationKeys.messages(conversationId) })
-      }
-      void queryClient.invalidateQueries({ queryKey: approvalKeys.conversation(conversationId) })
-    }
+      },
+    })
   }
-
-  // 选中的模型可能已被删除：回落到默认那条。
-  useEffect(() => {
-    if (models.length === 0) {
-      return
-    }
-    if (selectedId !== null && models.some((model) => model.id === selectedId)) {
-      return
-    }
-    const fallback = models.find((model) => model.is_default) ?? models[0]
-    setSelectedId(fallback.id)
-  }, [models, selectedId])
 
   useEffect(() => {
     activeIdRef.current = activeId
     rememberConversationId(activeId)
   }, [activeId])
-
-  // 优先恢复上次的会话；失效时回落到最近一条。草稿状态不自动选择。
-  useEffect(() => {
-    if (!conversationsQuery.isSuccess || models.length === 0) {
-      return
-    }
-    const list = conversationsQuery.data
-    if (list.length === 0) {
-      if (activeId !== null) {
-        setActiveId(null)
-      }
-      return
-    }
-    if (activeId !== null) {
-      if (!list.some((conv) => conv.id === activeId)) {
-        const fallback = readStoredConversationId()
-        const target = fallback && list.some((conv) => conv.id === fallback) ? fallback : list[0].id
-        setActiveId(target)
-      }
-      return
-    }
-    if (draftRef.current) {
-      return
-    }
-    const stored = readStoredConversationId()
-    const target = stored && list.some((conv) => conv.id === stored) ? stored : list[0].id
-    setActiveId(target)
-  }, [activeId, conversationsQuery.isSuccess, conversationsQuery.data, models.length])
 
   // 审批也可能在任务页/另一个标签页被处理；当 approval 已不再 pending 时，
   // 清掉聊天页里停留的审批前 live turn，避免回来看到过期的“待审批”正文。
@@ -359,18 +219,14 @@ export function ChatPage() {
 
   const chooseModel = (id: number) => {
     setSelectedId(id)
-    try {
-      rememberModelId(id)
-    } catch {
-      // 存不了就算了：这只影响下次打开时记不记得选择。
-    }
+    rememberModelId(id)
   }
 
   const startNewConversation = () => {
     if (generating || activeId === null) {
       return
     }
-    draftRef.current = true
+    setIsDraft(true)
     rememberConversationId(null)
     setActiveId(null)
     setCreateError('')
@@ -389,7 +245,7 @@ export function ChatPage() {
       try {
         const conv = await createConversation()
         conversationId = conv.id
-        draftRef.current = false
+        setIsDraft(false)
         setCreateError('')
         setActiveId(conv.id)
         queryClient.setQueryData<Conversation[]>(conversationKeys.all, (old) =>
@@ -405,84 +261,7 @@ export function ChatPage() {
       setCreating(false)
     }
 
-    const id = newId()
-    const controller = new AbortController()
-    let current: Turn = { id, question, answer: '', phase: 'streaming', hits: [], citations: [] }
-    publishLive(conversationId, current, controller)
-
-    const patch = (next: (turn: Turn) => Turn) => {
-      current = next(current)
-      publishLive(conversationId, current, controller)
-    }
-
-    let awaitingApproval = false
-    try {
-      await sendConversationMessage(
-        conversationId,
-        { question, chatModelId: selectedId ?? undefined },
-        {
-          onAgentStatus: (status) => patch((turn) => applyAgentStatus(turn, status)),
-          onRetrieval: (hits) =>
-            patch((turn) => {
-              const byNumber = new Map(turn.hits.map((item) => [item.n, item]))
-              for (const item of hits) {
-                byNumber.set(item.n, item)
-              }
-              return {
-                ...turn,
-                hits: [...byNumber.values()].sort((a, b) => a.n - b.n),
-              }
-            }),
-          onDelta: (text) => patch((turn) => ({ ...turn, writing: true, answer: turn.answer + text })),
-          onVerdict: (status, reason) => patch((turn) => applyVerdict(turn, status, reason)),
-          onCitation: (items) => patch((turn) => ({ ...turn, citations: items })),
-          onError: (code, message) =>
-            patch((turn) => ({
-              ...turn,
-              phase: 'failed',
-              error: { code, message },
-            })),
-          onDone: (payload) => {
-            patch((turn) => ({
-              ...(payload.awaiting_approval ? pauseToolSteps(turn) : turn),
-              messageId: payload.user_message_id ?? turn.messageId,
-              done: payload,
-              phase: turn.phase === 'streaming' ? 'settled' : turn.phase,
-            }))
-            if (payload.awaiting_approval) {
-              awaitingApproval = true
-              void queryClient.invalidateQueries({
-                queryKey: approvalKeys.conversation(conversationId),
-              })
-            }
-            void queryClient.invalidateQueries({ queryKey: conversationKeys.all, exact: true })
-          },
-        },
-        controller.signal,
-      )
-    } catch (error) {
-      const aborted = error instanceof ApiError && error.kind === 'aborted'
-      patch((turn) => {
-        if (aborted) {
-          return {
-            ...turn,
-            phase: 'settled',
-            answer: turn.answer === '' ? STOPPED_TEXT : turn.answer,
-          }
-        }
-        return {
-          ...turn,
-          phase: 'failed',
-          error: { code: 'client', message: describeError(error) },
-        }
-      })
-    } finally {
-      // 审批暂停不是流结束：保留 live turn，切页/刷新到审批阶段时
-      // 还要靠它（以及 approval.partial_answer）恢复审批前正文。
-      if (!awaitingApproval) {
-        finishTurn(conversationId, current, controller)
-      }
-    }
+    await streamConversationTurn({ queryClient, ownerId, conversationId }, question, selectedId)
   }
 
   const submit = (raw: string) => {
@@ -500,7 +279,7 @@ export function ChatPage() {
   }
 
   function selectConversation(id: number) {
-    draftRef.current = false
+    setIsDraft(false)
     setActiveId(id)
     setSidebarOpen(false)
   }
@@ -534,7 +313,7 @@ export function ChatPage() {
       pendingApproval={pendingApproval}
       pendingBatch={pendingBatch}
       awaitingApproval={liveTurn?.done?.awaiting_approval === true}
-      decisionError={decisionError?.conversationId === activeId ? decisionError?.message ?? '' : ''}
+      decisionError={decisionError?.conversationId === activeId ? decisionError.message : ''}
       decide={decide}
       submit={submit}
       stop={stop}

@@ -110,17 +110,6 @@ func (r *ConversationRepository) AppendMessage(
 	return r.appendMessage(ctx, ownerID, conversationID, role, content, citations, nil, nil, 0)
 }
 
-// AppendErrorMessage 追加一条失败的 assistant 消息。
-//
-// 失败也要落库：否则刷新后只剩 user 消息，前端无法还原失败原因。
-// 错误消息不写检索索引/摘要事件——它不是可召回的知识。
-func (r *ConversationRepository) AppendErrorMessage(
-	ctx context.Context, ownerID, conversationID int64,
-	content string, citations RawJSON, code, message string,
-) (*Message, error) {
-	return r.appendMessage(ctx, ownerID, conversationID, RoleAssistant, content, citations, &code, &message, 0)
-}
-
 func (r *ConversationRepository) memorySource(ctx context.Context, ownerID, conversationID, messageID int64, role string) (Message, error) {
 	var source Message
 	err := r.db.WithContext(ctx).Select("content", "created_at", "seq").
