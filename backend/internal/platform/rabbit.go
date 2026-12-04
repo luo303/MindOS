@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"sync"
 	"time"
@@ -25,7 +26,10 @@ var (
 	errPublishNack = errors.New("rabbitmq: publication negatively acknowledged")
 )
 
-const publishConfirmTimeout = 5 * time.Second
+const (
+	publishConfirmTimeout = 5 * time.Second
+	rabbitSetupTimeout    = 10 * time.Second
+)
 
 type publicationConfirmation interface {
 	WaitContext(context.Context) (bool, error)
@@ -159,6 +163,9 @@ func (r *Rabbit) ConsumeEnvelopes(ctx context.Context, handle func(context.Conte
 			if !ok {
 				return ErrQueueClosed
 			}
+			if ctx.Err() != nil {
+				return nil
+			}
 			var env Envelope
 			if err := json.Unmarshal(d.Body, &env); err != nil || uuid.Validate(env.MessageID) != nil {
 				r.log.Warn("dropping malformed envelope", zap.Int("body_len", len(d.Body)), zap.Error(err))
@@ -188,6 +195,7 @@ type RabbitOptions struct {
 // 会让发布和消费互相卡住（amqp091 的 channel 不是并发安全的）。
 type Rabbit struct {
 	conn            *amqp.Connection
+	transport       net.Conn
 	channel         *amqp.Channel
 	opts            RabbitOptions
 	log             *zap.Logger
@@ -204,14 +212,41 @@ type Rabbit struct {
 // 队列声明成 durable：broker 重启后队列还在。消息用 Persistent 投递模式，
 // 但**不依赖它保证不丢**——真正的保险是表里的 queued 行加补扫。
 func OpenRabbit(opts RabbitOptions, log *zap.Logger) (*Rabbit, error) {
+	return openRabbit(context.Background(), opts, log)
+}
+
+func openRabbit(ctx context.Context, opts RabbitOptions, log *zap.Logger) (*Rabbit, error) {
 	if log == nil {
 		log = zap.NewNop()
 	}
+	setupCtx, cancel := context.WithTimeout(ctx, rabbitSetupTimeout)
+	defer cancel()
+	var transport net.Conn
+	var stopAbort func() bool
+	opened := false
+	defer func() {
+		if stopAbort != nil {
+			stopAbort()
+		}
+		if !opened && transport != nil {
+			_ = transport.Close()
+		}
+	}()
 	conn, err := amqp.DialConfig(opts.URL, amqp.Config{
 		// 心跳必须开：NAT 或闲置连接会被中间设备静默丢弃，
 		// 没有心跳时客户端要等到下一次 publish 才发现连接已死。
 		Heartbeat: 10 * time.Second,
 		Locale:    "en_US",
+		Dial: func(network, address string) (net.Conn, error) {
+			dialer := net.Dialer{}
+			socket, err := dialer.DialContext(setupCtx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			transport = socket
+			stopAbort = context.AfterFunc(setupCtx, func() { _ = socket.Close() })
+			return socket, nil
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("dial rabbitmq: %w", err)
@@ -219,25 +254,30 @@ func OpenRabbit(opts RabbitOptions, log *zap.Logger) (*Rabbit, error) {
 
 	ch, err := conn.Channel()
 	if err != nil {
-		_ = conn.Close()
 		return nil, fmt.Errorf("open rabbitmq channel: %w", err)
 	}
 
 	// 直接投递到默认交换机（名字为空），routing key 就是队列名。
 	// 一条队列不需要额外的 exchange：多一个交换机只是多一处要维护的路由规则。
 	if _, err := ch.QueueDeclare(opts.Queue, true, false, false, false, nil); err != nil {
-		_ = ch.Close()
-		_ = conn.Close()
 		return nil, fmt.Errorf("declare queue %q: %w", opts.Queue, err)
 	}
 
 	if err := ch.Confirm(false); err != nil {
-		_ = ch.Close()
-		_ = conn.Close()
 		return nil, fmt.Errorf("enable rabbitmq publisher confirms: %w", err)
 	}
-	return &Rabbit{conn: conn, channel: ch, opts: opts, log: log, returns: ch.NotifyReturn(make(chan amqp.Return, 1))}, nil
+	if !stopAbort() || setupCtx.Err() != nil {
+		return nil, setupCtx.Err()
+	}
+	opened = true
+	return &Rabbit{conn: conn, transport: transport, channel: ch, opts: opts, log: log, returns: ch.NotifyReturn(make(chan amqp.Return, 1))}, nil
 }
+
+func (rabbit *Rabbit) watchClose() (<-chan *amqp.Error, <-chan *amqp.Error) {
+	return rabbit.conn.NotifyClose(make(chan *amqp.Error, 1)), rabbit.channel.NotifyClose(make(chan *amqp.Error, 1))
+}
+
+func (rabbit *Rabbit) abort() { _ = rabbit.transport.Close() }
 
 // Healthy 报告连接是否还活着，供 /readyz 使用。
 func (r *Rabbit) Healthy() bool {

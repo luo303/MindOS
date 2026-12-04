@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,9 +16,19 @@ import (
 	"github.com/luo303/mindos/backend/internal/httpx"
 	"github.com/luo303/mindos/backend/internal/middleware"
 	"github.com/luo303/mindos/backend/internal/migrate"
+	"github.com/luo303/mindos/backend/internal/outbox"
+	"github.com/luo303/mindos/backend/internal/platform"
 	"github.com/luo303/mindos/backend/internal/testsupport"
 	"github.com/luo303/mindos/backend/migrations"
 )
+
+func TestRelayPublisherTreatsDisconnectedManagerAsQueueUnavailable(t *testing.T) {
+	publisher := relayPublisher{rabbit: platform.NewRabbitManager(platform.RabbitOptions{}, nil)}
+	err := publisher.Publish(t.Context(), *outbox.New("document.import", "42", map[string]any{"document_id": 42}))
+	if !errors.Is(err, outbox.ErrQueueUnavailable) {
+		t.Fatalf("publish offline = %v, want queue unavailable", err)
+	}
+}
 
 func TestAgentSchemaRejectsMissingRetirementGuard(t *testing.T) {
 	db := testsupport.NewDatabase(t, "agent_schema")

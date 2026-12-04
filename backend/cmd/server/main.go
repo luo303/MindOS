@@ -207,26 +207,11 @@ func run() error {
 		zap.String("bucket", store.Bucket()),
 	)
 
-	// 任务队列：连不上**不阻止启动**。
-	//
-	// 与 MinIO 的处理不同，理由在于职责：队列只是"叫醒"，任务状态在 jobs 表里，
-	// 连不上就退化成轮询（Phase 6 的做法）。MQ 维护期间服务照常可用，
-	// 只是任务延迟从毫秒回到 500ms——这比"MQ 挂了整个服务起不来"合理。
-	rabbit, err := platform.OpenRabbit(platform.RabbitOptions{
+	rabbit := platform.NewRabbitManager(platform.RabbitOptions{
 		URL:      cfg.Rabbit.URL(),
 		Queue:    cfg.Rabbit.Queue,
 		Prefetch: cfg.Rabbit.Prefetch,
 	}, log.Named("rabbit"))
-	if err != nil {
-		log.Warn("rabbitmq unavailable, task delivery falls back to sweeper", zap.Error(err))
-		rabbit = nil
-	} else {
-		log.Info("job queue ready",
-			zap.String("queue", cfg.Rabbit.Queue), zap.Int("prefetch", cfg.Rabbit.Prefetch))
-		// 注册在这里、worker 之后才执行：defer 后进先出，
-		// 意味着先停 worker（把任务收尾），再关连接。
-		defer func() { _ = rabbit.Close() }()
-	}
 
 	// —— 向量模型 ——
 	//
@@ -554,24 +539,8 @@ func run() error {
 	go func() { defer asyncWG.Done(); preferences.RunScheduler(asyncCtx, log.Named("memory-scheduler")) }()
 	asyncWG.Add(1)
 	go func() { defer asyncWG.Done(); preferences.RunVectorIndexer(asyncCtx, log.Named("memory-index")) }()
-	if rabbit != nil {
-		for i := 0; i < cfg.Job.Workers; i++ {
-			asyncWG.Add(1)
-			go func() {
-				defer asyncWG.Done()
-				for asyncCtx.Err() == nil {
-					if err := rabbit.ConsumeEnvelopes(asyncCtx, consumer.Handle); err != nil && asyncCtx.Err() == nil {
-						log.Warn("outbox consumer stopped, reconnecting", zap.Error(err))
-						select {
-						case <-asyncCtx.Done():
-						case <-time.After(time.Second):
-						}
-					}
-				}
-			}()
-		}
-	}
-	// 退出顺序：先停消费（不再接新消息），再等手上处理完，最后关连接与数据库。
+	asyncWG.Go(func() { rabbit.Run(asyncCtx, cfg.Job.Workers, consumer.Handle) })
+	// 退出时取消后台任务，等待消费者和连接管理器收尾，再释放数据库。
 	defer func() {
 		stopAsync()
 		done := make(chan struct{})
@@ -677,18 +646,13 @@ func embeddingProbe(e *platform.Embedder) handler.EmbeddingProbeFunc {
 	}
 }
 
-// relayPublisher 把 platform.Rabbit 适配成 outbox.Queue。
+// relayPublisher 把 platform.RabbitManager 适配成 outbox.Queue。
 //
 // 适配放在 main 而不是任一包里：两边都不该认识对方的类型，
 // 装配层是唯一合理的位置。
-type relayPublisher struct{ rabbit *platform.Rabbit }
+type relayPublisher struct{ rabbit *platform.RabbitManager }
 
 func (p relayPublisher) Publish(ctx context.Context, m outbox.Message) error {
-	if p.rabbit == nil {
-		// 启动时没连上 broker：这是"通道不可用"，不是这条消息的问题。
-		// 用哨兵错误让它走上"暂停等待"而不是"消耗重试次数"。
-		return fmt.Errorf("%w: no broker connection", outbox.ErrQueueUnavailable)
-	}
 	payload, err := json.Marshal(map[string]any(m.Payload))
 	if err != nil {
 		return fmt.Errorf("marshal outbox payload: %w", err)

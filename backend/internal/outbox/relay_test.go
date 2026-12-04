@@ -189,7 +189,9 @@ func TestRelayIsNoopWithoutQueue(t *testing.T) {
 // 否则一次几十秒的抖动就会把攒了几分钟的消息全部打成"放弃"，
 // 而且放弃之后它们再也不会被自动重试。
 func TestRelayDoesNotBurnAttemptsWhenQueueIsDown(t *testing.T) {
-	st := &fakeStore{pending: []Message{{ID: 7, Topic: "document.import"}}}
+	message := New("document.import", "42", map[string]any{"document_id": 42})
+	message.ID = 7
+	st := &fakeStore{pending: []Message{*message}}
 	q := &fakeQueue{err: fmt.Errorf("%w: no broker connection", ErrQueueUnavailable)}
 
 	r := NewRelay(st, q, nil, RelayOptions{})
@@ -208,6 +210,13 @@ func TestRelayDoesNotBurnAttemptsWhenQueueIsDown(t *testing.T) {
 	// 通道坏了就不该逐条试：一条就够判断整批都发不出去。
 	if q.calls != 1 {
 		t.Errorf("publish calls = %d, want 1 (stop the batch early)", q.calls)
+	}
+	q.err = nil
+	if sent, err := r.Drain(t.Context()); err != nil || sent != 1 || len(st.sent) != 1 {
+		t.Fatalf("publish after broker recovery: sent=%d persisted=%v err=%v", sent, st.sent, err)
+	}
+	if len(q.sent) != 1 || q.sent[0].MessageID != message.MessageID {
+		t.Fatalf("expected original message ID on recovery, published=%v", q.sent)
 	}
 }
 

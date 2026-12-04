@@ -65,3 +65,72 @@ func TestRabbitConfirmedPublishAndRedeliveryIntegration(t *testing.T) {
 		t.Fatalf("mandatory publication error = %v, want unroutable", err)
 	}
 }
+
+func TestRabbitManagerResubscribesAfterTransportLossIntegration(t *testing.T) {
+	url := os.Getenv("MINDOS_TEST_RABBIT_URL")
+	if url == "" {
+		t.Skip("MINDOS_TEST_RABBIT_URL not set")
+	}
+	queue := "mindos-test-reconnect-" + uuid.NewString()
+	opts := RabbitOptions{URL: url, Queue: queue, Prefetch: 1}
+	admin, err := OpenRabbit(opts, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.channel.QueueDelete(queue, false, false, false)
+		_ = admin.Close()
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	done := make(chan struct{})
+	delivered := make(chan Envelope, 2)
+	manager := NewRabbitManager(opts, nil)
+	go func() {
+		defer close(done)
+		manager.Run(ctx, 1, func(_ context.Context, env Envelope) error {
+			delivered <- env
+			return nil
+		})
+	}()
+	t.Cleanup(func() { cancel(); waitRabbitSignal(t, done) })
+
+	var previousID string
+	publishAndReceive := func(previous *rabbitSession) *rabbitSession {
+		t.Helper()
+		env := Envelope{MessageID: uuid.NewString(), Topic: "test.reconnect"}
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if current := manager.current.Load(); current != nil && current != previous {
+				if err := manager.PublishEnvelope(ctx, env); err != nil {
+					t.Fatal(err)
+				}
+				for {
+					select {
+					case got := <-delivered:
+						if got.MessageID == previousID {
+							continue
+						}
+						if got.MessageID != env.MessageID {
+							t.Fatalf("delivery ID = %q; want %q", got.MessageID, env.MessageID)
+						}
+						previousID = env.MessageID
+						return current
+					case <-ctx.Done():
+						t.Fatal("consumer did not receive publication")
+					}
+				}
+			}
+			select {
+			case <-ticker.C:
+			case <-ctx.Done():
+				t.Fatal("manager did not establish a new session")
+			}
+		}
+	}
+	first := publishAndReceive(nil)
+	if err := first.link.(*Rabbit).transport.Close(); err != nil {
+		t.Fatal(err)
+	}
+	publishAndReceive(first)
+}

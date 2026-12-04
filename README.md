@@ -170,7 +170,7 @@ docker compose --env-file backend/.env -f deployments/docker-compose.yml down   
 
 新版本只有 RabbitMQ 确认发布且未退回消息才写 `outbox.status=1`；历史 `sent` 不补认。消费失败且重试已持久化时 ACK，由 Outbox 延迟投递；无法持久化时 NACK 重新入队。`consumed_messages.failure_code` 非空表示已记录的终止原因；旧回执不区分成功与放弃。切分和向量化仍看 `tasks`，知识库 ES 的结果单独看 `document_search_sync`。
 
-RabbitMQ 连接中断或发布确认始终不返回时，未确认的消息不会写成已投递。本版不会自动重建连接；Broker 恢复后须重启服务，再检查待投递消息。
+RabbitMQ 尚未启动、连接中断或发布确认超时时，后端会在后台退避重连。连接恢复后会重建发布通道和消费者订阅，不需要重启后端。未确认的消息保留在 Outbox，不因通道故障扣减投递重试次数；恢复后用原 `message_id` 重发。发布确认超时不代表消息一定没送达，仍可能收到重复消息。
 
 升级时停旧实例，执行迁移至 `0033`。若使用 `SEARCH_BACKEND=es`，新版本知识库改读 `<prefix>-knowledge-chunks`；从 `backend/` 运行 `go run ./cmd/knowledge-index-reconcile --drain` 回填并确认没有待处理或失败项，再启动新实例，避免索引未齐时对外提供搜索。旧知识库索引不会被自动删除。
 
