@@ -35,8 +35,9 @@ func NewHandler(svc *Service) *Handler {
 //
 // ChatModelID 可省：省了按"默认 → 唯一一条 → 报错"的顺序解析。
 type askRequest struct {
-	Question    string `json:"question" binding:"required"`
-	ChatModelID *int64 `json:"chat_model_id"`
+	Question         string  `json:"question" binding:"required"`
+	ChatModelID      *int64  `json:"chat_model_id"`
+	MCPConnectionIDs []int64 `json:"mcp_connection_ids" binding:"max=3,dive,gt=0"`
 }
 
 // Ask 是流式问答：POST /ask。
@@ -189,6 +190,8 @@ func mapAskError(err error) error {
 		return httpx.ErrInvalidArgument.WithMessage("问题最多 %d 字，请缩短或拆成多条消息", maxQuestionRunes)
 	case errors.Is(err, ErrApprovalPending):
 		return httpx.ErrConflict.WithMessage("当前会话有待审批操作，请先处理审批")
+	case errors.Is(err, ErrExternalUnavailable):
+		return httpx.ErrConflict.WithMessage("本轮选择的 MCP 连接或工具不可用，请检查设置")
 	case errors.Is(err, errInvalidDecisions):
 		return httpx.ErrInvalidArgument.WithMessage("请为本批每项操作各提交一个批准或拒绝决定")
 	case errors.Is(err, errBatchBusy):

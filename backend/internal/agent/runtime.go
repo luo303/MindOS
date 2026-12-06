@@ -17,6 +17,7 @@ type Native struct {
 	modelIdentity   string
 	visibleChunks   func(context.Context, []int64) ([]int64, error)
 	visibleMemories func(context.Context, []int64) (map[int64]int, error)
+	externalTools   []ExternalTool
 }
 
 // Proposal 是通过静态校验、尚未执行的写请求。
@@ -53,6 +54,7 @@ type State struct {
 	Hits             []Numbered
 	SQLAudits        []SQLAudit
 	Complete         bool
+	ExternalTools    []ExternalTool `json:",omitempty"`
 }
 
 // Proposals 返回当前模型响应中所有需要用户决定的有效写步骤。
@@ -84,6 +86,10 @@ type Journal struct {
 // Run 从构建好的会话上下文开始；result 为 nil 且无错误表示等待审批。
 func (runner *Native) Run(ctx context.Context, history []HistoryMessage, journal Journal, emit func(string) error) (*State, *Result, error) {
 	state := &State{Version: 1, ModelIdentity: runner.modelIdentity, Messages: []ModelMessage{{Role: "system", Content: runner.instruction}}}
+	if len(runner.externalTools) != 0 {
+		state.Version = 2
+		state.ExternalTools = runner.externalTools
+	}
 	for _, message := range history {
 		state.Messages = append(state.Messages, ModelMessage{Role: message.Role, Content: message.Content, MemoryDefaults: message.MemoryDefaults})
 		if message.Role == "user" {
@@ -96,7 +102,7 @@ func (runner *Native) Run(ctx context.Context, history []HistoryMessage, journal
 
 // Resume 从已认领快照回到同一个循环；不再次生成或执行已经提交的步骤。
 func (runner *Native) Resume(ctx context.Context, state *State, journal Journal, emit func(string) error) (*Result, error) {
-	if state.Version != 1 || state.Cursor < 0 || state.Cursor > len(state.Steps) || state.Iterations < 1 || len(state.Messages) < 2 {
+	if !IsSupportedStateVersion(state.Version) || state.Cursor < 0 || state.Cursor > len(state.Steps) || state.Iterations < 1 || len(state.Messages) < 2 {
 		return nil, errors.New("invalid agent checkpoint")
 	}
 	if err := runner.refreshContext(ctx, state); err != nil {

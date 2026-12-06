@@ -70,12 +70,19 @@ func (runner *Native) refreshContext(ctx context.Context, state *State) error {
 	runner.registry.restore(visibleHits, state.LastCitation)
 	state.Messages[0].Content = runner.instruction
 	messages := state.Messages[:0]
+	externalAllowed := make(map[string]bool, len(runner.externalTools))
+	for _, tool := range runner.externalTools {
+		externalAllowed[tool.Target.ModelName()] = true
+	}
 	clear(callNames)
 	for _, message := range state.Messages {
 		if message.Role == "assistant" {
 			clear(callNames)
-			for _, call := range message.Calls {
+			for index, call := range message.Calls {
 				callNames[call.ID] = call.Name
+				if strings.HasPrefix(call.Name, "mcp_") && !externalAllowed[call.Name] {
+					message.Calls[index].Arguments = "{}"
+				}
 			}
 		}
 		if message.MemoryDefaults {
@@ -83,6 +90,9 @@ func (runner *Native) refreshContext(ctx context.Context, state *State) error {
 			continue
 		}
 		if message.Role == "tool" {
+			if name := callNames[message.ToolCallID]; strings.HasPrefix(name, "mcp_") && !externalAllowed[name] {
+				message.Content = "暂停前的外部工具结果已不可用。"
+			}
 			switch callNames[message.ToolCallID] {
 			case "search_memory":
 				message.Content = filterSavedResults(message.Content, func(hit MemoryHit) bool {

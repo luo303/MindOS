@@ -24,13 +24,15 @@ var (
 	// ErrEmptyQuestion 表示问题为空。
 	ErrEmptyQuestion = errors.New("question is empty")
 	// ErrQuestionTooLong 表示问题超过 maxQuestionRunes。
-	ErrQuestionTooLong = errors.New("question is too long")
+	ErrQuestionTooLong     = errors.New("question is too long")
+	ErrExternalUnavailable = errors.New("external tools unavailable")
 )
 
 // AskInput 是一次问答的输入。
 type AskInput struct {
-	Question    string
-	ChatModelID *int64
+	Question         string
+	ChatModelID      *int64
+	MCPConnectionIDs []int64
 }
 
 // Ask 跑一次单轮问答：不读历史，也不写 messages。
@@ -43,7 +45,7 @@ func (s *Service) Ask(ctx context.Context, ownerID int64, in AskInput, emit Emit
 	if err != nil {
 		return err
 	}
-	return s.execute(ctx, ownerID, question, resolved, nil, nil, 0, false, emit)
+	return s.execute(ctx, ownerID, question, resolved, nil, nil, 0, false, nil, emit)
 }
 
 // AskInConversation 在指定会话里跑一轮：先落 user 消息，再带最近 historyLimit 条历史。
@@ -59,6 +61,16 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 	if _, err := s.convs.Get(ctx, ownerID, conversationID); err != nil {
 		return err
 	}
+	var tools []agent.ExternalTool
+	if len(in.MCPConnectionIDs) != 0 {
+		if s.external == nil {
+			return ErrExternalUnavailable
+		}
+		tools, err = s.external.Load(ctx, ownerID, in.MCPConnectionIDs)
+		if err != nil {
+			return err
+		}
+	}
 	resolved, err := s.models.Resolve(ctx, ownerID, in.ChatModelID)
 	if err != nil {
 		return err
@@ -66,7 +78,7 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 
 	var extractModelID int64
 	usePreferences := s.memoryEnabled(ctx, ownerID, conversationID)
-	if usePreferences {
+	if usePreferences && len(in.MCPConnectionIDs) == 0 {
 		extractModelID = resolved.ID
 	}
 	userMsg, err := s.batches.prepareAsk(ctx, ownerID, conversationID, question, extractModelID)
@@ -98,7 +110,7 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 		history = append([]agent.HistoryMessage{{Role: "system", Content: memoryGuidance, MemoryDefaults: true}}, history...)
 	}
 
-	return s.execute(ctx, ownerID, question, resolved, history, &conversationID, userMsg.ID, usePreferences, emit)
+	return s.execute(ctx, ownerID, question, resolved, history, &conversationID, userMsg.ID, usePreferences, tools, emit)
 }
 
 func validateQuestion(raw string) (string, error) {
@@ -118,12 +130,12 @@ func validateQuestion(raw string) (string, error) {
 // 成功后会把 assistant 消息也写进 messages。
 func (s *Service) execute(
 	ctx context.Context, ownerID int64, question string, resolved *chatmodel.Resolved,
-	history []agent.HistoryMessage, conversationID *int64, userMessageID int64, memoryEnabled bool, emit Emitter,
+	history []agent.HistoryMessage, conversationID *int64, userMessageID int64, memoryEnabled bool, tools []agent.ExternalTool, emit Emitter,
 ) error {
 	start := time.Now()
 
 	// 写工具使用宿主绑定的会话、账号和模型。
-	meta := agent.RunMeta{OwnerID: ownerID, CheckpointID: uuid.NewString(), UserMessageID: userMessageID, ChatModelID: resolved.ID, MemoryEnabled: memoryEnabled}
+	meta := agent.RunMeta{OwnerID: ownerID, CheckpointID: uuid.NewString(), UserMessageID: userMessageID, ChatModelID: resolved.ID, MemoryEnabled: memoryEnabled, ExternalTools: tools}
 	if conversationID != nil {
 		meta.ConversationID = *conversationID
 	}
@@ -176,7 +188,7 @@ func (s *Service) execute(
 	var assistantMessageID int64
 	if conversationID != nil {
 		saved, saveErr := s.convs.appendMessage(
-			persistCtx, ownerID, *conversationID, RoleAssistant, finalAnswer, marshalJSON(citations), nil, nil, 0, turnCompletion{userMessageID: userMessageID, eligible: true})
+			persistCtx, ownerID, *conversationID, RoleAssistant, finalAnswer, marshalJSON(citations), nil, nil, 0, turnCompletion{userMessageID: userMessageID, eligible: len(tools) == 0})
 		if saveErr != nil {
 			s.log.Warn("save assistant message failed",
 				zap.Int64("conversation_id", *conversationID), zap.Error(saveErr))

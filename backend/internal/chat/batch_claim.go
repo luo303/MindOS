@@ -85,7 +85,7 @@ func (repo *batchRepository) claim(ctx context.Context, owner, id int64, decisio
 		if err := json.Unmarshal(row.State, &state); err != nil {
 			return fmt.Errorf("read agent state: %w", err)
 		}
-		if state.Version != 1 {
+		if !agent.IsSupportedStateVersion(state.Version) {
 			return errors.New("unsupported agent state version")
 		}
 		byOrdinal := make(map[int]approval.Request, len(items))

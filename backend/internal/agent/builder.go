@@ -22,13 +22,14 @@ type Runner interface {
 
 // Builder 为每个请求构造执行体；引用编号表不能在请求间共享。
 type Builder struct {
-	retriever     Retriever
-	sqlRunner     SQLRunner
-	todos         *todo.Service
-	limits        Limits
-	maxResults    int
-	memory        MemorySearch
-	visibleChunks func(context.Context, int64, []int64) ([]int64, error)
+	retriever       Retriever
+	sqlRunner       SQLRunner
+	todos           *todo.Service
+	limits          Limits
+	maxResults      int
+	memory          MemorySearch
+	visibleChunks   func(context.Context, int64, []int64) ([]int64, error)
+	externalPrepare ExternalPrepare
 }
 
 // WithMemorySearch 在启动装配阶段注入独立的跨会话记忆检索。
@@ -98,5 +99,6 @@ func (builder *Builder) Build(target *chatmodel.Resolved, meta RunMeta, registry
 	if canWrite {
 		runner.tools = append(runner.tools, todoWriteTools(builder.todos, meta.OwnerID)...)
 	}
+	builder.addExternalTools(runner, meta)
 	return runner
 }

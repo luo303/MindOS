@@ -38,6 +38,13 @@ func (s *Service) DecideApprovalBatch(ctx context.Context, owner, batchID int64,
 	meta := row.meta()
 	// 不因恢复重新打开原先未授权的记忆搜索；当前账号也可以已关闭它。
 	meta.MemoryEnabled = meta.MemoryEnabled && s.memoryEnabled(ctx, owner, meta.ConversationID)
+	if state.Version == 2 && s.external != nil {
+		for _, tool := range state.ExternalTools {
+			if s.external.Validate(ctx, owner, tool) == nil {
+				meta.ExternalTools = append(meta.ExternalTools, tool)
+			}
+		}
+	}
 	registry := agent.NewRegistry()
 	var partial strings.Builder
 	partial.WriteString(state.Answer)
@@ -117,7 +124,7 @@ func (s *Service) finishBatch(ctx context.Context, row *approvalBatch, state *ag
 			messageCode, messageText = nil, nil
 		}
 		saved, err := NewConversationRepository(tx).appendMessage(ctx, row.OwnerID, row.ConversationID, RoleAssistant, answer,
-			marshalJSON(citations), messageCode, messageText, 0, turnCompletion{userMessageID: row.UserMessageID, eligible: runErr == nil})
+			marshalJSON(citations), messageCode, messageText, 0, turnCompletion{userMessageID: row.UserMessageID, eligible: runErr == nil && state.Version == 1})
 		if err != nil {
 			return err
 		}

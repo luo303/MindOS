@@ -103,6 +103,7 @@ func newChatServices(
 		approvalSvc,
 		log.Named("chat"),
 	).WithPreferences(preferences)
+	withMCPAgent(agentBuilder, chatSvc, mcpSvc)
 
 	return chatServices{
 		chat:           chatSvc,

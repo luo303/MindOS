@@ -178,8 +178,9 @@ func (h *Handler) PostMessage(c *gin.Context) {
 
 	writer := &sseWriter{c: c}
 	err := h.svc.AskInConversation(c.Request.Context(), p.UserID, id, AskInput{
-		Question:    req.Question,
-		ChatModelID: req.ChatModelID,
+		Question:         req.Question,
+		ChatModelID:      req.ChatModelID,
+		MCPConnectionIDs: req.MCPConnectionIDs,
 	}, writer)
 	if err == nil {
 		return

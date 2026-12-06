@@ -17,10 +17,11 @@ Status: Approved
   - 验收：`go test -race -count=1 ./internal/mcp ./internal/config ./internal/router`；用 `MINDOS_TEST_DSN` 在独立 PostgreSQL 测试库验证配对迁移、跨账号查询、密文绑定、目录失败不覆盖、定义变更及并发更新。未启用的部署不允许连接管理触发网络。
   - 验证记录：独立 PostgreSQL 16 + pgvector 上通过上述竞态测试和 0034 回退重升，未连接应用数据库。
 
-- [ ] T-03：在会话轮次动态装配已授权工具，先验证可信读路径。
+- [x] T-03：在会话轮次动态装配已授权工具，先验证可信读路径。
   - 对应需求：`R-02`、`R-03`、`R-05`、`R-07`、`NFR-03`、`NFR-04`。
   - 改动范围：`backend/internal/agent/`、`backend/internal/chat/`、`backend/internal/mcp/`、`backend/cmd/server/`。
   - 验收：`go test -race -count=1 ./internal/agent ./internal/chat ./internal/mcp`；用假模型选择对应 Schema 工具，核对仅外发允许的参数、轮次预算、记忆提炼跳过、授权撤销、运行中定义变更和未选 MCP 的行为回归。此任务完毕仍不对模型开放未实现安全执行的远程写工具。
+  - 验证记录：上述竞态测试与服务装配测试在临时 PostgreSQL 环境通过；假 MCP 服务确认目录变化时零调用、调用仅携带工具参数、预检对象不能重复调用。
 
 - [ ] T-04：复用审批批次，增加 MCP 写回执和故障恢复。
   - 对应需求：`R-04`、`R-05`、`R-06`、`R-07`、`NFR-01`、`NFR-04`。

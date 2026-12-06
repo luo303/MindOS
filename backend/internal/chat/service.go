@@ -27,6 +27,11 @@ type RunStore interface {
 	Create(ctx context.Context, run *Run) error
 }
 
+type ExternalTools interface {
+	Load(ctx context.Context, ownerID int64, connectionIDs []int64) ([]agent.ExternalTool, error)
+	Validate(ctx context.Context, ownerID int64, tool agent.ExternalTool) error
+}
+
 // Service 编排一次问答。
 type Service struct {
 	models      ModelResolver
@@ -38,6 +43,12 @@ type Service struct {
 	log         *zap.Logger
 	preferences *memory.Service
 	batches     *batchRepository
+	external    ExternalTools
+}
+
+func (s *Service) WithExternalTools(tools ExternalTools) *Service {
+	s.external = tools
+	return s
 }
 
 // NewService 组装编排层。依赖全部由 cmd/server 注入；memory 允许为 nil。
