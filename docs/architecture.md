@@ -43,6 +43,12 @@ MindOS 是模块化单体：Go 服务处理 HTTP、SSE 和后台消费，React S
 
 前端把查询缓存与正在生成的会话级状态分开；SPA 内切页不取消回答，整页刷新或关闭连接会中断在途 SSE。审批是持久化的恢复边界，普通回答流没有任意断点续传。状态合并和踩坑见 [前端状态](design/frontend-state.md)。
 
+## 外接 MCP 工具
+
+- `mcp` 管理账号自己的连接、凭据、工具目录和授权；`platform/mcp` 负责受限的公网 Streamable HTTP。连接凭据绑定账号和连接加密，工具定义查询不需要解密。每轮只装配用户显式选择且当前授权的独立工具；调用时以远端目录复核工具指纹。
+- MCP 复用会话审批和 SSE。外部写入不进入数据库事务：先原子登记单次发送许可，再出站调用，最后在短事务里写回执、审批结果并推进游标。旧代次不能写回、结果不明不重发。回执保留原始发送许可的请求编号。
+- 恢复仅沿用仍有效的本轮工具授权；不补挂新的工具，不复用已撤销工具的原始结果。选择 MCP 的轮次不登记自动长期记忆证据。公网接入限制、可用版本和回退步骤见 [规格](../specs/active/mcp-tools/design.md) 与 [README](../README.md#外接-mcp)。
+
 ## 数据模型概览
 
 | 领域 | 主要表 | 用途 |
@@ -52,6 +58,7 @@ MindOS 是模块化单体：Go 服务处理 HTTP、SSE 和后台消费，React S
 | 对话 | `conversations`、`messages`、`conversation_summaries` | 会话、历史原文和滚动摘要 |
 | 模型与运行 | `chat_models`、`qa_runs`、`tool_audits` | 模型配置、问答结果与用量、工具审计 |
 | 审批与待办 | `agent_approval_batches`、`agent_approvals`、`todos` | 批次和 JSON 断点、单项决定、个人待办 |
+| 外接 MCP | `mcp_connections`、`mcp_tools`、`mcp_write_receipts` | 账号连接、逐工具授权、外部写入回执 |
 | 长期记忆 | `memories`、`memory_versions`、`memory_candidates`、`memory_evidence`、`memory_vectors` | 当前条目、版本、待确认变更、来源和向量 |
 | 记忆调度 | `memory_settings`、`memory_conversation_settings`、`memory_schedule`、`memory_turns`、`memory_extractions` | 策略、待提炼轮次、调度状态与消费回执 |
 | 异步 | `outbox`、`consumed_messages`、`tasks` | 投递队列、消费去重与文档任务状态 |

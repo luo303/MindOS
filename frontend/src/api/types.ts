@@ -210,6 +210,28 @@ export type ChatModelProbe = {
 }
 
 /** 裁决结果。failed 表示没有产出结果（上游挂了、超时、用户断开）。 */
+export type MCPPolicy = 'disabled' | 'approval_required' | 'trusted_read'
+
+export type MCPTool = {
+  id: number
+  name: string
+  description: string
+  version: number
+  policy: MCPPolicy
+  trusted_read_allowed: boolean
+  unsupported_reason?: string
+}
+
+export type MCPConnection = {
+  id: number
+  name: string
+  endpoint: string
+  enabled: boolean
+  version: number
+  has_bearer_token: boolean
+  tools: MCPTool[]
+}
+
 export type AskVerdict = 'answered' | 'refused' | 'ungrounded' | 'failed'
 
 /** retrieval 事件里的片段：编号 + 相似度 + 前 120 字。 */

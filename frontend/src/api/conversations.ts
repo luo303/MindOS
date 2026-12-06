@@ -61,7 +61,7 @@ export async function fetchMessages(conversationId: number, signal?: AbortSignal
 /** 在会话里发一条消息；事件形状与 /ask 完全一致。 */
 export function sendConversationMessage(
   conversationId: number,
-  input: { question: string; chatModelId?: number },
+  input: { question: string; chatModelId?: number; mcpConnectionIds?: number[] },
   handlers: AskHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -70,6 +70,7 @@ export function sendConversationMessage(
     {
       question: input.question,
       ...(input.chatModelId ? { chat_model_id: input.chatModelId } : {}),
+      ...(input.mcpConnectionIds?.length ? { mcp_connection_ids: input.mcpConnectionIds } : {}),
     },
     handlers,
     signal,

@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router'
 import type { Approval, BatchDecision } from '@/api/approvals'
 import type { Conversation } from '@/api/conversations'
 import { describeError } from '@/api/errors'
-import type { ChatModel } from '@/api/types'
+import type { ChatModel, MCPConnection } from '@/api/types'
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
 import { ErrorState } from '@/components/error-state'
 import { SlidingPill } from '@/components/sliding-pill'
@@ -14,11 +14,12 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
 import { MemoryPanel } from './memory-panel'
-import { ApprovalBatchPanel } from './approval-batch'
+import { ApprovalBatchPanel, MCPApprovalDetails } from './approval-batch'
 import { ChatComposer } from './chat-composer'
 import type { Turn } from './format'
 import { MessageViewport } from './message-viewport'
 import { ModelSelect } from './model-select'
+import { MCPPicker } from './mcp-picker'
 import { TurnCard } from './turn-card'
 
 type QueryStatus = Pick<UseQueryResult, 'isPending' | 'isError' | 'error'>
@@ -43,6 +44,10 @@ type Props = {
   createError: string
   pendingApproval: Approval | null
   pendingBatch: Approval[] | null
+  mcpReceipts: Approval[]
+  mcpConnections: MCPConnection[]
+  selectedMCPIds: number[]
+  selectMCP: (ids: number[]) => void
   awaitingApproval: boolean
   decisionError: string
   decide: (decision: BatchDecision[]) => void
@@ -62,7 +67,8 @@ type Props = {
 export function ChatWorkspace({
   activeId, activeConversation, conversations, conversationsQuery, models, modelsQuery,
   selectedId, chooseModel, turns, messagesQuery, generating, showEmpty, noModel,
-  createError, pendingApproval, pendingBatch, awaitingApproval, decisionError, decide, submit, stop,
+  createError, pendingApproval, pendingBatch, mcpReceipts, mcpConnections, selectedMCPIds, selectMCP,
+  awaitingApproval, decisionError, decide, submit, stop,
   startNewConversation, onSelectConversation, sidebarOpen, setSidebarOpen,
   contextMenu, setContextMenu, deleteTarget, setDeleteTarget, deleteMutation,
 }: Props) {
@@ -244,7 +250,18 @@ export function ChatWorkspace({
                 ) : null}
 
                 <div className="space-y-6">
-                  {turns.map((turn) => <TurnCard key={turn.id} turn={turn} onStop={stop} />)}
+                  {turns.map((turn) => (
+                    <TurnCard key={turn.id} turn={turn} onStop={stop}>
+                      {mcpReceipts.filter((item) => item.user_message_id === turn.messageId).map((item) => (
+                        <details key={item.id} className="rounded-md border p-3">
+                          <summary className="cursor-pointer text-sm">
+                            {item.status === 'unknown' ? 'MCP 操作 · 结果未知' : `MCP 操作 · ${item.mcp_target?.tool_name}`}
+                          </summary>
+                          <MCPApprovalDetails item={item} />
+                        </details>
+                      ))}
+                    </TurnCard>
+                  ))}
                 </div>
               </div>
             </MessageViewport>
@@ -258,6 +275,8 @@ export function ChatWorkspace({
                 <ChatComposer
                   onSubmit={submit}
                   pending={generating}
+                  tools={<MCPPicker connections={mcpConnections} selected={selectedMCPIds} onChange={selectMCP}
+                    disabled={generating || awaitingApproval || models.length === 0} />}
                   disabled={
                     generating || awaitingApproval ||
                     models.length === 0 ||
@@ -297,7 +316,7 @@ export function ChatWorkspace({
         <DeleteConfirmDialog
           title="删除会话"
           targetName={conversations.find((conversation) => conversation.id === deleteTarget)?.title || '新会话'}
-          consequence="消息和审批记录会一起删除，无法恢复。"
+          consequence="消息和审批记录会一起删除，无法恢复；已发出的外部操作不会撤销。"
           pending={deleteMutation.isPending}
           error={deleteMutation.error}
           onCancel={() => setDeleteTarget(null)}

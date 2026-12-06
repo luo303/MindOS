@@ -1,5 +1,5 @@
 import { ArrowUp, Loader2, Plus } from 'lucide-react'
-import { useRef } from 'react'
+import { useRef, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -8,15 +8,17 @@ type ChatComposerProps = {
   onSubmit: (value: string) => void
   pending: boolean
   disabled: boolean
+  tools?: ReactNode
 }
 
 const MAX_QUESTION_LENGTH = 4000
 
 /** 一行起步、最多约 6 行；超过后 textarea 内部滚动。 */
-export function ChatComposer({ onSubmit, pending, disabled }: ChatComposerProps) {
+export function ChatComposer({ onSubmit, pending, disabled, tools }: ChatComposerProps) {
   const ref = useRef<HTMLTextAreaElement | null>(null)
 
   const send = () => {
+    if (disabled || pending) return
     const value = ref.current?.value ?? ''
     if (value.trim() === '') {
       return
@@ -65,6 +67,7 @@ export function ChatComposer({ onSubmit, pending, disabled }: ChatComposerProps)
       />
 
       <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1">
         <Button
           type="button"
           variant="ghost"
@@ -75,6 +78,8 @@ export function ChatComposer({ onSubmit, pending, disabled }: ChatComposerProps)
         >
           <Plus aria-hidden="true" />
         </Button>
+        {tools}
+        </div>
 
         <Button
           type="button"

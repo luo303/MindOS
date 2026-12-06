@@ -1,7 +1,7 @@
 import { streamSSE, type AskHandlers } from '@/api/ask'
 import { apiRequest } from '@/api/client'
 
-export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'completed' | 'expired' | 'failed'
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'completed' | 'expired' | 'failed' | 'unknown' | 'executing'
 export type Decision = 'approve' | 'reject'
 export type BatchDecision = { approval_id: number; decision: Decision }
 
@@ -17,6 +17,8 @@ export type Approval = {
   chat_model_id?: number | null
   tool_name: string
   arguments: Record<string, unknown>
+  mcp_target?: { connection_name: string; endpoint: string; tool_name: string }
+  mcp_arguments?: string
   summary: string
   status: ApprovalStatus
   expires_at: string

@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/lib/toast'
 import { ChatModelsCard } from '@/pages/settings/chat-models'
+import { MCPConnectionsCard } from '@/pages/settings/mcp-connections'
 
 type Tone = 'ok' | 'warn' | 'danger' | 'muted'
 type PillMeta = { label: string; tone: Tone }
@@ -73,6 +74,7 @@ export function SettingsPage() {
       />
 
       <ChatModelsCard />
+      <MCPConnectionsCard />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         {statusQuery.isPending ? (
           <LoadingCard title="系统状态" />

@@ -39,5 +39,6 @@ const toolLabels: Readonly<Record<string, string>> = {
 }
 
 export function toolLabel(tool: string): string {
+  if (tool.startsWith('mcp_')) return '调用外部 MCP 工具'
   return Object.hasOwn(toolLabels, tool) ? toolLabels[tool] : '调用工具'
 }

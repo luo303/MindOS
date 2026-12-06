@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { conversationKeys, type ChatMessage } from '@/api/conversations'
-import type { AskEvent } from '@/api/types'
+import type { AskEvent, MCPConnection } from '@/api/types'
 import { REFUSAL_TEXT, WITHDRAWN_TEXT } from '@/pages/chat/format'
 import { MarkdownAnswer } from '@/pages/chat/markdown-answer'
 import { chatModelFixture, envelope, jsonResponse } from '@/test/fixtures'
@@ -165,6 +165,37 @@ describe('Markdown 回答', () => {
 })
 
 describe('问答页', () => {
+  it('只发送本轮明确选择的 MCP 连接，下一轮默认不发送', async () => {
+    const user = userEvent.setup()
+    stubChatFetch(sseResponse([doneEvent(1)]), sseResponse([doneEvent(2)]))
+    const original = vi.mocked(fetch).getMockImplementation()
+    const connection: MCPConnection = {
+      id: 18, name: '外部知识库', endpoint: 'https://example.net/mcp', enabled: true,
+      version: 1, has_bearer_token: true,
+      tools: [{ id: 13, name: 'lookup', description: '查找资料', policy: 'trusted_read', version: 2, trusted_read_allowed: true }],
+    }
+    const requests: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/mcp/connections')) return jsonResponse(envelope({ items: [connection] }))
+      if (url.includes('/conversations/1/messages') && init?.method === 'POST') {
+        requests.push(JSON.parse(String(init.body)))
+      }
+      return original?.(url, init)
+    }))
+    renderApp('/chat')
+    const picker = await screen.findByRole('button', { name: 'MCP 工具' })
+    await waitFor(() => expect(picker).toBeEnabled())
+    await user.click(picker)
+    await user.click(screen.getByRole('checkbox', { name: '外部知识库' }))
+    await user.click(screen.getByRole('button', { name: '完成选择' }))
+    await ask(user, '查外部資料')
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]).toMatchObject({ mcp_connection_ids: [18] })
+    await ask(user, '本地问题')
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests[1]).not.toHaveProperty('mcp_connection_ids')
+  })
+
   it('上次会话已失效时回到最近会话，主动新建后保留空白草稿', async () => {
     const user = userEvent.setup()
     localStorage.setItem('mindos.chat.conversationId', '999')

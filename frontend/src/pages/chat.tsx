@@ -15,6 +15,7 @@ import {
 } from '@/api/conversations'
 import { describeError } from '@/api/errors'
 import { memoryKeys } from '@/api/memory'
+import { fetchMCPConnections, mcpKeys } from '@/api/mcp'
 
 import { ChatWorkspace, type ConversationMenu } from './chat/chat-workspace'
 import {
@@ -58,6 +59,18 @@ export function ChatPage() {
     return Number.isSafeInteger(sourceId) && sourceId > 0 ? sourceId : readStoredConversationId()
   })
   const [creating, setCreating] = useState(false)
+  const [mcpSelection, setMCPSelection] = useState<{ conversationId: number | null; ids: number[] } | null>(null)
+  const mcpQuery = useQuery({
+    queryKey: mcpKeys.all,
+    queryFn: ({ signal }) => fetchMCPConnections(signal),
+    retry: false,
+  })
+  const mcpConnections = (mcpQuery.data?.items ?? []).filter(
+    (connection) => connection.enabled && connection.tools.some((tool) => tool.policy !== 'disabled'),
+  )
+  const selectedMCPIds = mcpSelection?.conversationId === activeId
+    ? mcpSelection.ids.filter((id) => mcpConnections.some((connection) => connection.id === id))
+    : []
   const liveTurn = useSyncExternalStore(
     subscribeLive,
     () => liveTurnOf(activeId),
@@ -227,13 +240,14 @@ export function ChatPage() {
       return
     }
     setIsDraft(true)
+    setMCPSelection(null)
     rememberConversationId(null)
     setActiveId(null)
     setCreateError('')
     setSidebarOpen(false)
   }
 
-  const run = async (question: string) => {
+  const run = async (question: string, mcpIds: number[]) => {
     let conversationId = activeId
     // 空白草稿不落库；用户发出第一句话时才创建会话。
     if (conversationId === null) {
@@ -261,7 +275,7 @@ export function ChatPage() {
       setCreating(false)
     }
 
-    await streamConversationTurn({ queryClient, ownerId, conversationId }, question, selectedId)
+    await streamConversationTurn({ queryClient, ownerId, conversationId }, question, selectedId, mcpIds)
   }
 
   const submit = (raw: string) => {
@@ -269,7 +283,8 @@ export function ChatPage() {
     if (question === '' || generating || pendingApproval || liveTurnOf(activeId)?.done?.awaiting_approval) {
       return
     }
-    void run(question)
+    setMCPSelection(null)
+    void run(question, selectedMCPIds)
   }
 
   const stop = () => {
@@ -279,6 +294,7 @@ export function ChatPage() {
   }
 
   function selectConversation(id: number) {
+    if (id !== activeId) setMCPSelection(null)
     setIsDraft(false)
     setActiveId(id)
     setSidebarOpen(false)
@@ -312,6 +328,10 @@ export function ChatPage() {
       createError={createError}
       pendingApproval={pendingApproval}
       pendingBatch={pendingBatch}
+      mcpReceipts={approvals.filter((item) => item.mcp_target && item.batch_id !== pendingApproval?.batch_id)}
+      mcpConnections={mcpConnections}
+      selectedMCPIds={selectedMCPIds}
+      selectMCP={(ids) => setMCPSelection({ conversationId: activeId, ids })}
       awaitingApproval={liveTurn?.done?.awaiting_approval === true}
       decisionError={decisionError?.conversationId === activeId ? decisionError.message : ''}
       decide={decide}

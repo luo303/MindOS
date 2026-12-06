@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
 import type { Approval } from '@/api/approvals'
-import { ApprovalBatchPanel } from '../approval-batch'
+import { ApprovalBatchPanel, MCPApprovalDetails } from '../approval-batch'
 
 it('支持切换和回改，所有决定齐全后才一次提交', async () => {
   const item: Approval = {
@@ -30,4 +30,15 @@ it('支持切换和回改，所有决定齐全后才一次提交', async () => {
   expect(onSubmit).toHaveBeenCalledExactlyOnceWith([
     { approval_id: 11, decision: 'reject' }, { approval_id: 12, decision: 'reject' },
   ])
+})
+it('显示外部操作的精确参数和未知结果，不建议重试', () => {
+  render(<MCPApprovalDetails item={{
+    id: 31, status: 'unknown', tool_name: 'mcp_3_1', summary: '发消息', arguments: {},
+    mcp_target: { connection_name: '团队工具', endpoint: 'https://example.net/mcp', tool_name: 'send' },
+    mcp_arguments: '{"id":9007199254740993}',
+    expires_at: '', result: {}, created_at: '', updated_at: '',
+  }} />)
+  expect(screen.getByText('{"id":9007199254740993}')).toBeVisible()
+  expect(screen.getByText(/结果未知，请到目标系统核对/)).toBeVisible()
+  expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
 })

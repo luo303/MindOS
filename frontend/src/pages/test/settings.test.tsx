@@ -21,6 +21,9 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
     if (input.endsWith('/chat-models')) {
       return jsonResponse(envelope({ items: getModels() }))
     }
+    if (input.endsWith('/mcp/connections')) {
+      return jsonResponse({ code: 'MCP_DISABLED', message: '此部署未启用 MCP' }, 503)
+    }
     throw new Error(`unexpected url: ${input}`)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -28,6 +31,28 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
 }
 
 describe('设置页', () => {
+  it('MCP 编辑不回填令牌，未更换时也不会把空令牌提交为清除', async () => {
+    const user = userEvent.setup()
+    const original = stubSuccessFetch().getMockImplementation()
+    const connection = { id: 3, name: '文档服务', endpoint: 'https://example.net/mcp', enabled: false, version: 1, has_bearer_token: true, tools: [] }
+    const patch = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/mcp/connections/3') && init?.method === 'PATCH') {
+        patch(JSON.parse(String(init.body)))
+        return jsonResponse(envelope(connection))
+      }
+      if (url.endsWith('/mcp/connections')) return jsonResponse(envelope({ items: [connection] }))
+      return original?.(url)
+    }))
+    renderApp('/settings')
+    const section = await screen.findByRole('region', { name: 'MCP 连接' })
+    await user.click(await within(section).findByRole('button', { name: '编辑' }))
+    const dialog = screen.getByRole('dialog', { name: '编辑 MCP 连接' })
+    expect(within(dialog).getByLabelText('Bearer 令牌（可选）')).toHaveValue('')
+    await user.click(within(dialog).getByRole('button', { name: '保存连接' }))
+    expect(patch).toHaveBeenCalledExactlyOnceWith({ name: '文档服务', endpoint: 'https://example.net/mcp' })
+  })
+
   it('在独立弹框新增与编辑模型，关闭后恢复触发按钮焦点', async () => {
     const user = userEvent.setup()
     const model = chatModelFixture()
@@ -189,7 +214,8 @@ describe('设置页', () => {
   it('后端未启动时两块卡片各自给出失败原因和重试入口', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => {
+      vi.fn(async (input: string) => {
+        if (input.endsWith('/mcp/connections')) return jsonResponse({ code: 'MCP_DISABLED', message: '此部署未启用 MCP' }, 503)
         throw new TypeError('Failed to fetch')
       }),
     )
@@ -208,9 +234,10 @@ describe('设置页', () => {
   it('非 2xx 时只展示可读文案，不展示请求编号', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        jsonResponse({ code: 'INTERNAL', message: '系统暂时无法完成此操作，请稍后重试', request_id: 'req-500' }, 500),
-      ),
+      vi.fn(async (input: string) => {
+        if (input.endsWith('/mcp/connections')) return jsonResponse({ code: 'MCP_DISABLED', message: '此部署未启用 MCP' }, 503)
+        return jsonResponse({ code: 'INTERNAL', message: '系统暂时无法完成此操作，请稍后重试', request_id: 'req-500' }, 500)
+      }),
     )
 
     renderApp('/settings')
@@ -228,6 +255,7 @@ describe('设置页', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string) => {
+        if (input.endsWith('/mcp/connections')) return jsonResponse({ code: 'MCP_DISABLED', message: '此部署未启用 MCP' }, 503)
         attempt += 1
         // 前两次（首屏两个请求）失败，重试后的请求成功
         if (attempt <= 2) {
