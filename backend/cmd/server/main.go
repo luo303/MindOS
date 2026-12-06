@@ -18,6 +18,7 @@ import (
 	"github.com/luo303/mindos/backend/internal/handler"
 	"github.com/luo303/mindos/backend/internal/knowledge"
 	"github.com/luo303/mindos/backend/internal/logging"
+	"github.com/luo303/mindos/backend/internal/mcp"
 	"github.com/luo303/mindos/backend/internal/memory"
 	"github.com/luo303/mindos/backend/internal/platform"
 	"github.com/luo303/mindos/backend/internal/router"
@@ -165,6 +166,7 @@ func run() error {
 		CheckOrigin: auth.CheckOrigin(cfg.Auth.AllowedOrigins, log.Named("auth")),
 		Knowledge:   knowledge.NewHandler(knowledgeSvc),
 		ChatModels:  chatmodel.NewHandler(chats.models),
+		MCP:         mcp.NewHandler(chats.mcp),
 		Ask:         chat.NewHandler(chats.chat),
 		Todos:       todo.NewHandler(chats.todos),
 		Memories:    memory.NewHandler(chats.memories),

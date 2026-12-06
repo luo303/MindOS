@@ -17,6 +17,7 @@ import (
 	"github.com/luo303/mindos/backend/internal/handler"
 	"github.com/luo303/mindos/backend/internal/httpx"
 	"github.com/luo303/mindos/backend/internal/knowledge"
+	"github.com/luo303/mindos/backend/internal/mcp"
 	"github.com/luo303/mindos/backend/internal/memory"
 	"github.com/luo303/mindos/backend/internal/todo"
 )
@@ -41,6 +42,7 @@ type Deps struct {
 
 	// ChatModels 是用户配置的对话模型（存库、加密、可切换）。
 	ChatModels *chatmodel.Handler
+	MCP        *mcp.Handler
 
 	// Ask 是单轮流式问答。
 	Ask *chat.Handler
@@ -123,6 +125,15 @@ func Register(e *gin.Engine, deps Deps) {
 	authed.DELETE("/chat-models/:id", deps.ChatModels.Delete)
 	authed.POST("/chat-models/:id/default", deps.ChatModels.SetDefault)
 	authed.POST("/chat-models/:id/test", deps.ChatModels.Test)
+
+	if deps.MCP != nil {
+		authed.GET("/mcp/connections", deps.MCP.List)
+		authed.POST("/mcp/connections", deps.MCP.Create)
+		authed.PATCH("/mcp/connections/:id", deps.MCP.Update)
+		authed.DELETE("/mcp/connections/:id", deps.MCP.Delete)
+		authed.POST("/mcp/connections/:id/refresh", deps.MCP.Refresh)
+		authed.PATCH("/mcp/connections/:id/tools/:toolID", deps.MCP.SetPolicy)
+	}
 
 	// 问答：SSE 流式。用 POST 而不是 GET，因为问题在 body 里，
 	// 而且它不该被浏览器或代理缓存。

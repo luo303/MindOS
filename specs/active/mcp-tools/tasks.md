@@ -11,10 +11,11 @@ Status: Approved
   - 实现顺序：先写传输契约和网络边界测试；再实现端点规范化、受限 HTTP 传输及会话初始化、列表、调用和关闭；最后运行本任务门禁，不修改 Agent、设置路由或数据库。
   - 验证记录：官方 Go MCP SDK `v1.9.0`；本机 TLS 假服务覆盖分页目录完整性、JSON/SSE、拒绝续调与反向调用、网络和响应边界。后端 `go build ./...`、`go vet ./...`、`go test -race -count=1 ./...` 通过；未配置 `MINDOS_TEST_DSN`，真库集成用例跳过。未发送真实 MCP 请求，百炼冒烟留至 T-05。
 
-- [ ] T-02：实现账号隔离的连接、刷新和逐工具授权 API。
+- [x] T-02：实现账号隔离的连接、刷新和逐工具授权 API。
   - 对应需求：`R-01`、`R-02`、`NFR-01`、`NFR-04`。
   - 改动范围：`backend/internal/mcp/`、成对 SQL 迁移、`backend/internal/config/`、`backend/internal/router/router.go`、`backend/cmd/server/`、`backend/.env.example`。
   - 验收：`go test -race -count=1 ./internal/mcp ./internal/config ./internal/router`；用 `MINDOS_TEST_DSN` 在独立 PostgreSQL 测试库验证配对迁移、跨账号查询、密文绑定、目录失败不覆盖、定义变更及并发更新。未启用的部署不允许连接管理触发网络。
+  - 验证记录：独立 PostgreSQL 16 + pgvector 上通过上述竞态测试和 0034 回退重升，未连接应用数据库。
 
 - [ ] T-03：在会话轮次动态装配已授权工具，先验证可信读路径。
   - 对应需求：`R-02`、`R-03`、`R-05`、`R-07`、`NFR-03`、`NFR-04`。

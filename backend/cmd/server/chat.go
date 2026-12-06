@@ -13,13 +13,16 @@ import (
 	"github.com/luo303/mindos/backend/internal/chatmodel"
 	"github.com/luo303/mindos/backend/internal/config"
 	"github.com/luo303/mindos/backend/internal/knowledge"
+	"github.com/luo303/mindos/backend/internal/mcp"
 	"github.com/luo303/mindos/backend/internal/memory"
+	platformmcp "github.com/luo303/mindos/backend/internal/platform/mcp"
 	"github.com/luo303/mindos/backend/internal/todo"
 )
 
 type chatServices struct {
 	chat           *chat.Service
 	models         *chatmodel.Service
+	mcp            *mcp.Service
 	todos          *todo.Service
 	memories       *memory.Service
 	messageIndexer *chat.MessageIndexer
@@ -45,6 +48,7 @@ func newChatServices(
 	// prober 用 agent.Probe：连通性测试必须走问答用的同一个客户端，
 	// "探针能过、真实调用失败"是最没用的测试结果。
 	chatModelSvc := chatmodel.NewService(chatmodel.NewRepository(db), modelCipher, agent.Probe)
+	mcpSvc := mcp.NewService(db, modelCipher, &platformmcp.Client{}, cfg.MCP.Enabled)
 	log.Info("chat model config ready", zap.String("data_dir", cfg.App.DataDir))
 
 	// —— 检索与问答 ——
@@ -103,6 +107,7 @@ func newChatServices(
 	return chatServices{
 		chat:           chatSvc,
 		models:         chatModelSvc,
+		mcp:            mcpSvc,
 		todos:          todoSvc,
 		memories:       preferences,
 		messageIndexer: messageIndexer,

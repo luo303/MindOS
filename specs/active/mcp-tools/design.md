@@ -54,4 +54,4 @@ Status: Approved
 ## 待确认问题
 
 - SDK `v1.9.0` 的默认多轮调用也可在旧协议上重发，已显式关闭；入站反向调用只允许无业务数据的 ping，拒绝 completion、sampling、elicitation 等方法。首版不接受续调结果；没有内容或结构化结果的响应按不确定处理。外层 HTTP 限制整个响应，SDK 同时限制单个 SSE 事件；会话关闭 DELETE 以 SDK 的 5 秒上限收口。
-- TODO：阿里云百炼真实端点和认证方式，见 [需求的待确认问题](requirements.md#待确认问题)。
+- 百炼独立 MCP 端点与 Bearer 认证方式已由项目所有者确认；真实连通和调用结果仍待验收。

@@ -23,6 +23,7 @@ type Config struct {
 	Embedding EmbeddingConfig
 	Rag       RagConfig
 	Agent     AgentConfig
+	MCP       MCPConfig
 	Job       JobConfig
 	Reaper    ReaperConfig
 	Rabbit    RabbitConfig
@@ -137,6 +138,10 @@ type RagConfig struct {
 type AgentConfig struct {
 	MaxSteps    int
 	TokenBudget int64
+}
+
+type MCPConfig struct {
+	Enabled bool
 }
 
 type JobConfig struct {
@@ -254,6 +259,9 @@ func Load() (*Config, error) {
 		Agent: AgentConfig{
 			MaxSteps:    reader.integer("AGENT_MAX_STEPS", 30),
 			TokenBudget: reader.integer64("AGENT_TOKEN_BUDGET", 200000),
+		},
+		MCP: MCPConfig{
+			Enabled: reader.boolean("MCP_ENABLED", false),
 		},
 	}
 	cfg.Job = JobConfig{

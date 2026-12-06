@@ -47,4 +47,4 @@ Lore 目前通过 Go 原生 Agent 调用内置的知识、记忆和待办工具�
 ## 待确认问题
 
 - 首版公网限定已确认，不加内网例外。真实冒烟候选为[阿里云百炼 WebSearch MCP](https://bailian.console.aliyun.com/cn-beijing/store/mcp/detail/WebSearch)，只验证外接 MCP，不交付内置联网搜索。自动化与故障演练全部使用假服务；真实验收至多一次只读调用，不使用聊天中披露的令牌。
-- TODO：验收前确认实际 Streamable HTTP 端点和认证方式；控制台展示页不是 MCP 端点。使用轮换后的令牌；若服务要求在 URL 中携带令牌，不为冒烟放宽凭据边界。
+- 项目所有者确认该服务提供独立的 Streamable HTTP SDK 端点，以 `Authorization: Bearer ${DASHSCOPE_API_KEY}` 认证，与首版凭据边界一致。控制台展示页不是 MCP 端点。真实验收使用轮换后从本地环境提供的令牌。

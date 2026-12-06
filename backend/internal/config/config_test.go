@@ -19,6 +19,21 @@ func setRequiredEnv(t *testing.T) {
 	// 留给用例自己断言默认值。
 }
 
+func TestMCPEnabledIsOptIn(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setRequiredEnv(t)
+	t.Setenv("MCP_ENABLED", "")
+	cfg, err := Load()
+	if err != nil || cfg.MCP.Enabled {
+		t.Fatalf("default Load = %v, err = %v", cfg, err)
+	}
+	t.Setenv("MCP_ENABLED", "true")
+	cfg, err = Load()
+	if err != nil || !cfg.MCP.Enabled {
+		t.Fatalf("enabled Load = %v, err = %v", cfg, err)
+	}
+}
+
 // TestLoadRejectsInvalidTypedConfig 直接守住启动路径：多个配置同时写错时一次报全。
 func TestLoadRejectsInvalidTypedConfig(t *testing.T) {
 	t.Chdir(t.TempDir()) // 不读取仓库里的 .env，让测试只受显式环境变量影响
