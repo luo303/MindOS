@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"time"
@@ -19,19 +20,27 @@ type BatchItem struct {
 	Position, Ordinal                                            int
 	CallID, Tool, Summary                                        string
 	Arguments                                                    json.RawMessage
+	Target                                                       *MCPTarget
 	ExpiresAt                                                    time.Time
 }
 
 // CreateBatchItem 创建提案；调用方用同一短事务保存所有提案和快照。
 func (service *Service) CreateBatchItem(ctx context.Context, item BatchItem) error {
 	var args JSON
-	if err := json.Unmarshal(item.Arguments, &args); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(item.Arguments))
+	decoder.UseNumber()
+	if err := decoder.Decode(&args); err != nil {
 		return err
+	}
+	var bindingHash, mcpArguments string
+	if item.Target != nil {
+		bindingHash, mcpArguments = item.Target.BindingHash, string(item.Arguments)
 	}
 	return service.repo.WithBatch(ctx).Create(&Request{OwnerID: item.OwnerID, ConversationID: &item.ConversationID,
 		UserMessageID: &item.UserMessageID, ChatModelID: &item.ChatModelID, BatchID: &item.BatchID,
 		BatchPosition: &item.Position, CallOrdinal: &item.Ordinal, ToolCallID: &item.CallID,
 		ToolName: item.Tool, Summary: item.Summary, Arguments: args, Result: JSON{},
+		MCPTarget: item.Target, MCPBindingHash: bindingHash, MCPArguments: mcpArguments,
 		Status: StatusPending, ExpiresAt: item.ExpiresAt}).Error
 }
 

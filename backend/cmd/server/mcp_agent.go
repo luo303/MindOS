@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"gorm.io/gorm"
 
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/chat"
@@ -38,6 +39,10 @@ func (adapter mcpAgent) Validate(ctx context.Context, owner int64, tool agent.Ex
 	return adapter.service.ValidateBinding(ctx, owner, mcpBinding(tool.Target))
 }
 
+func (adapter mcpAgent) ValidateWrite(ctx context.Context, tx *gorm.DB, owner int64, target agent.ExternalTarget) error {
+	return adapter.service.ValidateBindingTx(ctx, tx, owner, mcpBinding(target))
+}
+
 func (adapter mcpAgent) prepare(ctx context.Context, owner int64, target agent.ExternalTarget, args json.RawMessage) (agent.ExternalCall, func(), error) {
 	prepared, err := adapter.service.Prepare(ctx, owner, mcpBinding(target), args)
 	if err != nil {
@@ -63,6 +68,6 @@ func mcpBinding(target agent.ExternalTarget) mcp.ToolBinding {
 
 func withMCPAgent(builder *agent.Builder, service *chat.Service, connections *mcp.Service) {
 	adapter := mcpAgent{service: connections}
-	builder.WithExternalTools(adapter.prepare)
+	builder.WithExternalTools(adapter.prepare).WithExternalWriteValidation(mcp.ValidateArguments)
 	service.WithExternalTools(adapter)
 }

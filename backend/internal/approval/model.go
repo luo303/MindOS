@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"bytes"
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ const (
 	StatusRejected  = "rejected"
 	StatusCompleted = "completed"
 	StatusFailed    = "failed"
+	StatusUnknown   = "unknown"
 )
 
 // JSON 是 jsonb 与 map 之间的桥。
@@ -45,7 +47,16 @@ func (j *JSON) Scan(src any) error {
 		*j = JSON{}
 		return nil
 	}
-	return json.Unmarshal(raw, (*map[string]any)(j))
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	return decoder.Decode((*map[string]any)(j))
+}
+
+type MCPTarget struct {
+	ConnectionName string `json:"connection_name"`
+	Endpoint       string `json:"endpoint"`
+	ToolName       string `json:"tool_name"`
+	BindingHash    string `json:"-"`
 }
 
 // Request 是一条待审批的 AI 写操作。
@@ -66,6 +77,9 @@ type Request struct {
 	ToolName       string     `gorm:"column:tool_name" json:"tool_name"`
 	Arguments      JSON       `gorm:"column:arguments;type:jsonb" json:"arguments"`
 	Summary        string     `gorm:"column:summary" json:"summary"`
+	MCPTarget      *MCPTarget `gorm:"type:jsonb;serializer:json" json:"mcp_target,omitempty"`
+	MCPBindingHash string     `json:"-"`
+	MCPArguments   string     `json:"mcp_arguments,omitempty"`
 
 	PartialAnswer string     `gorm:"column:partial_answer" json:"partial_answer,omitempty"`
 	Status        string     `gorm:"column:status" json:"status"`

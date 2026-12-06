@@ -63,3 +63,27 @@ func TestResumeDropsRevokedExternalResultButKeepsCallPair(t *testing.T) {
 		t.Fatalf("revoked call not sanitized: %+v", state.Messages)
 	}
 }
+
+func TestExternalWritePausesWithoutPreflight(t *testing.T) {
+	target := ExternalTarget{ConnectionID: 1, ToolID: 2, Name: "create", Policy: ExternalApprovalRequired}
+	tool := ExternalTool{Target: target, Schema: json.RawMessage(`{"type":"object"}`), Policy: ExternalApprovalRequired}
+	builder := NewBuilder(nil, nil, nil, DefaultLimits(), 1).WithExternalTools(
+		func(context.Context, int64, ExternalTarget, json.RawMessage) (ExternalCall, func(), error) {
+			t.Fatal("prepared remote write before approval")
+			return nil, nil, nil
+		},
+	).WithExternalWriteValidation(func(_ json.RawMessage, args json.RawMessage) (json.RawMessage, error) { return args, nil })
+	model := &chatmodel.Resolved{ID: 1, BaseURL: "https://example.com", Model: "fixture"}
+	runner := builder.Build(model, RunMeta{OwnerID: 1, ConversationID: 2, CheckpointID: "write", ExternalTools: []ExternalTool{tool}},
+		NewRegistry(), "", nil).(*Native)
+	runner.stream = func(_ context.Context, _ []ModelMessage, tools []ModelTool, _ int, _ func(string) error) (ModelTurn, error) {
+		if len(tools) != 1 || tools[0].Name != target.ModelName() {
+			t.Fatalf("missing external tool: %+v", tools)
+		}
+		return ModelTurn{Message: ModelMessage{Role: "assistant", Calls: []ModelCall{{ID: "write", Name: tools[0].Name, Arguments: `{"item":"one"}`}}}}, nil
+	}
+	state, result, err := runner.Run(t.Context(), []HistoryMessage{{Role: "user", Content: "create item"}}, Journal{}, func(string) error { return nil })
+	if err != nil || result != nil || state.Cursor != 0 || len(state.Proposals()) != 1 || state.Proposals()[0].Proposal.Target == nil {
+		t.Fatalf("expected pending proposal: state=%+v result=%+v err=%v", state, result, err)
+	}
+}

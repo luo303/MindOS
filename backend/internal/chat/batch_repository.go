@@ -55,8 +55,9 @@ type approvalBatch struct {
 func (approvalBatch) TableName() string { return "agent_approval_batches" }
 
 type batchRepository struct {
-	db        *gorm.DB
-	approvals *approval.Service
+	db               *gorm.DB
+	approvals        *approval.Service
+	validateExternal func(context.Context, *gorm.DB, int64, agent.ExternalTarget) error
 }
 
 func approvalTx(ctx context.Context, db *gorm.DB, fn func(context.Context, *gorm.DB) error) error {
@@ -147,6 +148,11 @@ func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation
 }
 
 func (repo *batchRepository) pause(ctx context.Context, meta agent.RunMeta, prior *approvalBatch, state *agent.State) (DonePayload, error) {
+	for _, step := range state.Steps {
+		if step.Proposal != nil && step.Proposal.Target != nil {
+			step.Proposal.ExternalArguments = string(step.Proposal.Arguments)
+		}
+	}
 	row := approvalBatch{OwnerID: meta.OwnerID, ConversationID: meta.ConversationID, UserMessageID: meta.UserMessageID,
 		ChatModelID: meta.ChatModelID, RunKey: meta.CheckpointID, MemoryEnabled: meta.MemoryEnabled, Status: batchPending,
 		ExpiresAt: time.Now().UTC().Add(approval.DefaultTTL), PartialAnswer: state.Answer}
@@ -183,7 +189,7 @@ func (repo *batchRepository) pause(ctx context.Context, meta agent.RunMeta, prio
 			if err := approvals.CreateBatchItem(ctx, approval.BatchItem{OwnerID: row.OwnerID, ConversationID: row.ConversationID,
 				UserMessageID: row.UserMessageID, ChatModelID: row.ChatModelID, BatchID: row.ID, Position: index + 1,
 				Ordinal: step.Ordinal, CallID: step.Call.ID, Tool: step.Call.Name, Summary: step.Proposal.Summary,
-				Arguments: step.Proposal.Arguments, ExpiresAt: row.ExpiresAt}); err != nil {
+				Arguments: step.Proposal.Arguments, Target: mcpApprovalTarget(step.Proposal.Target), ExpiresAt: row.ExpiresAt}); err != nil {
 				return err
 			}
 			if err := auditStep(ctx, tx, meta, row.Generation, step, "proposal", agent.ToolResult{Outcome: "pending"}); err != nil {
@@ -214,6 +220,9 @@ func (repo *batchRepository) close(ctx context.Context, tx *gorm.DB, row *approv
 		response = marshalJSON(done)
 	}
 	if status == batchFailed || status == batchExpired {
+		if err := closeMCPWrites(tx, row); err != nil {
+			return err
+		}
 		if err := repo.approvals.InTransaction(tx).CloseBatchItems(ctx, row.OwnerID, row.ConversationID, row.ID, status); err != nil {
 			return err
 		}

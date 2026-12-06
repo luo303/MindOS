@@ -105,10 +105,13 @@ func (repo *batchRepository) claim(ctx context.Context, owner, id int64, decisio
 			step := &state.Steps[index]
 			if item, ok := byOrdinal[step.Ordinal]; ok {
 				if step.Proposal == nil || *item.ToolCallID != step.Call.ID || item.ToolName != step.Call.Name ||
-					(index < state.Cursor) != (item.Status != approval.StatusPending) {
+					(index < state.Cursor) != (item.Status != approval.StatusPending) || !matchesMCPApproval(step.Proposal, item) {
 					return errors.New("approval does not match checkpoint step")
 				}
 				step.ApprovalID, step.Decision = item.ID, byID[item.ID]
+				if step.Proposal.Target != nil {
+					step.Proposal.Arguments = json.RawMessage(item.MCPArguments)
+				}
 				matched++
 			} else if step.ApprovalID != 0 || step.Decision != "" {
 				return errors.New("checkpoint contains a decision from another batch")

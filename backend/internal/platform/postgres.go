@@ -45,6 +45,7 @@ func NewPostgres(ctx context.Context, cfg config.DBConfig, log *zap.Logger) (*go
 				SlowThreshold:             SlowQueryThreshold,
 				LogLevel:                  gormLoggerLevel(cfg), // dev 下打全部 SQL，生产只打慢 SQL 和错误
 				IgnoreRecordNotFoundError: true,
+				ParameterizedQueries:      true,
 				Colorful:                  false,
 			},
 		),

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/approval"
@@ -30,6 +31,7 @@ type RunStore interface {
 type ExternalTools interface {
 	Load(ctx context.Context, ownerID int64, connectionIDs []int64) ([]agent.ExternalTool, error)
 	Validate(ctx context.Context, ownerID int64, tool agent.ExternalTool) error
+	ValidateWrite(ctx context.Context, tx *gorm.DB, ownerID int64, target agent.ExternalTarget) error
 }
 
 // Service 编排一次问答。
@@ -48,6 +50,9 @@ type Service struct {
 
 func (s *Service) WithExternalTools(tools ExternalTools) *Service {
 	s.external = tools
+	if s.batches != nil && tools != nil {
+		s.batches.validateExternal = tools.ValidateWrite
+	}
 	return s
 }
 

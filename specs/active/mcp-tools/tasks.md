@@ -23,10 +23,11 @@ Status: Approved
   - 验收：`go test -race -count=1 ./internal/agent ./internal/chat ./internal/mcp`；用假模型选择对应 Schema 工具，核对仅外发允许的参数、轮次预算、记忆提炼跳过、授权撤销、运行中定义变更和未选 MCP 的行为回归。此任务完毕仍不对模型开放未实现安全执行的远程写工具。
   - 验证记录：上述竞态测试与服务装配测试在临时 PostgreSQL 环境通过；假 MCP 服务确认目录变化时零调用、调用仅携带工具参数、预检对象不能重复调用。
 
-- [ ] T-04：复用审批批次，增加 MCP 写回执和故障恢复。
+- [x] T-04：复用审批批次，增加 MCP 写回执和故障恢复。
   - 对应需求：`R-04`、`R-05`、`R-06`、`R-07`、`NFR-01`、`NFR-04`。
   - 改动范围：`backend/internal/agent/runtime*.go`、`backend/internal/agent/resume_context.go`、`backend/internal/chat/batch_*.go`、`backend/internal/approval/`、会话关闭路径、成对 SQL 迁移。
   - 验收：配置 `MINDOS_TEST_DSN` 后运行 `go test -race -count=1 ./internal/agent ./internal/approval ./internal/chat`；验证混合批次、拒绝、部分完成、旧断点、配置撤销、各故障窗口、代次切换、重复提交和历史结果。用假远端统计 `tools/call` 与副作用次数，确认结果未知不被记为未执行或重复发送。
+  - 验证记录：临时 PostgreSQL 16 + pgvector 上通过全量后端竞态测试和成对迁移。新增用例覆盖同批待办与远程写、拒绝、跨恢复代次的回执、精确参数、重复提交、原执行请求标识和结果未知投影；暂未用真实外部写服务执行操作。
 
 - [ ] T-05：完成设置、聊天选择与审批 UI，验证端到端并更新文档。
   - 对应需求：`R-01`–`R-07`、`NFR-01`–`NFR-04`。

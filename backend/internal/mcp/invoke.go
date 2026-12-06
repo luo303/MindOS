@@ -151,6 +151,9 @@ func (s *Service) Prepare(ctx context.Context, ownerID int64, binding ToolBindin
 	if err != nil {
 		return nil, err
 	}
+	if binding.Policy == PolicyApprovalRequired {
+		args = bytes.Clone(arguments)
+	}
 	token, err := s.bearerToken(conn)
 	if err != nil {
 		return nil, err

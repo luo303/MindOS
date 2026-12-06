@@ -91,7 +91,11 @@ func (runner *Native) refreshContext(ctx context.Context, state *State) error {
 		}
 		if message.Role == "tool" {
 			if name := callNames[message.ToolCallID]; strings.HasPrefix(name, "mcp_") && !externalAllowed[name] {
-				message.Content = "暂停前的外部工具结果已不可用。"
+				if message.ExternalOutcome == "unknown" {
+					message.Content = "外部操作结果未知，请到目标系统核对，不要直接重试。"
+				} else {
+					message.Content = "暂停前的外部工具结果已不可用。"
+				}
 			}
 			switch callNames[message.ToolCallID] {
 			case "search_memory":

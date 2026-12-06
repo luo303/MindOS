@@ -10,10 +10,12 @@ import (
 )
 
 type runtimeTool struct {
-	definition ModelTool
-	read       func(context.Context, string) (string, error)
-	propose    func(string) (*Proposal, error)
-	write      func(context.Context, json.RawMessage, int64) (string, error)
+	definition      ModelTool
+	read            func(context.Context, string) (string, error)
+	propose         func(string) (*Proposal, error)
+	write           func(context.Context, json.RawMessage, int64) (string, error)
+	prepareExternal func(context.Context, json.RawMessage) (ExternalCall, func(), error)
+	externalTarget  *ExternalTarget
 }
 
 func toolDefinition(name, description, props string, required []string) ModelTool {
@@ -93,6 +95,26 @@ func (runner *Native) execute(ctx context.Context, state *State, step Step, tool
 		}
 	}
 	start := time.Now()
+	if step.Proposal != nil && step.Proposal.Target != nil && step.Decision == "approve" {
+		if journal.External == nil {
+			return errors.New("external approval requires a receipt journal")
+		}
+		var prepare ExternalPreflight
+		if tool.externalTarget != nil && *tool.externalTarget == *step.Proposal.Target && step.Proposal.Version == 1 {
+			prepare = func(ctx context.Context) (ExternalCall, func(), error) {
+				return tool.prepareExternal(ctx, step.Proposal.Arguments)
+			}
+		}
+		if err := journal.External(ctx, state, step, prepare, func(result ToolResult) {
+			runner.advanceTool(state, step, result)
+		}); err != nil {
+			return err
+		}
+		if progress != nil {
+			return progress(ToolProgress{Kind: "tool_ended", Tool: step.Call.Name, CallID: step.Call.ID})
+		}
+		return nil
+	}
 	result := ToolResult{Outcome: "ok"}
 	if step.Invalid != "" {
 		result.Content, result.Outcome = step.Invalid, "invalid"
@@ -134,13 +156,7 @@ func (runner *Native) execute(ctx context.Context, state *State, step Step, tool
 			}
 		}
 		result.LatencyMS = time.Since(start).Milliseconds()
-		state.Messages = append(state.Messages, ModelMessage{Role: "tool", ToolCallID: step.Call.ID, Content: result.Content})
-		state.Cursor++
-		state.Hits = runner.registry.All()
-		state.LastCitation = runner.registry.last
-		if runner.audits != nil {
-			state.SQLAudits = runner.audits.all()
-		}
+		runner.advanceTool(state, step, result)
 		return result, nil
 	}
 	if journal.Commit != nil {
@@ -156,6 +172,20 @@ func (runner *Native) execute(ctx context.Context, state *State, step Step, tool
 		return progress(ToolProgress{Kind: "tool_ended", Tool: step.Call.Name, CallID: step.Call.ID})
 	}
 	return nil
+}
+
+func (runner *Native) advanceTool(state *State, step Step, result ToolResult) {
+	message := ModelMessage{Role: "tool", ToolCallID: step.Call.ID, Content: result.Content}
+	if step.Proposal != nil && step.Proposal.Target != nil {
+		message.ExternalOutcome = result.Outcome
+	}
+	state.Messages = append(state.Messages, message)
+	state.Cursor++
+	state.Hits = runner.registry.All()
+	state.LastCitation = runner.registry.last
+	if runner.audits != nil {
+		state.SQLAudits = runner.audits.all()
+	}
 }
 
 func isJSONObject(raw string) bool {

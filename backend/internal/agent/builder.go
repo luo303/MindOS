@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/luo303/mindos/backend/internal/chatmodel"
 	"github.com/luo303/mindos/backend/internal/todo"
@@ -22,14 +23,15 @@ type Runner interface {
 
 // Builder 为每个请求构造执行体；引用编号表不能在请求间共享。
 type Builder struct {
-	retriever       Retriever
-	sqlRunner       SQLRunner
-	todos           *todo.Service
-	limits          Limits
-	maxResults      int
-	memory          MemorySearch
-	visibleChunks   func(context.Context, int64, []int64) ([]int64, error)
-	externalPrepare ExternalPrepare
+	retriever        Retriever
+	sqlRunner        SQLRunner
+	todos            *todo.Service
+	limits           Limits
+	maxResults       int
+	memory           MemorySearch
+	visibleChunks    func(context.Context, int64, []int64) ([]int64, error)
+	externalPrepare  ExternalPrepare
+	externalValidate func(json.RawMessage, json.RawMessage) (json.RawMessage, error)
 }
 
 // WithMemorySearch 在启动装配阶段注入独立的跨会话记忆检索。

@@ -29,12 +29,15 @@ func (r *Repository) ListByConversation(ctx context.Context, ownerID, conversati
 			CASE WHEN batch.status IN ('pending', 'resuming') AND batch.expires_at <= now() THEN 'expired'
 			WHEN batch.status = 'resuming' AND batch.lease_until <= now() THEN 'retryable'
 			ELSE batch.status END AS batch_status,
-			CASE WHEN agent_approvals.status = 'pending' AND agent_approvals.expires_at <= now()
+			CASE WHEN receipt.status = 'in_flight' AND receipt.generation = batch.generation AND batch.lease_until > now() THEN 'executing'
+			WHEN receipt.status = 'in_flight' THEN 'unknown'
+			WHEN agent_approvals.status = 'pending' AND agent_approvals.expires_at <= now()
 			THEN 'expired' ELSE agent_approvals.status END AS status,
 			COALESCE((SELECT count(*) FROM agent_approvals AS sibling
 			WHERE sibling.owner_id = agent_approvals.owner_id AND sibling.batch_id = batch.id), 0) AS batch_size,
 			COALESCE(batch.partial_answer, agent_approvals.partial_answer) AS partial_answer`).
 		Joins("LEFT JOIN agent_approval_batches AS batch ON batch.id = agent_approvals.batch_id AND batch.owner_id = agent_approvals.owner_id AND batch.conversation_id = agent_approvals.conversation_id").
+		Joins("LEFT JOIN mcp_write_receipts AS receipt ON receipt.approval_id = agent_approvals.id AND receipt.owner_id = agent_approvals.owner_id AND receipt.conversation_id = agent_approvals.conversation_id AND receipt.batch_id = agent_approvals.batch_id").
 		Where("agent_approvals.owner_id = ? AND agent_approvals.conversation_id = ?", ownerID, conversationID)
 	if status != "" && status != "all" {
 		query = query.Where("agent_approvals.status = ?", status)

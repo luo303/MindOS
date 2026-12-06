@@ -41,6 +41,22 @@ func (r *ConversationRepository) Create(ctx context.Context, conv *Conversation)
 // 只能在事务提交后由 indexer 按 conversation_id 异步清理。
 func (r *ConversationRepository) DeleteConversation(ctx context.Context, ownerID, conversationID int64) error {
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockConversation(tx, ownerID, conversationID); err != nil {
+			return err
+		}
+		var batch approvalBatch
+		batchErr := tx.Where("owner_id = ? AND conversation_id = ? AND status = ?", ownerID, conversationID, batchResuming).
+			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&batch).Error
+		if batchErr == nil {
+			if batch.LeaseUntil != nil && batch.LeaseUntil.After(time.Now()) {
+				return errBatchBusy
+			}
+			if err := closeMCPWrites(tx, &batch); err != nil {
+				return err
+			}
+		} else if !errors.Is(batchErr, gorm.ErrRecordNotFound) {
+			return batchErr
+		}
 		res := tx.Where("owner_id = ? AND id = ?", ownerID, conversationID).Delete(&Conversation{})
 		if res.Error != nil {
 			return res.Error

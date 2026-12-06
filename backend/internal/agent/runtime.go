@@ -22,9 +22,11 @@ type Native struct {
 
 // Proposal 是通过静态校验、尚未执行的写请求。
 type Proposal struct {
-	Arguments json.RawMessage
-	Summary   string
-	Version   int
+	Arguments         json.RawMessage
+	Summary           string
+	Version           int
+	Target            *ExternalTarget `json:",omitempty"`
+	ExternalArguments string          `json:",omitempty"`
 }
 
 // Step 对应一条模型工具调用。只有持久化认领可以填入审批编号和决定。
@@ -79,8 +81,9 @@ type ToolResult struct {
 // 对已批准的写入，execute 与游标/结果/审计必须使用同一事务。
 // 读工具在事务外完成，闭包只将其结果追加到状态。
 type Journal struct {
-	Commit func(ctx context.Context, state *State, step Step, execute func(context.Context) (ToolResult, error)) error
-	Save   func(context.Context, *State) error
+	Commit   func(ctx context.Context, state *State, step Step, execute func(context.Context) (ToolResult, error)) error
+	Save     func(context.Context, *State) error
+	External func(context.Context, *State, Step, ExternalPreflight, func(ToolResult)) error
 }
 
 // Run 从构建好的会话上下文开始；result 为 nil 且无错误表示等待审批。

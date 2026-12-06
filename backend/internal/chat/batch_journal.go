@@ -56,6 +56,9 @@ func (repo *batchRepository) journal(meta agent.RunMeta, claimed *approvalBatch)
 		})
 	}}
 	if claimed != nil {
+		journal.External = func(ctx context.Context, state *agent.State, step agent.Step, prepare agent.ExternalPreflight, advance func(agent.ToolResult)) error {
+			return repo.executeMCP(ctx, meta, claimed, state, step, prepare, advance)
+		}
 		journal.Save = func(ctx context.Context, state *agent.State) error {
 			return approvalTx(ctx, repo.db, func(_ context.Context, tx *gorm.DB) error {
 				return saveBatchState(tx, claimed, state)
