@@ -4,7 +4,6 @@ import type { MCPConnection, MCPPolicy, MCPTool } from '@/api/types'
 
 const connectionsPath = '/mcp/connections'
 export const mcpKeys = { all: ['mcp-connections'] as const }
-export const MAX_MCP_CONNECTIONS_PER_TURN = 3
 export type MCPConfiguration = { name: string; endpoint: string; bearer_token?: string }
 
 export async function fetchMCPConnections(signal?: AbortSignal) {

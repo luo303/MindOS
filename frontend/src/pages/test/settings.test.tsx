@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { MCPConnection } from '@/api/types'
 import { envelope, jsonResponse, chatModelFixture, settingsFixture, systemStatusFixture } from '@/test/fixtures'
 import { renderApp } from '@/test/render-app'
 
@@ -31,6 +32,47 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
 }
 
 describe('设置页', () => {
+  it('从对应连接启停服务，展开工具说明后仍需确认只读授权', async () => {
+    const user = userEvent.setup()
+    const original = stubSuccessFetch().getMockImplementation()
+    let connection: MCPConnection = {
+      id: 3, name: '文档服务', endpoint: 'https://example.net/mcp', enabled: false, version: 1,
+      has_bearer_token: true, tools: [{ id: 7, name: 'search', description: '搜索已发布的文档',
+        policy: 'disabled', version: 2, trusted_read_allowed: true }],
+    }
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/mcp/connections/3') && init?.method === 'PATCH') {
+        const { enabled } = JSON.parse(String(init.body))
+        connection = { ...connection, enabled }
+        return jsonResponse(envelope(connection))
+      }
+      if (url.endsWith('/mcp/connections')) return jsonResponse(envelope({ items: [connection] }))
+      return original?.(url)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp('/settings')
+
+    const toggle = await screen.findByRole('checkbox', { name: '启用 文档服务' })
+    expect(toggle).not.toBeChecked()
+    await user.click(toggle)
+    await waitFor(() => expect(toggle).toBeChecked())
+    await user.click(toggle)
+    await waitFor(() => expect(toggle).not.toBeChecked())
+
+    const description = screen.getByText('搜索已发布的文档')
+    expect(description).not.toBeVisible()
+    await user.click(screen.getByText('search', { exact: true }))
+    expect(description).toBeVisible()
+
+    const policy = screen.getByRole('combobox', { name: 'search 的授权方式' })
+    await user.selectOptions(policy, 'trusted_read')
+    const dialog = screen.getByRole('dialog', { name: '信任为只读' })
+    expect(dialog).toHaveTextContent('发送模型生成的参数')
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(policy).toHaveValue('disabled')
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/tools/7'))).toBe(false)
+  })
+
   it('MCP 编辑不回填令牌，未更换时也不会把空令牌提交为清除', async () => {
     const user = userEvent.setup()
     const original = stubSuccessFetch().getMockImplementation()

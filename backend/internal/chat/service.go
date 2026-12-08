@@ -29,6 +29,7 @@ type RunStore interface {
 }
 
 type ExternalTools interface {
+	// Load with nil connection IDs reads the account's enabled tools.
 	Load(ctx context.Context, ownerID int64, connectionIDs []int64) ([]agent.ExternalTool, error)
 	Validate(ctx context.Context, ownerID int64, tool agent.ExternalTool) error
 	ValidateWrite(ctx context.Context, tx *gorm.DB, ownerID int64, target agent.ExternalTarget) error

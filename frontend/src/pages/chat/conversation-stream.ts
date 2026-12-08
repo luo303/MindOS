@@ -60,7 +60,6 @@ export async function streamConversationTurn(
   context: ConversationStream,
   question: string,
   modelId: number | null,
-  mcpConnectionIds: number[] = [],
 ): Promise<void> {
   const { queryClient, conversationId } = context
   const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
@@ -72,7 +71,7 @@ export async function streamConversationTurn(
   try {
     await sendConversationMessage(
       conversationId,
-      { question, chatModelId: modelId ?? undefined, mcpConnectionIds },
+      { question, chatModelId: modelId ?? undefined },
       {
         ...progressHandlers,
         onDone: (payload) => {

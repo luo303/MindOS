@@ -6,7 +6,7 @@ import { Link, useSearchParams } from 'react-router'
 import type { Approval, BatchDecision } from '@/api/approvals'
 import type { Conversation } from '@/api/conversations'
 import { describeError } from '@/api/errors'
-import type { ChatModel, MCPConnection } from '@/api/types'
+import type { ChatModel } from '@/api/types'
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
 import { ErrorState } from '@/components/error-state'
 import { SlidingPill } from '@/components/sliding-pill'
@@ -19,7 +19,6 @@ import { ChatComposer } from './chat-composer'
 import type { Turn } from './format'
 import { MessageViewport } from './message-viewport'
 import { ModelSelect } from './model-select'
-import { MCPPicker } from './mcp-picker'
 import { TurnCard } from './turn-card'
 
 type QueryStatus = Pick<UseQueryResult, 'isPending' | 'isError' | 'error'>
@@ -45,9 +44,6 @@ type Props = {
   pendingApproval: Approval | null
   pendingBatch: Approval[] | null
   mcpReceipts: Approval[]
-  mcpConnections: MCPConnection[]
-  selectedMCPIds: number[]
-  selectMCP: (ids: number[]) => void
   awaitingApproval: boolean
   decisionError: string
   decide: (decision: BatchDecision[]) => void
@@ -67,7 +63,7 @@ type Props = {
 export function ChatWorkspace({
   activeId, activeConversation, conversations, conversationsQuery, models, modelsQuery,
   selectedId, chooseModel, turns, messagesQuery, generating, showEmpty, noModel,
-  createError, pendingApproval, pendingBatch, mcpReceipts, mcpConnections, selectedMCPIds, selectMCP,
+  createError, pendingApproval, pendingBatch, mcpReceipts,
   awaitingApproval, decisionError, decide, submit, stop,
   startNewConversation, onSelectConversation, sidebarOpen, setSidebarOpen,
   contextMenu, setContextMenu, deleteTarget, setDeleteTarget, deleteMutation,
@@ -275,8 +271,6 @@ export function ChatWorkspace({
                 <ChatComposer
                   onSubmit={submit}
                   pending={generating}
-                  tools={<MCPPicker connections={mcpConnections} selected={selectedMCPIds} onChange={selectMCP}
-                    disabled={generating || awaitingApproval || models.length === 0} />}
                   disabled={
                     generating || awaitingApproval ||
                     models.length === 0 ||

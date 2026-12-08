@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
 	"gorm.io/gorm"
 
 	"github.com/luo303/mindos/backend/internal/agent"
@@ -14,7 +15,16 @@ import (
 type mcpAgent struct{ service *mcp.Service }
 
 func (adapter mcpAgent) Load(ctx context.Context, owner int64, ids []int64) ([]agent.ExternalTool, error) {
-	bindings, err := adapter.service.LoadTools(ctx, owner, ids)
+	var bindings []mcp.ToolBinding
+	var err error
+	if ids == nil {
+		bindings, err = adapter.service.LoadEnabledTools(ctx, owner)
+		if errors.Is(err, mcp.ErrDisabled) {
+			return nil, nil
+		}
+	} else {
+		bindings, err = adapter.service.LoadTools(ctx, owner, ids)
+	}
 	switch {
 	case errors.Is(err, mcp.ErrDisabled), errors.Is(err, mcp.ErrInvalid), errors.Is(err, mcp.ErrNotFound):
 		return nil, chat.ErrExternalUnavailable

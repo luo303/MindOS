@@ -175,12 +175,17 @@ func (h *Handler) PostMessage(c *gin.Context) {
 		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请输入问题后再发送"))
 		return
 	}
+	if req.UseEnabledMCP && req.MCPConnectionIDs != nil {
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("自动装配和指定 MCP 连接只能选择一种"))
+		return
+	}
 
 	writer := &sseWriter{c: c}
 	err := h.svc.AskInConversation(c.Request.Context(), p.UserID, id, AskInput{
 		Question:         req.Question,
 		ChatModelID:      req.ChatModelID,
 		MCPConnectionIDs: req.MCPConnectionIDs,
+		UseEnabledMCP:    req.UseEnabledMCP,
 	}, writer)
 	if err == nil {
 		return

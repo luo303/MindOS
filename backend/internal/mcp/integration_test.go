@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -101,6 +102,60 @@ func createConnection(t *testing.T, svc *Service, owner int64) ConnectionView {
 
 func remoteTool(name, description string) *sdk.Tool {
 	return &sdk.Tool{Name: name, Description: description, InputSchema: map[string]any{"type": "object"}}
+}
+
+func TestIntegrationLoadAllAuthorizedTools(t *testing.T) {
+	svc, _, owner, other := setupMCP(t)
+	ctx := t.Context()
+	var catalog []*sdk.Tool
+	for i := range 6 {
+		catalog = append(catalog, remoteTool(fmt.Sprintf("lookup_%d", i), "查找资料"))
+	}
+	svc.openSession = func(context.Context, string, string) (remoteSession, error) {
+		return catalogSession{list: func(context.Context) ([]*sdk.Tool, error) { return catalog, nil }}, nil
+	}
+	addConnection := func(actor int64, enabled bool) int64 {
+		t.Helper()
+		created := createConnection(t, svc, actor)
+		refreshed, err := svc.Refresh(ctx, actor, created.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range refreshed.Tools[:5] {
+			if _, err := svc.SetPolicy(ctx, actor, created.ID, tool.ID, tool.Version, PolicyApprovalRequired); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := svc.Update(ctx, actor, created.ID, UpdateInput{Enabled: &enabled}); err != nil {
+			t.Fatal(err)
+		}
+		return created.ID
+	}
+	var enabledIDs []int64
+	for range 4 {
+		enabledIDs = append(enabledIDs, addConnection(owner, true))
+	}
+	addConnection(owner, false)
+	addConnection(other, true)
+	svc.openSession = func(context.Context, string, string) (remoteSession, error) {
+		t.Fatal("loading a turn contacted an upstream service")
+		return nil, nil
+	}
+	bindings, err := svc.LoadTools(ctx, owner, enabledIDs)
+	if err != nil || len(bindings) != 20 {
+		t.Fatalf("explicit catalog: got %d tools, err = %v", len(bindings), err)
+	}
+	automatic, err := svc.LoadEnabledTools(ctx, owner)
+	if err != nil || !reflect.DeepEqual(automatic, bindings) {
+		t.Fatalf("automatic catalog: got %d tools, want the same 20 tools, err = %v", len(automatic), err)
+	}
+	if _, err := svc.Update(ctx, owner, enabledIDs[0], UpdateInput{Enabled: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	automatic, err = svc.LoadEnabledTools(ctx, owner)
+	if err != nil || !reflect.DeepEqual(automatic, bindings[5:]) {
+		t.Fatalf("automatic catalog after disabling a connection: got %d tools, err = %v", len(automatic), err)
+	}
 }
 
 func TestIntegrationConnectionIsolationAndCredentialBinding(t *testing.T) {

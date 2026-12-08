@@ -33,6 +33,7 @@ type AskInput struct {
 	Question         string
 	ChatModelID      *int64
 	MCPConnectionIDs []int64
+	UseEnabledMCP    bool
 }
 
 // Ask 跑一次单轮问答：不读历史，也不写 messages。
@@ -62,14 +63,17 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 		return err
 	}
 	var tools []agent.ExternalTool
-	if len(in.MCPConnectionIDs) != 0 {
+	switch {
+	case in.UseEnabledMCP && s.external != nil:
+		tools, err = s.external.Load(ctx, ownerID, nil)
+	case len(in.MCPConnectionIDs) != 0:
 		if s.external == nil {
 			return ErrExternalUnavailable
 		}
 		tools, err = s.external.Load(ctx, ownerID, in.MCPConnectionIDs)
-		if err != nil {
-			return err
-		}
+	}
+	if err != nil {
+		return err
 	}
 	resolved, err := s.models.Resolve(ctx, ownerID, in.ChatModelID)
 	if err != nil {

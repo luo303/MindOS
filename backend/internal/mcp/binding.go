@@ -18,15 +18,12 @@ func (s *Service) LoadTools(ctx context.Context, ownerID int64, connectionIDs []
 		return nil, err
 	}
 	seen := make(map[int64]bool)
-	ids := make([]int64, 0, 3)
+	ids := make([]int64, 0, len(connectionIDs))
 	for _, id := range connectionIDs {
 		if id <= 0 {
 			return nil, ErrInvalid
 		}
 		if !seen[id] {
-			if len(ids) == 3 {
-				return nil, fmt.Errorf("%w: select at most three MCP connections", ErrInvalid)
-			}
 			seen[id] = true
 			ids = append(ids, id)
 		}
@@ -53,8 +50,42 @@ func (s *Service) LoadTools(ctx context.Context, ownerID int64, connectionIDs []
 			if len(bindings) == before {
 				return fmt.Errorf("%w: selected MCP connection has no authorized tools", ErrInvalid)
 			}
-			if len(bindings) > 16 {
-				return fmt.Errorf("%w: select fewer MCP tools (maximum 16 per turn)", ErrInvalid)
+		}
+		return nil
+	}, &catalogRead)
+	if err != nil {
+		return nil, err
+	}
+	return bindings, nil
+}
+
+// LoadEnabledTools snapshots all authorized tools without contacting their services.
+func (s *Service) LoadEnabledTools(ctx context.Context, ownerID int64) ([]ToolBinding, error) {
+	if err := s.checkOwner(ownerID); err != nil {
+		return nil, err
+	}
+	var bindings []ToolBinding
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var connections []connection
+		enabled := tx.Model(&connection{}).Where("owner_id = ? AND enabled", ownerID)
+		if err := enabled.Session(&gorm.Session{}).Select("id", "name", "endpoint", "version").Find(&connections).Error; err != nil {
+			return storageError("load enabled MCP connections", err)
+		}
+		if len(connections) == 0 {
+			return nil
+		}
+		byID := make(map[int64]connection, len(connections))
+		for _, c := range connections {
+			byID[c.ID] = c
+		}
+		var tools []tool
+		if err := tx.Where("owner_id = ? AND policy <> ? AND connection_id IN (?)", ownerID, PolicyDisabled, enabled.Select("id")).
+			Order("connection_id, id").Find(&tools).Error; err != nil {
+			return storageError("load enabled MCP tools", err)
+		}
+		for _, t := range tools {
+			if t.authorized() {
+				bindings = append(bindings, t.binding(byID[t.ConnectionID]))
 			}
 		}
 		return nil

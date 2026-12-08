@@ -3,18 +3,23 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
 	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/approval"
+	"github.com/luo303/mindos/backend/internal/auth"
 	"github.com/luo303/mindos/backend/internal/chatmodel"
+	"github.com/luo303/mindos/backend/internal/memory"
 	"github.com/luo303/mindos/backend/internal/middleware"
 	"github.com/luo303/mindos/backend/internal/todo"
-	"gorm.io/gorm"
 )
 
 func TestMCPWriteReceiptRecoveryNeverResends(t *testing.T) {
@@ -127,6 +132,115 @@ func (fixture fixtureMCP) Load(context.Context, int64, []int64) ([]agent.Externa
 func (fixtureMCP) Validate(context.Context, int64, agent.ExternalTool) error { return nil }
 func (fixtureMCP) ValidateWrite(context.Context, *gorm.DB, int64, agent.ExternalTarget) error {
 	return nil
+}
+
+func TestMCPAutomaticChatAndMemory(t *testing.T) {
+	conversations, db, owner := newConversationDB(t)
+	ctx := t.Context()
+	target := agent.ExternalTarget{ConnectionID: 8, ToolID: 14, Name: "lookup", Policy: agent.ExternalTrustedRead}
+	remote := agent.ExternalTool{Target: target, Schema: json.RawMessage(`{"type":"object"}`), Policy: agent.ExternalTrustedRead}
+	model := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var payload struct {
+			Messages []agent.ModelMessage
+			Tools    []struct{ Function struct{ Name string } }
+		}
+		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		last := payload.Messages[len(payload.Messages)-1]
+		var found bool
+		for _, tool := range payload.Tools {
+			found = found || tool.Function.Name == target.ModelName()
+		}
+		if want := !strings.HasPrefix(last.Content, "兼容"); found != want {
+			t.Errorf("MCP tool advertised for %q: got %t, want %t", last.Content, found, want)
+		}
+		writer.Header().Set("Content-Type", "text/event-stream")
+		switch last.Content {
+		case "外部查询":
+			sendTestTurn(t, writer, "", []agent.ModelCall{{ID: "read", Name: target.ModelName(), Arguments: `{}`}})
+		case "添加待办":
+			sendTestTurn(t, writer, "", []agent.ModelCall{{ID: "todo", Name: "create_todo", Arguments: `{"title":"本地待办"}`}})
+		default:
+			sendTestTurn(t, writer, "已回答。", nil)
+		}
+	}))
+	defer model.Close()
+	externalCalls := 0
+	builder := agent.NewBuilder(nil, nil, todo.NewService(todo.NewRepository(db)), agent.DefaultLimits(), 1).
+		WithExternalTools(func(context.Context, int64, agent.ExternalTarget, json.RawMessage) (agent.ExternalCall, func(), error) {
+			return func(context.Context) agent.ToolResult {
+				externalCalls++
+				return agent.ToolResult{Outcome: "ok", Content: "外部内容"}
+			}, func() {}, nil
+		})
+	models := &fakeResolver{resolved: &chatmodel.Resolved{ID: 4, BaseURL: model.URL, Model: "stub", APIKey: "fixture-key"}}
+	service := NewService(models, &fakeRunStore{}, builder, conversations, nil, approval.NewService(approval.NewRepository(db)), nil).
+		WithExternalTools(fixtureMCP{tools: []agent.ExternalTool{remote}}).
+		WithPreferences(memory.NewService(memory.NewRepository(db)))
+	first, err := service.CreateConversation(ctx, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := service.CreateConversation(ctx, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { auth.SetPrincipal(c, auth.Principal{UserID: owner}) })
+	handler := NewHandler(service)
+	router.POST("/conversations/:id/messages", handler.PostMessage)
+	router.POST("/ask", handler.Ask)
+	post := func(path, body string) string {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d %s", body, recorder.Code, recorder.Body)
+		}
+		return recorder.Body.String()
+	}
+	firstPath := fmt.Sprintf("/conversations/%d/messages", first.ID)
+	secondPath := fmt.Sprintf("/conversations/%d/messages", second.ID)
+	post(firstPath, `{"question":"普通聊天","use_enabled_mcp":true}`)
+	post(firstPath, `{"question":"外部查询","use_enabled_mcp":true}`)
+	if stream := post(secondPath, `{"question":"添加待办","use_enabled_mcp":true}`); !strings.Contains(stream, `"awaiting_approval":true`) {
+		t.Fatalf("pending local approval not reported: %s", stream)
+	}
+	items, err := service.ListApprovals(ctx, owner, second.ID, "all")
+	if err != nil || len(items) != 1 || items[0].BatchID == nil {
+		t.Fatalf("local approvals = %+v, err = %v", items, err)
+	}
+	if err := service.DecideApprovalBatch(ctx, owner, *items[0].BatchID, []BatchDecision{{ApprovalID: items[0].ID, Decision: "reject"}}, &fakeEmitter{}); err != nil {
+		t.Fatal(err)
+	}
+	post(firstPath, `{"question":"兼容旧聊天"}`)
+	post("/ask", `{"question":"兼容单轮接口","use_enabled_mcp":true}`)
+	if externalCalls != 1 {
+		t.Fatalf("external calls = %d, want 1", externalCalls)
+	}
+	var extracted []string
+	if err := db.Raw(`SELECT messages.content FROM memory_turns JOIN messages ON messages.id = memory_turns.message_id
+		WHERE memory_turns.owner_id = ? AND answer_id IS NOT NULL ORDER BY messages.id`, owner).Scan(&extracted).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(extracted, ","); got != "普通聊天,外部查询,添加待办,兼容旧聊天" {
+		t.Fatalf("eligible memory turns = %q", got)
+	}
+	var readTurn struct{ MessageID, AnswerID int64 }
+	if err := db.Table("memory_turns").Select("message_id", "answer_id").
+		Where("owner_id = ? AND conversation_id = ?", owner, first.ID).
+		Order("message_seq").Offset(1).Take(&readTurn).Error; err != nil {
+		t.Fatal(err)
+	}
+	source, err := service.ReadMemoryTurn(ctx, owner, first.ID, readTurn.MessageID, readTurn.AnswerID)
+	if err != nil || source.Content != "外部查询" {
+		t.Fatalf("memory source = %+v, err = %v", source, err)
+	}
+	if source, err = service.ReadMemoryTurn(ctx, owner, second.ID, readTurn.MessageID, readTurn.AnswerID); err != nil || source.Content != "" {
+		t.Fatalf("memory source from a different conversation = %+v, err = %v", source, err)
+	}
 }
 
 func TestMCPMixedApprovalExecutesOnlyApprovedTool(t *testing.T) {
