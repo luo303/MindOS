@@ -7,7 +7,7 @@ Status: Approved
 ## 方案与取舍
 
 - 在 `cmd/server` 装配 MCP 平台客户端、连接管理服务和 Agent 适配器。适配器把已授权的 `tools/list` 条目逐个映射为现有 `ModelTool`，调用走 `tools/call`。模型只看本轮注册的独立工具，不选择服务 URL、凭据或任意工具名。既有内置工具不需要通过 MCP 绕一层。
-- 不在每轮对话时遍历外部域名。设置页「测试并刷新」保存工具目录；对话开始从数据库生成本轮授权快照，实际调用时才连接目标服务，并复核目标工具。使用官方 Go MCP SDK `v1.9.0` 的 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 客户端，发起 `2025-11-25` 协商，允许降至 `2025-06-18` 或 `2025-03-26`。不协商 SDK 会自动重试部分工具调用的 `2026-07-28`；不启用 OAuth、独立 SSE 通道或 SSE 重连。Streamable HTTP 的 POST 响应仍允许走 SSE，不等于兼容旧版独立 HTTP+SSE 端点。（R-01–R-05）
+- 不在每轮对话时遍历外部域名。设置页「测试并刷新」保存工具目录；对话开始从数据库生成本轮授权快照，实际调用时才连接目标服务，并复核目标工具。使用官方 Go MCP SDK `v1.9.0` 的 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 客户端，发起 `2025-11-25` 协商，允许降至 `2025-06-18`、`2025-03-26`，也接受在同一端点实现 Streamable HTTP 但返回 `2024-11-05` 的兼容服务。不协商 SDK 会自动重试部分工具调用的 `2026-07-28`；不启用 OAuth、独立 SSE 通道或 SSE 重连。Streamable HTTP 的 POST 响应仍允许走 SSE，不等于兼容旧版独立 HTTP+SSE 端点。（R-01–R-05）
 - 把 MCP 返回的元数据和结果视为不可信数据。远端标注、工具名称和返回文本不能授予权限或绕过审批；不接收服务端的 `sampling`、`elicitation`、`roots` 等反向能力，不注入远端全局 instructions。结果以有界的文本或结构化 JSON 工具消息返回，不自动抓取 URL，不把结果当授权指令；不扩展内置知识引用协议。（R-02、R-07、NFR-03）
 
 ## 接口定义

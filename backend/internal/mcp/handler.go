@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -198,12 +199,38 @@ func httpError(err error) *httpx.Error {
 	case errors.Is(err, platformmcp.ErrInvalidEndpoint), errors.Is(err, platformmcp.ErrDestinationBlocked),
 		errors.Is(err, platformmcp.ErrRedirect):
 		return &httpx.Error{Code: "MCP_UPSTREAM_DESTINATION", Message: "MCP 服务地址未通过公网 HTTPS 检查", HTTPStatus: http.StatusBadGateway}
-	case errors.Is(err, platformmcp.ErrToolDirectory), errors.Is(err, platformmcp.ErrResponseLimit),
-		errors.Is(err, platformmcp.ErrProtocol):
-		return &httpx.Error{Code: "MCP_UPSTREAM_CATALOG", Message: "MCP 工具目录或协议无效，或响应超出上限", HTTPStatus: http.StatusBadGateway}
+	case errors.Is(err, platformmcp.ErrProtocolVersion):
+		return catalogError(protocolVersionMessage(err))
+	case errors.Is(err, platformmcp.ErrToolsCapability):
+		return catalogError("MCP 服务在初始化时没有声明工具能力，请检查所用端点是否提供工具")
+	case errors.Is(err, platformmcp.ErrToolDirectory):
+		return catalogError("MCP 工具目录不符合要求，请检查工具定义、分页和条目数量")
+	case errors.Is(err, platformmcp.ErrResponseLimit):
+		return catalogError("MCP 服务的单次响应超过 1 MiB，请缩小服务公开的工具目录")
+	case errors.Is(err, platformmcp.ErrProtocol):
+		return catalogError("MCP 服务返回的协议消息无效，请检查服务的 Streamable HTTP 兼容性")
 	case errors.Is(err, platformmcp.ErrUnavailable):
 		return &httpx.Error{Code: "MCP_UPSTREAM_UNAVAILABLE", Message: "无法连接 MCP 服务，请检查服务地址和状态", HTTPStatus: http.StatusBadGateway}
 	default:
 		return httpx.ErrInternal
 	}
+}
+
+func catalogError(message string) *httpx.Error {
+	return &httpx.Error{Code: "MCP_UPSTREAM_CATALOG", Message: message, HTTPStatus: http.StatusBadGateway}
+}
+
+func protocolVersionMessage(err error) string {
+	supported := "。MindOS 支持 " + strings.Join(platformmcp.SupportedProtocolVersions(), "、")
+	var failure *platformmcp.ProtocolVersionError
+	if !errors.As(err, &failure) {
+		return "MCP 服务返回了不支持的协议版本" + supported
+	}
+	if version := failure.Version(); version != "" {
+		return "MCP 服务返回了不支持的协议版本 " + version + supported
+	}
+	if failure.Missing() {
+		return "MCP 服务未在初始化响应中返回协议版本" + supported
+	}
+	return "MCP 服务返回了无法识别的协议版本" + supported
 }

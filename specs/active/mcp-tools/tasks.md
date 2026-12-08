@@ -34,3 +34,4 @@ Status: Approved
   - 改动范围：`frontend/src/api/`、`frontend/src/pages/settings/`、`frontend/src/pages/chat/`，测试放各自 `test/`；`README.md`、`docs/architecture.md`、`docs/history.md`。
   - 验收：前端运行 `npm run lint`、`npm run test`、`npm run build`；后端运行 `go build ./...`、`go vet ./...`、`go test -race -count=1 ./...`（含真库环境）。在已批准的真实 MCP 测试服务验证设置→选择→读取，以及批准、拒绝、重进和结果未知的界面流程。记录任何跳过项和原因，验收后按仓库约定归档。
   - 当前记录：前后端自动化门禁、临时 PostgreSQL 和本地假模型/MCP 测试已通过；真实百炼调用未运行（本地未注入轮换后的令牌），浏览器 CDP 握手超时。未动应用库，无百炼额度消耗。保留 active，不把真实验收标为通过。
+  - 协议兼容跟进：部署者实测百炼初始化报出 `2024-11-05`。本地 TLS 假服务验证该版本能在同一 HTTP 端点完成初始化与工具发现，且不启用独立 SSE 或自动续调；变更后的真实百炼工具发现仍待复测。

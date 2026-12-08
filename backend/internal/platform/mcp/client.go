@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -20,12 +23,49 @@ const (
 	maxTokenBytes    = 4096
 )
 
+var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18", protocolVersion}
+
 var (
 	ErrProtocol        = errors.New("unsupported MCP protocol version or capabilities")
+	ErrProtocolVersion = fmt.Errorf("unsupported MCP server protocol version: %w", ErrProtocol)
+	ErrToolsCapability = fmt.Errorf("missing MCP server tools capability: %w", ErrProtocol)
 	ErrInvalidToken    = errors.New("invalid MCP bearer token")
 	ErrInvalidToolCall = errors.New("invalid MCP tool call")
 	ErrToolDirectory   = errors.New("invalid or oversized MCP tool directory")
 )
+
+func SupportedProtocolVersions() []string {
+	return slices.Clone(supportedProtocolVersions)
+}
+
+type ProtocolVersionError struct {
+	version string
+	missing bool
+}
+
+func NewProtocolVersionError(version string) *ProtocolVersionError {
+	failure := &ProtocolVersionError{missing: version == ""}
+	if len(version) == len(time.DateOnly) {
+		if parsed, err := time.Parse(time.DateOnly, version); err == nil && parsed.Format(time.DateOnly) == version {
+			failure.version = version
+		}
+	}
+	return failure
+}
+
+func (failure *ProtocolVersionError) Error() string {
+	if failure.version != "" {
+		return "unsupported MCP server protocol version: " + failure.version
+	}
+	if failure.missing {
+		return "MCP server did not return a protocol version"
+	}
+	return "MCP server returned an unrecognized protocol version"
+}
+
+func (failure *ProtocolVersionError) Unwrap() error   { return ErrProtocolVersion }
+func (failure *ProtocolVersionError) Version() string { return failure.version }
+func (failure *ProtocolVersionError) Missing() bool   { return failure.missing }
 
 type Session struct {
 	session   *sdk.ClientSession
@@ -135,13 +175,12 @@ func validateResults(next sdk.MethodHandler) sdk.MethodHandler {
 		switch method {
 		case "initialize":
 			info := result.(*sdk.InitializeResult)
-			switch info.ProtocolVersion {
-			case protocolVersion, "2025-06-18", "2025-03-26":
-				if info.Capabilities != nil && info.Capabilities.Tools != nil {
-					return result, nil
-				}
+			if !slices.Contains(supportedProtocolVersions, info.ProtocolVersion) {
+				return nil, NewProtocolVersionError(info.ProtocolVersion)
 			}
-			return nil, ErrProtocol
+			if info.Capabilities == nil || info.Capabilities.Tools == nil {
+				return nil, ErrToolsCapability
+			}
 		case "tools/list":
 			directory := result.(*sdk.ListToolsResult)
 			if directory.Tools == nil || len(directory.Tools) > maxTools {
@@ -187,8 +226,12 @@ func safeError(ctx context.Context, limitHit *atomic.Bool, err error) error {
 	if limitHit != nil && limitHit.Load() {
 		return ErrResponseLimit
 	}
+	var version *ProtocolVersionError
+	if errors.As(err, &version) {
+		return version
+	}
 	for _, failure := range []error{
-		ErrProtocol, ErrToolDirectory, ErrResponseLimit, ErrRedirect, ErrDestinationBlocked,
+		ErrProtocolVersion, ErrToolsCapability, ErrProtocol, ErrToolDirectory, ErrResponseLimit, ErrRedirect, ErrDestinationBlocked,
 		ErrAuthentication, ErrRateLimited, context.Canceled, context.DeadlineExceeded,
 	} {
 		if errors.Is(err, failure) {

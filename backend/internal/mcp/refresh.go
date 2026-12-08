@@ -189,9 +189,14 @@ func (s *Service) SetPolicy(ctx context.Context, ownerID, connectionID, toolID, 
 
 // Drop the upstream error chain so callers cannot disclose remote text.
 func safeRemoteError(err error) error {
+	var version *platformmcp.ProtocolVersionError
+	if errors.As(err, &version) {
+		return version
+	}
 	for _, category := range []error{
 		context.Canceled, context.DeadlineExceeded, platformmcp.ErrAuthentication, platformmcp.ErrRateLimited,
-		platformmcp.ErrProtocol, platformmcp.ErrToolDirectory, platformmcp.ErrResponseLimit,
+		platformmcp.ErrProtocolVersion, platformmcp.ErrToolsCapability, platformmcp.ErrProtocol,
+		platformmcp.ErrToolDirectory, platformmcp.ErrResponseLimit,
 		platformmcp.ErrInvalidEndpoint, platformmcp.ErrDestinationBlocked, platformmcp.ErrRedirect,
 	} {
 		if errors.Is(err, category) {

@@ -153,7 +153,7 @@ func TestToolCallNeverReplays(t *testing.T) {
 }
 
 func TestRejectsProtocolOutsideStreamableVersions(t *testing.T) {
-	for _, version := range []string{"2024-11-05", "2026-07-28", "unknown"} {
+	for _, version := range []string{"2026-07-28", "unknown", ""} {
 		t.Run(version, func(t *testing.T) {
 			client := testClient(t, func(writer http.ResponseWriter, _ *http.Request, rpc testRPC) {
 				if rpc.Method == "notifications/initialized" {
@@ -162,10 +162,36 @@ func TestRejectsProtocolOutsideStreamableVersions(t *testing.T) {
 				serveHandshake(writer, rpc, version)
 			})
 			session, err := client.Connect(t.Context(), testEndpoint, "")
-			if session != nil || err == nil {
+			if session != nil || !errors.Is(err, ErrProtocolVersion) || !errors.Is(err, ErrProtocol) {
 				t.Fatalf("session = %v, error = %v", session, err)
 			}
+			var failure *ProtocolVersionError
+			if !errors.As(err, &failure) {
+				t.Fatalf("missing safe protocol version detail: %v", err)
+			}
+			want := version
+			if version == "unknown" {
+				want = ""
+			}
+			if got := failure.Version(); got != want || (version == "unknown" && strings.Contains(err.Error(), version)) {
+				t.Fatalf("reported version = %q, error = %v", got, err)
+			}
 		})
+	}
+}
+
+func TestInitializeReportsMissingToolsCapability(t *testing.T) {
+	client := testClient(t, func(writer http.ResponseWriter, _ *http.Request, rpc testRPC) {
+		if rpc.Method != "initialize" {
+			t.Errorf("unexpected method: %s", rpc.Method)
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		respond(writer, rpc, `{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"fixture","version":"1"}}`)
+	})
+	session, err := client.Connect(t.Context(), testEndpoint, "")
+	if session != nil || !errors.Is(err, ErrToolsCapability) || !errors.Is(err, ErrProtocol) {
+		t.Fatalf("session = %v, error = %v", session, err)
 	}
 }
 
@@ -180,6 +206,56 @@ func TestAcceptsOlderStreamableVersions(t *testing.T) {
 			})
 			connectTestSession(t, client, "")
 		})
+	}
+}
+
+func TestStreamableHTTPWith20241105(t *testing.T) {
+	const version = "2024-11-05"
+	var initialized, listed, called atomic.Int32
+	client := testClient(t, func(writer http.ResponseWriter, req *http.Request, rpc testRPC) {
+		if req.URL.Path != "/mcp" || req.Header.Get("Authorization") != "Bearer test-token" {
+			t.Error("request did not use the configured endpoint and authentication")
+		}
+		if rpc.Method == "initialize" {
+			if rpc.Params["protocolVersion"] != "2025-11-25" {
+				t.Errorf("unexpected version offer: %v", rpc.Params["protocolVersion"])
+			}
+			serveHandshake(writer, rpc, version)
+			return
+		}
+		if req.Method != http.MethodDelete &&
+			(req.Header.Get("Mcp-Protocol-Version") != version || req.Header.Get("Mcp-Session-Id") != "test-session") {
+			t.Error("negotiated version or session missing")
+		}
+		switch {
+		case req.Method == http.MethodDelete:
+			writer.WriteHeader(http.StatusNoContent)
+		case req.Method != http.MethodPost:
+			t.Errorf("unexpected standalone stream: %s", req.Method)
+			writer.WriteHeader(http.StatusBadRequest)
+		case rpc.Method == "notifications/initialized":
+			initialized.Add(1)
+			writer.WriteHeader(http.StatusAccepted)
+		case rpc.Method == "tools/list":
+			listed.Add(1)
+			respond(writer, rpc, `{"tools":[{"name":"fixture_lookup","inputSchema":{"type":"object"}}]}`)
+		case rpc.Method == "tools/call":
+			called.Add(1)
+			respond(writer, rpc, `{"resultType":"input_required","requestState":"fixture"}`)
+		default:
+			t.Errorf("unexpected MCP method: %s", rpc.Method)
+			writer.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	session := connectTestSession(t, client, "test-token")
+	tools, err := session.ListTools(t.Context())
+	if err != nil || len(tools) != 1 || tools[0].Name != "fixture_lookup" ||
+		initialized.Load() != 1 || listed.Load() != 1 || called.Load() != 0 {
+		t.Fatalf("discovery: tools=%v call count=%d, error=%v", tools, called.Load(), err)
+	}
+	result, err := session.CallTool(t.Context(), "fixture_lookup", json.RawMessage(`{}`))
+	if result != nil || !errors.Is(err, ErrProtocol) || called.Load() != 1 {
+		t.Fatalf("unsupported continuation: result=%v call count=%d, error=%v", result, called.Load(), err)
 	}
 }
 

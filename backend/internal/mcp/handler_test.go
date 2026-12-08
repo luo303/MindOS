@@ -30,6 +30,35 @@ func TestRefreshRejectsCallerSuppliedTarget(t *testing.T) {
 	}
 }
 
+func TestCatalogFailureKeepsSafeReason(t *testing.T) {
+	for _, testCase := range []struct {
+		cause error
+		want  string
+	}{
+		{platformmcp.ErrProtocolVersion, "协议版本"},
+		{platformmcp.NewProtocolVersionError("2026-07-28"), "2026-07-28"},
+		{platformmcp.ErrToolsCapability, "没有声明工具能力"},
+		{platformmcp.ErrToolDirectory, "工具目录不符合"},
+		{platformmcp.ErrResponseLimit, "超过 1 MiB"},
+	} {
+		upstream := fmt.Errorf("fixture-only-secret: %w", testCase.cause)
+		mapped := httpError(safeRemoteError(upstream))
+		if mapped.Code != "MCP_UPSTREAM_CATALOG" || !strings.Contains(mapped.Message, testCase.want) ||
+			strings.Contains(mapped.Error(), "fixture-only-secret") {
+			t.Errorf("cause %v mapped to %v, want safe message containing %q", testCase.cause, mapped, testCase.want)
+		}
+	}
+}
+
+func TestCatalogFailureDoesNotExposeArbitraryVersion(t *testing.T) {
+	const upstream = "sensitive-upstream-detail"
+	mapped := httpError(safeRemoteError(platformmcp.NewProtocolVersionError(upstream)))
+	if mapped.Code != "MCP_UPSTREAM_CATALOG" || !strings.Contains(mapped.Message, "无法识别") ||
+		strings.Contains(mapped.Error(), upstream) {
+		t.Fatalf("invalid version must produce a safe diagnostic: %v", mapped)
+	}
+}
+
 func TestHTTPErrorDropsDetailsIncludingWrappedUpstreamErrors(t *testing.T) {
 	secret := "fixture-only-secret"
 	for _, err := range []error{
