@@ -200,6 +200,8 @@ go run ./cmd/memory-index-reconcile            # 再次核对；可加 --owner-i
 2. 在 `backend/.env` 中配置 `OAUTH_PUBLIC_ORIGIN`（浏览器访问 MindOS 的同源地址）、`AUTH_GITHUB_CLIENT_ID` 和 `AUTH_GITHUB_CLIENT_SECRET`。生产走 HTTPS，开发可使用 `http://localhost:5173`。反向代理需同源转发 `/api`，回调访问日志应省略查询串。
 3. 登录页选择 **使用 GitHub 登录**。已有 MindOS 账号可先用原方式登录，再到设置绑定 GitHub。开启 `AUTH_REGISTRATION=open` 时，首次 GitHub 登录可使用已验证的主邮箱注册。同邮箱的现有账号通过显式绑定关联。
 
+从 `OAUTH_PUBLIC_ORIGIN` 对应的地址发起登录。配置为 `http://localhost:5173` 时，浏览器也从该地址打开 MindOS，GitHub 回调地址填写 `http://localhost:5173/api/v1/auth/github/callback`。回调失败可在后端按响应头 `X-Request-ID` 查找 `github oauth callback failed` 日志中的 `stage`。
+
 ## 外接 MCP
 
 1. 部署者先按下文升级数据库，再在后端配置 `MCP_ENABLED=true` 并重启；默认关闭。单轮 `/ask` 不加载 MCP。

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 	"golang.org/x/oauth2"
 
 	"github.com/luo303/mindos/backend/internal/httpx"
@@ -52,6 +53,7 @@ type githubFlow struct {
 	client *oauth.Client
 	store  githubStateStore
 	creds  oauth.Credentials
+	origin string
 	secure bool
 }
 
@@ -82,11 +84,13 @@ func (h *Handler) WithGitHub(client *oauth.Client, store *oauth.Store, cfg GitHu
 	if httpClient.Timeout <= 0 || httpClient.Timeout > githubTimeout {
 		httpClient.Timeout = githubTimeout
 	}
+	publicOrigin := origin.Scheme + "://" + origin.Host
+	publicOriginKey, _ := originKey(publicOrigin)
 	h.github = &githubFlow{
-		client: &oauth.Client{HTTP: &httpClient}, store: store, secure: h.secure || origin.Scheme == "https",
+		client: &oauth.Client{HTTP: &httpClient}, store: store, origin: publicOriginKey, secure: h.secure || origin.Scheme == "https",
 		creds: oauth.Credentials{
 			ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
-			RedirectURI: origin.Scheme + "://" + origin.Host + githubCallbackPath,
+			RedirectURI: publicOrigin + githubCallbackPath,
 		},
 	}
 	return h
@@ -136,6 +140,14 @@ func (h *Handler) startGitHub(c *gin.Context, purpose, binding string) {
 		httpx.Fail(c, errGitHubDisabled)
 		return
 	}
+	// The browser must start on the origin that will receive its host-only cookie.
+	if browserOrigin := c.GetHeader("Origin"); browserOrigin != "" {
+		key, ok := originKey(browserOrigin)
+		if !ok || key != flow.origin {
+			httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("请打开 %s 后重新发起 GitHub 授权", flow.origin))
+			return
+		}
+	}
 	if !h.githubLimiter.Allow(c.ClientIP()) {
 		httpx.Fail(c, httpx.ErrAccountLocked.WithMessage("GitHub 登录请求过于频繁，请稍后再试"))
 		return
@@ -172,27 +184,36 @@ func (h *Handler) GitHubCallback(c *gin.Context) {
 	if purpose == githubLinkPurpose {
 		target = "/settings?github=failed"
 	}
+	var res *SessionResult
+	var err error = oauth.ErrState
+	stage := "callback_parameters"
 	if parseErr == nil && ok && len(query["state"]) == 1 {
-		res, err := h.completeGitHub(c, query, purpose, state)
-		switch {
-		case err == nil && purpose == githubLinkPurpose:
-			target = "/settings?github=linked"
-		case err == nil:
-			h.setCookie(c, res)
-			target = "/"
-		case purpose == githubLoginPurpose && errors.Is(err, ErrRegistrationClosed):
-			target = "/login?github=registration_closed"
-		case purpose == githubLoginPurpose && errors.Is(err, ErrEmailTaken):
-			target = "/login?github=email_taken"
-		}
+		res, stage, err = h.completeGitHub(c, query, purpose, state)
+	}
+	switch {
+	case err == nil && purpose == githubLinkPurpose:
+		target = "/settings?github=linked"
+	case err == nil:
+		h.setCookie(c, res)
+		target = "/"
+	case purpose == githubLoginPurpose && errors.Is(err, ErrRegistrationClosed):
+		target = "/login?github=registration_closed"
+	case purpose == githubLoginPurpose && errors.Is(err, ErrEmailTaken):
+		target = "/login?github=email_taken"
+	default:
+		h.svc.log.Warn("github oauth callback failed",
+			zap.String("request_id", httpx.RequestID(c)), zap.String("stage", stage))
 	}
 	c.Redirect(http.StatusSeeOther, target)
 }
 
-func (h *Handler) completeGitHub(c *gin.Context, query url.Values, purpose, state string) (*SessionResult, error) {
+func (h *Handler) completeGitHub(c *gin.Context, query url.Values, purpose, state string) (*SessionResult, string, error) {
 	flow := h.github
-	if flow == nil || state == "" || len(state) > 128 {
-		return nil, oauth.ErrState
+	if flow == nil {
+		return nil, "disabled", errGitHubDisabled
+	}
+	if state == "" || len(state) > 128 {
+		return nil, "callback_parameters", oauth.ErrState
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), githubTimeout)
 	defer cancel()
@@ -202,57 +223,60 @@ func (h *Handler) completeGitHub(c *gin.Context, query url.Values, purpose, stat
 	case githubLoginPurpose:
 		cookie, err := c.Request.Cookie(flow.browserCookie().Name)
 		if err != nil || cookie.Value == "" || len(cookie.Value) > 128 {
-			return nil, oauth.ErrState
+			return nil, "browser_cookie", oauth.ErrState
 		}
 		binding = cookie.Value
 	case githubLinkPurpose:
 		cookie, err := c.Request.Cookie(CookieName)
 		if err != nil {
-			return nil, ErrSessionInvalid
+			return nil, "link_session", ErrSessionInvalid
 		}
 		principal, err = h.svc.Authenticate(ctx, cookie.Value)
 		if err != nil {
-			return nil, err
+			return nil, "link_session", err
 		}
 		binding = githubSessionBinding(principal)
 	default:
-		return nil, oauth.ErrState
+		return nil, "callback_parameters", oauth.ErrState
 	}
 	var stored githubState
 	if err := flow.store.Take(ctx, purpose, binding, state, &stored); err != nil {
-		return nil, err
+		return nil, "state", err
 	}
 	if purpose == githubLoginPurpose {
 		flow.setBrowser(c, "", -1)
 	}
-	if stored.ClientID != flow.creds.ClientID || stored.RedirectURI != flow.creds.RedirectURI ||
-		query.Has("error") || len(query["code"]) != 1 {
-		return nil, oauth.ErrState
+	if stored.ClientID != flow.creds.ClientID || stored.RedirectURI != flow.creds.RedirectURI {
+		return nil, "client_config", oauth.ErrState
+	}
+	if query.Has("error") || len(query["code"]) != 1 || query.Get("code") == "" {
+		return nil, "callback_parameters", oauth.ErrState
 	}
 	tokens, err := flow.client.Exchange(ctx, githubProvider, flow.creds, query.Get("code"), stored.Verifier)
 	if err != nil {
-		return nil, err
+		return nil, "token_exchange", err
 	}
 	id, err := flow.userID(ctx, tokens.AccessToken)
 	if err != nil {
-		return nil, err
+		return nil, "github_user", err
 	}
 	if purpose == githubLinkPurpose {
-		return nil, h.svc.githubLink(ctx, principal, id)
+		return nil, "local_account", h.svc.githubLink(ctx, principal, id)
 	}
 	userAgent, clientIP := c.Request.UserAgent(), c.ClientIP()
 	result, err := h.svc.githubSignIn(ctx, id, userAgent, clientIP)
 	if !errors.Is(err, errGitHubUnlinked) {
-		return result, err
+		return result, "local_account", err
 	}
 	if !h.svc.registrationOpen {
-		return nil, ErrRegistrationClosed
+		return nil, "local_account", ErrRegistrationClosed
 	}
 	email, err := flow.primaryEmail(ctx, tokens.AccessToken)
 	if err != nil {
-		return nil, err
+		return nil, "github_email", err
 	}
-	return h.svc.githubRegister(ctx, id, email, userAgent, clientIP)
+	result, err = h.svc.githubRegister(ctx, id, email, userAgent, clientIP)
+	return result, "local_account", err
 }
 
 func githubSessionBinding(p Principal) string {

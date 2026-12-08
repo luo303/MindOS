@@ -16,7 +16,10 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/luo303/mindos/backend/internal/middleware"
 	"github.com/luo303/mindos/backend/internal/platform/oauth"
 )
 
@@ -46,7 +49,8 @@ func TestGitHubRequiresClientSecret(t *testing.T) {
 
 func TestGitHubFixedAuthorizationAndBrowserState(t *testing.T) {
 	provider := newGitHubFixture(t)
-	h := NewHandler(NewService(nil, 0, true, nil), true).WithGitHub(provider.client, &oauth.Store{}, githubFixtureConfig())
+	core, logs := observer.New(zap.WarnLevel)
+	h := NewHandler(NewService(nil, 0, true, zap.New(core)), true).WithGitHub(provider.client, &oauth.Store{}, githubFixtureConfig())
 	h.github.store = &githubMemoryStore{state: make(map[string]githubMemoryState)}
 	router := githubFixtureRouter(h)
 	start, cookies := startGitHubFixture(t, router, "/auth/github/start", nil)
@@ -60,15 +64,15 @@ func TestGitHubFixedAuthorizationAndBrowserState(t *testing.T) {
 	state := start.Get("state")
 	_, key, _ := strings.Cut(state, ".")
 	for _, attempt := range []struct {
-		state, location string
-		cookie          *http.Cookie
-		exchanges       int
+		state, location, stage string
+		cookie                 *http.Cookie
+		exchanges              int
 	}{
-		{state, "/login?github=failed", nil, 0},
-		{state, "/login?github=failed", &http.Cookie{Name: browser.Name, Value: "other-browser"}, 0},
-		{"github_link." + key, "/settings?github=failed", browser, 0},
-		{state, "/login?github=failed", browser, 1},
-		{state, "/login?github=failed", browser, 1},
+		{state, "/login?github=failed", "browser_cookie", nil, 0},
+		{state, "/login?github=failed", "state", &http.Cookie{Name: browser.Name, Value: "other-browser"}, 0},
+		{"github_link." + key, "/settings?github=failed", "link_session", browser, 0},
+		{state, "/login?github=failed", "github_user", browser, 1},
+		{state, "/login?github=failed", "state", browser, 1},
 	} {
 		resp := finishGitHubFixture(router, attempt.state, attempt.cookie)
 		if resp.Code != http.StatusSeeOther || resp.Header().Get("Location") != attempt.location ||
@@ -81,9 +85,45 @@ func TestGitHubFixedAuthorizationAndBrowserState(t *testing.T) {
 				t.Fatal("callback created an unexpected session")
 			}
 		}
+		entries := logs.TakeAll()
+		if len(entries) != 1 || entries[0].Message != "github oauth callback failed" {
+			t.Fatalf("expected one callback failure log for %q, got %d entries", attempt.stage, len(entries))
+		}
+		fields := entries[0].ContextMap()
+		if requestID := resp.Header().Get(middleware.RequestIDHeader); requestID == "" ||
+			len(fields) != 2 || fields["request_id"] != requestID || fields["stage"] != attempt.stage {
+			t.Fatalf("expected callback failure stage %q and its request ID", attempt.stage)
+		}
 	}
 	if provider.emailRequests != 0 || provider.profileRequests != 1 {
 		t.Fatalf("invalid numeric identity reached provisioning")
+	}
+}
+
+func TestGitHubStartRequiresConfiguredBrowserOrigin(t *testing.T) {
+	provider := newGitHubFixture(t)
+	cfg := githubFixtureConfig()
+	cfg.Origin = "http://localhost:5173"
+	h := NewHandler(NewService(nil, 0, true, nil), false).WithGitHub(provider.client, &oauth.Store{}, cfg)
+	store := &githubMemoryStore{state: make(map[string]githubMemoryState)}
+	h.github.store = store
+	router := githubFixtureRouter(h)
+
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:5173/auth/github/start", nil)
+	req.Header.Set("Origin", "http://127.0.0.1:5173")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), cfg.Origin) ||
+		len(store.state) != 0 || len(res.Result().Cookies()) != 0 {
+		t.Fatalf("wrong browser origin status = %d, saved states = %d, cookies = %d", res.Code, len(store.state), len(res.Result().Cookies()))
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/auth/github/start", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	res = httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || len(store.state) != 1 || len(res.Result().Cookies()) != 1 {
+		t.Fatalf("configured browser origin status = %d, saved states = %d, cookies = %d", res.Code, len(store.state), len(res.Result().Cookies()))
 	}
 }
 
@@ -232,6 +272,7 @@ func newGitHubFixture(t *testing.T) *githubFixture {
 
 func githubFixtureRouter(h *Handler) *gin.Engine {
 	r := gin.New()
+	r.Use(middleware.RequestID())
 	r.GET("/auth/github", h.GitHubStatus)
 	r.POST("/auth/github/start", h.GitHubStart)
 	r.GET("/auth/github/link", NewSessionMiddleware(h.svc), h.GitHubLinkStatus)
