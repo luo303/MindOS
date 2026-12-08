@@ -22,6 +22,8 @@ type Handler struct {
 	// 正常用户不可能点到这个量级，脚本一定超。
 	loginLimiter    *Limiter
 	registerLimiter *Limiter
+	githubLimiter   *Limiter
+	github          *githubFlow
 }
 
 // NewHandler 创建 handler。secure 决定 Cookie 是否带 Secure（prod 为 true）。
@@ -31,6 +33,7 @@ func NewHandler(svc *Service, secure bool) *Handler {
 		secure:          secure,
 		loginLimiter:    NewLimiter(10, time.Minute),
 		registerLimiter: NewLimiter(5, time.Minute),
+		githubLimiter:   NewLimiter(10, time.Minute),
 	}
 }
 

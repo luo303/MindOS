@@ -329,3 +329,21 @@ func TestRabbitConfigURLRoundTrip(t *testing.T) {
 		t.Errorf("vhost path = %q, want /mindos", u.Path)
 	}
 }
+
+func TestOAuthRequiresTrustedCallbackOrigin(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setRequiredEnv(t)
+	t.Setenv("AUTH_GITHUB_CLIENT_ID", "test-client")
+	t.Setenv("AUTH_GITHUB_CLIENT_SECRET", "fixture-secret")
+	for _, origin := range []string{"", "https://mindos.example/settings", "http://mindos.example", "https://mindos.example?next=/"} {
+		t.Setenv("OAUTH_PUBLIC_ORIGIN", origin)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OAUTH_PUBLIC_ORIGIN") {
+			t.Errorf("accepted invalid OAuth origin %q: %v", origin, err)
+		}
+	}
+	t.Setenv("OAUTH_PUBLIC_ORIGIN", "https://mindos.example/")
+	cfg, err := Load()
+	if err != nil || cfg.OAuth.Origin != "https://mindos.example" || cfg.OAuth.GitHubClientID != "test-client" {
+		t.Fatalf("failed to load OAuth configuration: %v", err)
+	}
+}

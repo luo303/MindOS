@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 
 import {
   authQueryKeys,
+  fetchGitHubStatus,
   fetchMe,
   login,
   logout,
@@ -31,6 +32,15 @@ export function useMe() {
   })
 }
 
+export function useGitHubStatus(enabled = true) {
+  return useQuery({
+    queryKey: authQueryKeys.github,
+    queryFn: ({ signal }) => fetchGitHubStatus(signal),
+    enabled,
+    retry: false,
+  })
+}
+
 /**
  * 清掉上一个账号留下的业务缓存。
  *
@@ -40,7 +50,7 @@ export function useMe() {
  */
 function clearUserScopedQueries(queryClient: QueryClient) {
   queryClient.removeQueries({
-    predicate: (query) => query.queryKey[0] !== authQueryKeys.me[0],
+    predicate: ({ queryKey: [scope, key] }) => scope !== authQueryKeys.me[0] || key !== authQueryKeys.me[1],
   })
 }
 
@@ -96,7 +106,7 @@ export function isUnauthorized(error: unknown): boolean {
  * 开放重定向。以双斜杠开头的也要挡：浏览器把它当协议相对 URL。
  */
 export function safeNext(next: string | null): string {
-  if (!next || !next.startsWith('/') || next.startsWith('//')) {
+  if (!next?.startsWith('/') || next.startsWith('//') || /[\\\n\r\t]/.test(next)) {
     return '/'
   }
   return next

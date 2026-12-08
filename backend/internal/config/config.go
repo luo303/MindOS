@@ -24,6 +24,7 @@ type Config struct {
 	Rag       RagConfig
 	Agent     AgentConfig
 	MCP       MCPConfig
+	OAuth     OAuthConfig
 	Job       JobConfig
 	Reaper    ReaperConfig
 	Rabbit    RabbitConfig
@@ -144,6 +145,12 @@ type MCPConfig struct {
 	Enabled bool
 }
 
+type OAuthConfig struct {
+	Origin             string
+	GitHubClientID     string
+	GitHubClientSecret string
+}
+
 type JobConfig struct {
 	Workers int
 }
@@ -262,6 +269,11 @@ func Load() (*Config, error) {
 		},
 		MCP: MCPConfig{
 			Enabled: reader.boolean("MCP_ENABLED", false),
+		},
+		OAuth: OAuthConfig{
+			Origin:             strings.TrimSuffix(reader.text("OAUTH_PUBLIC_ORIGIN", ""), "/"),
+			GitHubClientID:     reader.text("AUTH_GITHUB_CLIENT_ID", ""),
+			GitHubClientSecret: reader.text("AUTH_GITHUB_CLIENT_SECRET", ""),
 		},
 	}
 	cfg.Job = JobConfig{

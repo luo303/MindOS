@@ -45,6 +45,9 @@ func (c *Config) validate() error {
 				"AUTH_ALLOWED_ORIGINS entry %q must look like http://localhost:5173", origin))
 		}
 	}
+	if err := c.OAuth.validate(c.IsDev()); err != nil {
+		errs = append(errs, err)
+	}
 	if c.DB.Host == "" {
 		errs = append(errs, errors.New("DB_HOST is required"))
 	}
@@ -148,6 +151,38 @@ func (c *Config) validate() error {
 		errs = append(errs, fmt.Errorf("RABBITMQ_PREFETCH must be between 1 and 256, got %d", c.Rabbit.Prefetch))
 	}
 	return errors.Join(errs...)
+}
+
+func (c OAuthConfig) validate(dev bool) error {
+	if c.Origin != "" {
+		origin, err := oauthURL(c.Origin)
+		if err != nil || origin.Path != "" || (origin.Scheme != "https" &&
+			!(dev && origin.Scheme == "http" && isLoopbackHost(origin.Hostname()))) {
+			return errors.New("OAUTH_PUBLIC_ORIGIN must be an HTTPS origin or an HTTP loopback origin in development")
+		}
+	}
+	if c.GitHubClientID == "" && c.GitHubClientSecret == "" {
+		return nil
+	}
+	if c.Origin == "" {
+		return errors.New("OAUTH_PUBLIC_ORIGIN is required for GitHub login")
+	}
+	if c.GitHubClientID == "" || c.GitHubClientSecret == "" {
+		return errors.New("AUTH_GITHUB_CLIENT_ID and AUTH_GITHUB_CLIENT_SECRET must be set together")
+	}
+	return nil
+}
+
+func oauthURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") {
+		return nil, errors.New("invalid OAuth URL")
+	}
+	return u, nil
+}
+
+func isLoopbackHost(host string) bool {
+	return strings.EqualFold(host, "localhost") || host == "127.0.0.1" || host == "::1"
 }
 
 func (c EmbeddingConfig) validateFields() error {

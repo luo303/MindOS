@@ -10,7 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-/** 按路径分流三个接口，返回真实的成功响应。 */
+/** 为设置页的独立查询提供默认响应。 */
 function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
   const fetchMock = vi.fn(async (input: string) => {
     if (input.endsWith('/system/status')) {
@@ -25,6 +25,7 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
     if (input.endsWith('/mcp/connections')) {
       return jsonResponse({ code: 'MCP_DISABLED', message: '此部署未启用 MCP' }, 503)
     }
+    if (input.endsWith('/auth/github')) return jsonResponse(envelope({ enabled: false }))
     throw new Error(`unexpected url: ${input}`)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -32,6 +33,49 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
 }
 
 describe('设置页', () => {
+  it.each(['linked', 'failed'])('显式绑定 GitHub 并显示回跳结果（%s）', async (callback) => {
+    const user = userEvent.setup()
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    const fallback = stubSuccessFetch().getMockImplementation()
+    const authorizationUrl = 'https://github.com/login/oauth/authorize'
+    let linked = false
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/auth/github')) return jsonResponse(envelope({ enabled: true }))
+      if (url.endsWith('/auth/github/link') && init?.method === 'POST') {
+        linked = callback === 'linked'
+        return jsonResponse(envelope({ authorization_url: authorizationUrl }))
+      }
+      if (url.endsWith('/auth/github/link')) return jsonResponse(envelope({ linked }))
+      return fallback?.(url)
+    }))
+
+    const first = renderApp('/settings')
+    await user.click(await screen.findByRole('button', { name: '绑定 GitHub' }))
+    expect(assign).toHaveBeenCalledExactlyOnceWith(authorizationUrl)
+    first.unmount()
+
+    renderApp(`/settings?github=${callback}`)
+    const account = within(await screen.findByRole('region', { name: 'GitHub 账号' }))
+    if (callback === 'linked') {
+      expect(await account.findByRole('status')).toHaveTextContent('绑定成功')
+      expect(account.queryByRole('button', { name: '绑定 GitHub' })).not.toBeInTheDocument()
+    } else {
+      expect(account.getByRole('alert')).toHaveTextContent('GitHub 绑定失败')
+      expect(await account.findByRole('button', { name: '绑定 GitHub' })).toBeEnabled()
+    }
+  })
+
+  it('未配置 GitHub 时隐藏账号绑定且不读取绑定状态', async () => {
+    const fetchMock = stubSuccessFetch()
+    renderApp('/settings')
+
+    await screen.findByText('PostgreSQL')
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/github', expect.objectContaining({ method: 'GET' }))
+    expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/auth/github/link'))).toBe(false)
+    expect(screen.queryByRole('region', { name: 'GitHub 账号' })).not.toBeInTheDocument()
+  })
+
   it('从对应连接启停服务，展开工具说明后仍需确认只读授权', async () => {
     const user = userEvent.setup()
     const original = stubSuccessFetch().getMockImplementation()
@@ -298,6 +342,7 @@ describe('设置页', () => {
       'fetch',
       vi.fn(async (input: string) => {
         if (input.endsWith('/mcp/connections')) return jsonResponse({ code: 'MCP_DISABLED', message: '此部署未启用 MCP' }, 503)
+        if (input.endsWith('/auth/github')) return jsonResponse(envelope({ enabled: false }))
         attempt += 1
         // 前两次（首屏两个请求）失败，重试后的请求成功
         if (attempt <= 2) {

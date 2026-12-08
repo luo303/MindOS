@@ -23,6 +23,8 @@ export type SessionInfo = {
 /** 查询键集中在一处：失效、重置、测试预置缓存都只认这一个常量。 */
 export const authQueryKeys = {
   me: ['auth', 'me'] as const,
+  github: ['auth', 'github'] as const,
+  githubLink: ['auth', 'github-link'] as const,
 }
 
 export function fetchMe(signal?: AbortSignal): Promise<AuthUser> {
@@ -36,6 +38,22 @@ export type LoginInput = {
 
 export function login(input: LoginInput): Promise<SessionInfo> {
   return apiRequest<SessionInfo>('/auth/login', { method: 'POST', body: input })
+}
+
+export function fetchGitHubStatus(signal?: AbortSignal) {
+  return apiRequest<{ enabled: boolean }>('/auth/github', { signal })
+}
+
+export function startGitHubLogin() {
+  return apiRequest<{ authorization_url: string }>('/auth/github/start', { method: 'POST' })
+}
+
+export function fetchGitHubLink(signal?: AbortSignal) {
+  return apiRequest<{ linked: boolean }>('/auth/github/link', { signal })
+}
+
+export function startGitHubLink() {
+  return apiRequest<{ authorization_url: string }>('/auth/github/link', { method: 'POST' })
 }
 
 export type RegisterInput = LoginInput & {

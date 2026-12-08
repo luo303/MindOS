@@ -21,6 +21,8 @@ import (
 	"github.com/luo303/mindos/backend/internal/mcp"
 	"github.com/luo303/mindos/backend/internal/memory"
 	"github.com/luo303/mindos/backend/internal/platform"
+	platformmcp "github.com/luo303/mindos/backend/internal/platform/mcp"
+	"github.com/luo303/mindos/backend/internal/platform/oauth"
 	"github.com/luo303/mindos/backend/internal/router"
 	"github.com/luo303/mindos/backend/internal/task"
 	"github.com/luo303/mindos/backend/internal/todo"
@@ -94,7 +96,7 @@ func run() error {
 	}
 
 	health := handler.NewHealthHandler(db, cfg.DB.PingTimeout, version)
-	migrationRunner, err := checkDatabaseSchema(ctx, db, log)
+	migrationRunner, err := checkDatabaseSchema(ctx, db, log, cfg.OAuth.GitHubClientID != "")
 	if err != nil {
 		return err
 	}
@@ -143,6 +145,13 @@ func run() error {
 		return fmt.Errorf("init credential cipher: %w", err)
 	}
 	chats := newChatServices(cfg, db, cipher, indexes, sqlExecutor, embedding, log)
+	if cfg.OAuth.Origin != "" {
+		oauthClient := &oauth.Client{HTTP: (&platformmcp.Client{}).OAuthHTTPClient()}
+		oauthStore := oauth.NewStore(db, cipher)
+		authHandler.WithGitHub(oauthClient, oauthStore, auth.GitHubConfig{
+			Origin: cfg.OAuth.Origin, ClientID: cfg.OAuth.GitHubClientID, ClientSecret: cfg.OAuth.GitHubClientSecret,
+		})
+	}
 
 	// 任务表在业务层之前创建：knowledge 需要它判断"取消时任务排着队还是在跑"，
 	// 消费端需要它写进度，两者共用同一个对象。

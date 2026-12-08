@@ -85,6 +85,9 @@ func Register(e *gin.Engine, deps Deps) {
 	// 注册受 AUTH_REGISTRATION 控制；登录本身有限流与账号锁定。
 	v1.POST("/auth/register", deps.Auth.Register)
 	v1.POST("/auth/login", deps.Auth.Login)
+	v1.GET("/auth/github", deps.Auth.GitHubStatus)
+	v1.POST("/auth/github/start", deps.Auth.GitHubStart)
+	v1.GET("/auth/github/callback", deps.Auth.GitHubCallback)
 
 	// —— 以下全部需要登录 ——
 	authed := v1.Group("", deps.RequireSession)
@@ -93,6 +96,8 @@ func Register(e *gin.Engine, deps Deps) {
 	authed.POST("/auth/logout", deps.Auth.Logout)
 	authed.POST("/auth/logout-all", deps.Auth.LogoutAll)
 	authed.PUT("/auth/password", deps.Auth.ChangePassword)
+	authed.GET("/auth/github/link", deps.Auth.GitHubLinkStatus)
+	authed.POST("/auth/github/link", deps.Auth.GitHubLink)
 
 	// 系统与设置：部署级信息，登录后可见。本轮不区分管理员。
 	authed.GET("/system/status", deps.System.Status)

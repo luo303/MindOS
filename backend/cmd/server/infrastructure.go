@@ -47,7 +47,7 @@ func newSearchIndexes(ctx context.Context, cfg config.ElasticConfig, db *gorm.DB
 	return searchIndexes{client: client, documents: documents, memories: memories}, nil
 }
 
-func checkDatabaseSchema(ctx context.Context, db *gorm.DB, log *zap.Logger) (*migrate.Runner, error) {
+func checkDatabaseSchema(ctx context.Context, db *gorm.DB, log *zap.Logger, needsOAuthSchema bool) (*migrate.Runner, error) {
 	// server 不执行迁移，只确认版本和旧审批写入保护已就绪。
 	sqlDB, err := db.DB()
 	if err != nil {
@@ -65,6 +65,9 @@ func checkDatabaseSchema(ctx context.Context, db *gorm.DB, log *zap.Logger) (*mi
 	}
 	if st.Version < 33 {
 		return nil, fmt.Errorf("outbox and knowledge sync need migration 0033 or later (database version %d)", st.Version)
+	}
+	if needsOAuthSchema && st.Version < 37 {
+		return nil, fmt.Errorf("GitHub login needs migration 0037 (database version %d); run go run ./cmd/migrate up", st.Version)
 	}
 	log.Info("migration status", zap.Int("version", st.Version), zap.Bool("dirty", st.Dirty))
 	return runner, nil

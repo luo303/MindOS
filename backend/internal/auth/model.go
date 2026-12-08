@@ -1,6 +1,6 @@
 // Package auth 负责账号与会话：注册、登录、登出、会话校验与改密码。
 //
-// 边界：这里只认识 users / sessions 两张表，不认识任何业务模块。
+// 边界：这里只管理本地账号、会话与其已绑定的 GitHub 身份。
 // 业务模块拿到的是 Principal（用户 id 与展示信息），再按 owner_id 收口自己的数据。
 //
 // 为什么会话落库而不是发 JWT：撤销必须立刻生效。删一行 vs 维护黑名单，
@@ -21,7 +21,7 @@ const (
 
 // User 对应 users 表。
 //
-// PasswordHash 是 bcrypt 输出（60 字符），**永远不出现在响应与日志里**。
+// PasswordHash 保存 bcrypt 哈希或 GitHub 专用的密码禁用标记，不出现在响应与日志里。
 type User struct {
 	ID           int64      `gorm:"column:id;primaryKey"`
 	Email        string     `gorm:"column:email"`
