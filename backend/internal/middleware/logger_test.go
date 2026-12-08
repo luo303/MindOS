@@ -78,3 +78,21 @@ func TestLoggerDowngradesCanceledRequests(t *testing.T) {
 		t.Fatalf("entry = %s %q, want debug canceled", entries[0].Level, entries[0].Message)
 	}
 }
+
+func TestOAuthCallbackOmitsQueryFromAccessLog(t *testing.T) {
+	core, recorded := observer.New(zapcore.DebugLevel)
+	engine := gin.New()
+	engine.Use(Logger(zap.New(core)))
+	for _, path := range []string{"/api/v1/auth/github/callback", "/api/v1/mcp/oauth/callback"} {
+		engine.GET(path, func(c *gin.Context) { c.Status(http.StatusSeeOther) })
+		engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path+"?code=fixture&state=fixture", nil))
+	}
+	if len(recorded.All()) != 2 {
+		t.Fatal("callback access logs are missing")
+	}
+	for _, entry := range recorded.All() {
+		if _, exists := entry.ContextMap()["query"]; exists {
+			t.Fatal("OAuth callback query was recorded")
+		}
+	}
+}

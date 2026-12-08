@@ -76,6 +76,29 @@ func (roundTrip responseTransport) RoundTrip(req *http.Request) (*http.Response,
 	return roundTrip(req)
 }
 
+func TestOAuthUsesPublicDialPolicy(t *testing.T) {
+	client := (&Client{
+		lookup: func(context.Context, string) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("10.0.0.1")}, nil
+		},
+		dial: func(context.Context, string, string) (net.Conn, error) {
+			t.Error("OAuth attempted to dial a private address")
+			return nil, ErrUnavailable
+		},
+	}).OAuthHTTPClient()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://id.example/.well-known/oauth-authorization-server", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, ErrDestinationBlocked) {
+		t.Fatalf("private OAuth destination: %v", err)
+	}
+}
+
 func TestDialRejectsMixedDNSAnswersAndPinsPublicIP(t *testing.T) {
 	var requested []string
 	addresses := []netip.Addr{netip.MustParseAddr("93.184.216.34"), netip.MustParseAddr("::ffff:10.0.0.1")}

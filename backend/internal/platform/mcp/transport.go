@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -30,6 +31,7 @@ var (
 	ErrRedirect           = errors.New("MCP redirects are not allowed")
 	ErrResponseLimit      = errors.New("MCP response exceeds limit")
 	ErrAuthentication     = errors.New("MCP authentication rejected")
+	ErrUnauthorized       = fmt.Errorf("MCP access token rejected: %w", ErrAuthentication)
 	ErrRateLimited        = errors.New("MCP rate limit reached")
 	ErrUnavailable        = errors.New("MCP endpoint or protocol unavailable")
 )
@@ -175,13 +177,26 @@ func (client *Client) dialPublic(ctx context.Context, network, target string) (n
 }
 
 func (client *Client) newHTTPClient(endpoint, token string) (*http.Client, *http.Transport) {
+	transport := client.publicTransport()
+	return &http.Client{
+		Timeout: operationTimeout,
+		Transport: &restrictedTransport{
+			endpoint: endpoint,
+			token:    token,
+			base:     transport,
+		},
+		CheckRedirect: rejectRedirect,
+	}, transport
+}
+
+func (client *Client) publicTransport() *http.Transport {
 	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
 	if client.tlsConfig != nil {
 		tlsConfig = client.tlsConfig.Clone()
 	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
-	transport := &http.Transport{
+	return &http.Transport{
 		DialContext:            client.dialPublic,
 		Protocols:              protocols,
 		TLSClientConfig:        tlsConfig,
@@ -190,15 +205,44 @@ func (client *Client) newHTTPClient(endpoint, token string) (*http.Client, *http
 		IdleConnTimeout:        operationTimeout,
 		MaxResponseHeaderBytes: 64 << 10,
 	}
+}
+
+func rejectRedirect(*http.Request, []*http.Request) error { return ErrRedirect }
+
+// OAuthHTTPClient shares the public dial policy and response limits of MCP.
+// OAuth uses distinct metadata and token endpoints and manages its own headers.
+func (client *Client) OAuthHTTPClient() *http.Client {
 	return &http.Client{
-		Timeout: operationTimeout,
-		Transport: &restrictedTransport{
-			endpoint: endpoint,
-			token:    token,
-			base:     transport,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return ErrRedirect },
-	}, transport
+		Timeout: operationTimeout, Transport: oauthTransport{base: client.publicTransport()}, CheckRedirect: rejectRedirect,
+	}
+}
+
+type oauthTransport struct{ base http.RoundTripper }
+
+func (transport oauthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	endpoint := *req.URL
+	endpoint.RawQuery, endpoint.ForceQuery = "", false
+	if _, err := NormalizeEndpoint(endpoint.String()); err != nil || (req.Method != http.MethodGet && req.Method != http.MethodPost) {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, ErrDestinationBlocked
+	}
+	req = req.Clone(req.Context())
+	req.GetBody = nil
+	req.Header.Del("Cookie")
+	req.Header.Del("Idempotency-Key")
+	req.Header.Del("X-Idempotency-Key")
+	resp, err := transport.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.ContentLength > maxResponseBytes {
+		_ = resp.Body.Close()
+		return nil, ErrResponseLimit
+	}
+	resp.Body = &boundedBody{ReadCloser: resp.Body, remaining: maxResponseBytes}
+	return resp, nil
 }
 
 type restrictedTransport struct {
@@ -231,7 +275,9 @@ func (transport *restrictedTransport) RoundTrip(req *http.Request) (*http.Respon
 	switch {
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		rejection = ErrRedirect
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+	case resp.StatusCode == http.StatusUnauthorized:
+		rejection = ErrUnauthorized
+	case resp.StatusCode == http.StatusForbidden:
 		rejection = ErrAuthentication
 	case resp.StatusCode == http.StatusTooManyRequests:
 		rejection = ErrRateLimited

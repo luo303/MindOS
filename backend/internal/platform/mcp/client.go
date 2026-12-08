@@ -232,7 +232,7 @@ func safeError(ctx context.Context, limitHit *atomic.Bool, err error) error {
 	}
 	for _, failure := range []error{
 		ErrProtocolVersion, ErrToolsCapability, ErrProtocol, ErrToolDirectory, ErrResponseLimit, ErrRedirect, ErrDestinationBlocked,
-		ErrAuthentication, ErrRateLimited, context.Canceled, context.DeadlineExceeded,
+		ErrUnauthorized, ErrAuthentication, ErrRateLimited, context.Canceled, context.DeadlineExceeded,
 	} {
 		if errors.Is(err, failure) {
 			return failure

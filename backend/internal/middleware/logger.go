@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -35,7 +36,8 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 			zap.Int("size", c.Writer.Size()),
 			zap.String("client_ip", c.ClientIP()),
 		}
-		if query != "" {
+		callbackPath := strings.TrimRight(path, "/")
+		if query != "" && callbackPath != "/api/v1/auth/github/callback" && callbackPath != "/api/v1/mcp/oauth/callback" {
 			fields = append(fields, zap.String("query", query))
 		}
 		// gin 会把 handler 里 c.Error(err) 记录的错误收集到 c.Errors。

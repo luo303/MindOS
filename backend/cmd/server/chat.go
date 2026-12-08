@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -29,22 +28,9 @@ type chatServices struct {
 }
 
 func newChatServices(
-	cfg *config.Config, db *gorm.DB, indexes searchIndexes, sqlExecutor *agent.SQLExecutor,
+	cfg *config.Config, db *gorm.DB, modelCipher *chatmodel.Cipher, indexes searchIndexes, sqlExecutor *agent.SQLExecutor,
 	embedding knowledge.Embedder, log *zap.Logger,
-) (chatServices, error) {
-	// —— 对话模型配置（用户配置 + 加密落库）——
-	//
-	// 主密钥优先取 MINDOS_MASTER_KEY；没配就自动生成到 DataDir/master.key。
-	// 这一步放在启动阶段而不是第一次保存时：密钥不可用属于部署故障，
-	// 应该在启动时就失败，而不是等用户填完表单才报错。
-	masterKey, err := chatmodel.LoadMasterKey(cfg.Crypto.MasterKey, cfg.App.DataDir)
-	if err != nil {
-		return chatServices{}, fmt.Errorf("load master key: %w", err)
-	}
-	modelCipher, err := chatmodel.NewCipher(masterKey)
-	if err != nil {
-		return chatServices{}, fmt.Errorf("init model cipher: %w", err)
-	}
+) chatServices {
 	// prober 用 agent.Probe：连通性测试必须走问答用的同一个客户端，
 	// "探针能过、真实调用失败"是最没用的测试结果。
 	chatModelSvc := chatmodel.NewService(chatmodel.NewRepository(db), modelCipher, agent.Probe)
@@ -112,7 +98,7 @@ func newChatServices(
 		todos:          todoSvc,
 		memories:       preferences,
 		messageIndexer: messageIndexer,
-	}, nil
+	}
 }
 
 // knowledgeRetriever 把 knowledge.Searcher 适配成 agent.Retriever。

@@ -134,10 +134,15 @@ func run() error {
 		zap.Duration("session_ttl", cfg.Auth.SessionTTL),
 		zap.Bool("registration_open", cfg.Auth.RegistrationOpen()))
 
-	chats, err := newChatServices(cfg, db, indexes, sqlExecutor, embedding, log)
+	masterKey, err := chatmodel.LoadMasterKey(cfg.Crypto.MasterKey, cfg.App.DataDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("load master key: %w", err)
 	}
+	cipher, err := chatmodel.NewCipher(masterKey)
+	if err != nil {
+		return fmt.Errorf("init credential cipher: %w", err)
+	}
+	chats := newChatServices(cfg, db, cipher, indexes, sqlExecutor, embedding, log)
 
 	// 任务表在业务层之前创建：knowledge 需要它判断"取消时任务排着队还是在跑"，
 	// 消费端需要它写进度，两者共用同一个对象。
