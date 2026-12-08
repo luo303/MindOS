@@ -78,7 +78,7 @@ func (s *Service) AskInConversation(ctx context.Context, ownerID, conversationID
 
 	var extractModelID int64
 	usePreferences := s.memoryEnabled(ctx, ownerID, conversationID)
-	if usePreferences && len(in.MCPConnectionIDs) == 0 {
+	if usePreferences {
 		extractModelID = resolved.ID
 	}
 	userMsg, err := s.batches.prepareAsk(ctx, ownerID, conversationID, question, extractModelID)
@@ -188,7 +188,8 @@ func (s *Service) execute(
 	var assistantMessageID int64
 	if conversationID != nil {
 		saved, saveErr := s.convs.appendMessage(
-			persistCtx, ownerID, *conversationID, RoleAssistant, finalAnswer, marshalJSON(citations), nil, nil, 0, turnCompletion{userMessageID: userMessageID, eligible: len(tools) == 0})
+			persistCtx, ownerID, *conversationID, RoleAssistant, finalAnswer, marshalJSON(citations), nil, nil, 0,
+			turnCompletion{userMessageID: userMessageID, eligible: true})
 		if saveErr != nil {
 			s.log.Warn("save assistant message failed",
 				zap.Int64("conversation_id", *conversationID), zap.Error(saveErr))

@@ -33,7 +33,18 @@ func TestMemoryBatchRetriesInvalidModelOutputIntegration(t *testing.T) {
 	proposal := map[string]any{"action": "create", "category": "preference", "scope": "", "value": value, "certainty": "explicit", "evidence": text}
 	var requests atomic.Int32
 	var sourceID atomic.Int64
-	provider := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+	provider := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var payload struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil || len(payload.Messages) != 2 {
+			t.Errorf("unexpected extraction request: messages=%d, err=%v", len(payload.Messages), err)
+		} else {
+			var input struct{ Turns []map[string]any }
+			if err := json.Unmarshal([]byte(payload.Messages[1].Content), &input); err != nil || len(input.Turns) != 1 {
+				t.Errorf("unexpected extraction input: turns=%d, err=%v", len(input.Turns), err)
+			} else if turn := input.Turns[0]; turn["user"] != text || len(turn) != 3 {
+				t.Error("expected only user text, source ID and timestamp in the extraction turn")
+			}
+		}
 		var items []any
 		if requests.Add(1) == 1 {
 			items = []any{proposal}
@@ -85,7 +96,7 @@ func TestMemoryBatchRetriesInvalidModelOutputIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	core, observed := observer.New(zap.InfoLevel)
-	extractor := NewExtractor(batchTestSources{message: {Content: text, Answer: "收到", CreatedAt: time.Now().UTC()}}, models, service, zap.New(core))
+	extractor := NewExtractor(batchTestSources{message: {Content: text, CreatedAt: time.Now().UTC()}}, models, service, zap.New(core))
 	if err := extractor.RunBatch(ctx, event, "fixture-delivery", 1); err == nil {
 		t.Fatal("invalid model response was acknowledged as a successful batch")
 	}

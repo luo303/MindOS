@@ -85,7 +85,7 @@ func TestMemoryContinuationHandlesTenFactsWhileConversationIsBusyIntegration(t *
 		t.Fatal(err)
 	}
 	source := ExtractEvent{OwnerID: owner, MessageID: message, ConversationID: conversation}
-	extractor := NewExtractor(batchTestSources{message: {Content: text, Answer: "收到", CreatedAt: time.Now()}}, models, service, nil)
+	extractor := NewExtractor(batchTestSources{message: {Content: text, CreatedAt: time.Now()}}, models, service, nil)
 	for index := range 10 {
 		if queued, err := service.repo.enqueueBatch(ctx); err != nil || !queued {
 			t.Fatalf("enqueue continuation %d: %v, %v", index, queued, err)

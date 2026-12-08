@@ -126,10 +126,14 @@ func (r *ConversationRepository) AppendMessage(
 	return r.appendMessage(ctx, ownerID, conversationID, role, content, citations, nil, nil, 0)
 }
 
-func (r *ConversationRepository) memorySource(ctx context.Context, ownerID, conversationID, messageID int64, role string) (Message, error) {
+func (r *ConversationRepository) memorySource(ctx context.Context, ownerID, conversationID, messageID, answerID int64) (Message, error) {
 	var source Message
-	err := r.db.WithContext(ctx).Select("content", "created_at", "seq").
-		Where("owner_id = ? AND conversation_id = ? AND id = ? AND role = ?", ownerID, conversationID, messageID, role).
+	answer := r.db.Table("messages AS answer").Select("1").
+		Where("answer.owner_id = messages.owner_id AND answer.conversation_id = messages.conversation_id").
+		Where("answer.id = ? AND answer.role = ? AND answer.seq > messages.seq", answerID, RoleAssistant)
+	err := r.db.WithContext(ctx).Select("content", "created_at").
+		Where("owner_id = ? AND conversation_id = ? AND id = ? AND role = ?", ownerID, conversationID, messageID, RoleUser).
+		Where("EXISTS (?)", answer).
 		Take(&source).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return Message{}, nil

@@ -124,7 +124,8 @@ func (s *Service) finishBatch(ctx context.Context, row *approvalBatch, state *ag
 			messageCode, messageText = nil, nil
 		}
 		saved, err := NewConversationRepository(tx).appendMessage(ctx, row.OwnerID, row.ConversationID, RoleAssistant, answer,
-			marshalJSON(citations), messageCode, messageText, 0, turnCompletion{userMessageID: row.UserMessageID, eligible: runErr == nil && state.Version == 1})
+			marshalJSON(citations), messageCode, messageText, 0,
+			turnCompletion{userMessageID: row.UserMessageID, eligible: runErr == nil})
 		if err != nil {
 			return err
 		}

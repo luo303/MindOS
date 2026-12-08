@@ -115,17 +115,13 @@ func (s *Service) WithPreferences(preferences *memory.Service) *Service {
 	return s
 }
 
-// ReadMemoryTurn 仅供后台提炼读取同账号同会话内配对的已完成轮次。
+// ReadMemoryTurn 仅返回已完成轮次的用户原文。
 func (s *Service) ReadMemoryTurn(ctx context.Context, ownerID, conversationID, messageID, answerID int64) (memory.Source, error) {
-	source, err := s.convs.memorySource(ctx, ownerID, conversationID, messageID, RoleUser)
-	if err != nil || source.Content == "" {
+	source, err := s.convs.memorySource(ctx, ownerID, conversationID, messageID, answerID)
+	if err != nil {
 		return memory.Source{}, err
 	}
-	answer, err := s.convs.memorySource(ctx, ownerID, conversationID, answerID, RoleAssistant)
-	if err != nil || answer.Seq <= source.Seq {
-		return memory.Source{}, err
-	}
-	return memory.Source{Content: source.Content, CreatedAt: source.CreatedAt, Answer: answer.Content}, nil
+	return memory.Source{Content: source.Content, CreatedAt: source.CreatedAt}, nil
 }
 
 func (s *Service) memoryEnabled(ctx context.Context, ownerID, conversationID int64) bool {

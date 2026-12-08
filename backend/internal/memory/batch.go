@@ -20,7 +20,6 @@ type batchTurn struct {
 	AnswerID     int64     `json:"-"`
 	ModelID      int64     `json:"-"`
 	UserText     string    `json:"user"`
-	Answer       string    `json:"assistant_context"`
 	CreatedAt    time.Time `json:"time_utc"`
 	SourceOffset int       `json:"-"`
 	WindowSize   int       `json:"-"`
@@ -183,9 +182,6 @@ func (extractor *Extractor) RunBatch(ctx context.Context, event BatchEvent, mess
 		}
 		turn.UserText, turn.NextOffset = extractionWindow(source.Content, turn.SourceOffset, turn.WindowSize)
 		turn.CreatedAt = source.CreatedAt
-		if safeContent(source.Answer) {
-			turn.Answer = clipped(source.Answer, 600)
-		}
 		turns[index] = turn
 		eligible = append(eligible, turn)
 		queries = append(queries, turn.UserText)

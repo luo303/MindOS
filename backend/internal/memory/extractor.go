@@ -10,15 +10,14 @@ import (
 	"go.uber.org/zap"
 )
 
-// SourceReader 只读同账号同会话内匹配的用户消息和已保存回答。
+// SourceReader 校验轮次已完成，只读取同账号同会话内的用户原文。
 type SourceReader interface {
 	ReadMemoryTurn(ctx context.Context, ownerID, conversationID, messageID, answerID int64) (Source, error)
 }
 
-// Source 将回答和用户证据分离，避免把助手推断写成事实。
+// Source 是长期记忆提炼的用户消息证据。
 type Source struct {
 	Content   string
-	Answer    string
 	CreatedAt time.Time
 }
 
