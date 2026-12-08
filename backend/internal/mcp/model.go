@@ -36,16 +36,22 @@ func (b ToolBinding) ModelName() string {
 }
 
 type connection struct {
-	ID             int64
-	OwnerID        int64
-	Name           string
-	Endpoint       string
-	BearerCipher   []byte
-	Enabled        bool
-	Version        int64
-	CatalogVersion int64
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID                int64
+	OwnerID           int64
+	Name              string
+	Endpoint          string
+	BearerCipher      []byte
+	AuthMode          string
+	OAuthClientID     string     `gorm:"column:oauth_client_id"`
+	OAuthIssuer       string     `gorm:"column:oauth_issuer"`
+	OAuthSecretCipher []byte     `gorm:"column:oauth_secret_cipher"`
+	OAuthGrantCipher  []byte     `gorm:"column:oauth_grant_cipher"`
+	OAuthRefreshUntil *time.Time `gorm:"column:oauth_refresh_until"`
+	Enabled           bool
+	Version           int64
+	CatalogVersion    int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 func (connection) TableName() string { return "mcp_connections" }
@@ -68,13 +74,18 @@ type tool struct {
 func (tool) TableName() string { return "mcp_tools" }
 
 type ConnectionView struct {
-	ID             int64      `json:"id"`
-	Name           string     `json:"name"`
-	Endpoint       string     `json:"endpoint"`
-	Enabled        bool       `json:"enabled"`
-	Version        int64      `json:"version"`
-	HasBearerToken bool       `json:"has_bearer_token"`
-	Tools          []ToolView `json:"tools"`
+	ID                   int64      `json:"id"`
+	Name                 string     `json:"name"`
+	Endpoint             string     `json:"endpoint"`
+	Enabled              bool       `json:"enabled"`
+	Version              int64      `json:"version"`
+	HasBearerToken       bool       `json:"has_bearer_token"`
+	AuthMode             string     `json:"auth_mode"`
+	OAuthClientID        string     `json:"oauth_client_id,omitempty"`
+	OAuthIssuer          string     `json:"oauth_issuer,omitempty"`
+	OAuthHasClientSecret bool       `json:"oauth_has_client_secret,omitempty"`
+	OAuthStatus          string     `json:"oauth_status,omitempty"`
+	Tools                []ToolView `json:"tools"`
 }
 
 type ToolView struct {
@@ -98,7 +109,19 @@ func (c connection) view(tools []tool) ConnectionView {
 	return ConnectionView{
 		ID: c.ID, Name: c.Name, Endpoint: c.Endpoint, Enabled: c.Enabled,
 		Version: c.Version, HasBearerToken: len(c.BearerCipher) != 0, Tools: views,
+		AuthMode: c.AuthMode, OAuthClientID: c.OAuthClientID, OAuthIssuer: c.OAuthIssuer,
+		OAuthHasClientSecret: len(c.OAuthSecretCipher) != 0, OAuthStatus: c.oauthStatus(),
 	}
+}
+
+func (c connection) oauthStatus() string {
+	if c.AuthMode != authOAuth {
+		return ""
+	}
+	if len(c.OAuthGrantCipher) == 0 {
+		return "needs_authorization"
+	}
+	return "authorized"
 }
 
 func (t tool) view() ToolView {

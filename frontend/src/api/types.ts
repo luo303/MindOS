@@ -211,6 +211,7 @@ export type ChatModelProbe = {
 
 /** 裁决结果。failed 表示没有产出结果（上游挂了、超时、用户断开）。 */
 export type MCPPolicy = 'disabled' | 'approval_required' | 'trusted_read'
+export type MCPAuthMode = 'bearer' | 'oauth'
 
 export type MCPTool = {
   id: number
@@ -229,6 +230,11 @@ export type MCPConnection = {
   enabled: boolean
   version: number
   has_bearer_token: boolean
+  auth_mode?: MCPAuthMode
+  oauth_client_id?: string
+  oauth_has_client_secret?: boolean
+  oauth_issuer?: string
+  oauth_status?: 'authorized' | 'needs_authorization'
   tools: MCPTool[]
 }
 

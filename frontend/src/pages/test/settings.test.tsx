@@ -76,6 +76,137 @@ describe('设置页', () => {
     expect(screen.queryByRole('region', { name: 'GitHub 账号' })).not.toBeInTheDocument()
   })
 
+  it('保存 OAuth 客户端时仅在填写秘密后要求 Issuer，编辑时留空保留秘密', async () => {
+    const user = userEvent.setup()
+    const fallback = stubSuccessFetch().getMockImplementation()
+    const save = vi.fn()
+    const settings = { name: '团队服务', endpoint: 'https://tools.example.net/mcp', auth_mode: 'oauth', oauth_client_id: 'team-app' }
+    let connection: MCPConnection | undefined
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/mcp/connections') && init?.method === 'GET') {
+        return jsonResponse(envelope({ items: connection ? [connection] : [], oauth_available: true }))
+      }
+      if (url.endsWith('/mcp/connections') || url.endsWith('/mcp/connections/3')) {
+        const input = JSON.parse(String(init?.body))
+        save(input)
+        connection = { ...settings, auth_mode: 'oauth', id: 3, enabled: false, version: 1, tools: [],
+          has_bearer_token: false, oauth_status: 'needs_authorization', oauth_has_client_secret: true,
+          oauth_issuer: 'https://identity.example.net' }
+        return jsonResponse(envelope(connection))
+      }
+      return fallback?.(url)
+    }))
+
+    renderApp('/settings')
+    await user.click(await screen.findByRole('button', { name: '添加连接' }))
+    const dialog = within(screen.getByRole('dialog', { name: '添加 MCP 连接' }))
+    await user.click(dialog.getByRole('button', { name: 'OAuth' }))
+    await user.type(dialog.getByLabelText('连接名称'), settings.name)
+    await user.type(dialog.getByLabelText('公网 HTTPS MCP 端点'), settings.endpoint)
+    await user.type(dialog.getByLabelText('客户端 ID'), settings.oauth_client_id)
+    const issuer = dialog.getByLabelText('授权服务 Issuer')
+    expect(issuer).not.toBeRequired()
+    expect(dialog.queryByLabelText('Bearer 令牌（可选）')).not.toBeInTheDocument()
+    await user.type(dialog.getByLabelText('客户端秘密（可选）'), 'client-secret-fixture')
+    expect(issuer).toBeRequired()
+    await user.click(dialog.getByRole('button', { name: '保存连接' }))
+    expect(save).not.toHaveBeenCalled()
+    await user.type(issuer, 'https://identity.example.net')
+    await user.click(dialog.getByRole('button', { name: '保存连接' }))
+    expect(save).toHaveBeenCalledExactlyOnceWith({ ...settings, oauth_client_secret: 'client-secret-fixture',
+      oauth_issuer: 'https://identity.example.net' })
+
+    const mcp = within(screen.getByRole('region', { name: 'MCP 连接' }))
+    const edit = await mcp.findByRole('button', { name: '编辑' })
+    await waitFor(() => expect(edit).toBeEnabled())
+    expect(mcp.getByText('https://identity.example.net')).toBeInTheDocument()
+    await user.click(edit)
+    const editor = within(screen.getByRole('dialog', { name: '编辑 MCP 连接' }))
+    expect(editor.getByLabelText('授权服务 Issuer')).toHaveValue('https://identity.example.net')
+    expect(editor.getByLabelText('授权服务 Issuer')).toBeRequired()
+    expect(editor.getByLabelText('客户端秘密（可选）')).toHaveValue('')
+    await user.click(editor.getByRole('button', { name: '保存连接' }))
+    expect(save).toHaveBeenNthCalledWith(2, { ...settings, oauth_issuer: 'https://identity.example.net' })
+  })
+
+  it('OAuth 连接授权后开放刷新、对话与工具授权，撤销后重新要求授权', async () => {
+    const user = userEvent.setup()
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    const fallback = stubSuccessFetch().getMockImplementation()
+    const authorizationUrl = 'https://identity.example.net/authorize'
+    const revoke = vi.fn()
+    const tool: MCPConnection['tools'][number] = { id: 7, version: 1, name: 'search', description: '',
+      policy: 'approval_required', trusted_read_allowed: true }
+    let connection: MCPConnection = { id: 3, name: '团队服务', endpoint: 'https://tools.example.net/mcp',
+      auth_mode: 'oauth', enabled: false, version: 1, has_bearer_token: false, tools: [], oauth_status: 'needs_authorization' }
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/mcp/connections/3/oauth/start') && init?.method === 'POST') {
+        connection = { ...connection, oauth_status: 'authorized', tools: [tool] }
+        return jsonResponse(envelope({ authorization_url: authorizationUrl }))
+      }
+      if (url.endsWith('/mcp/connections/3/oauth') && init?.method === 'DELETE') {
+        revoke()
+        connection = { ...connection, oauth_status: 'needs_authorization', enabled: false, tools: [] }
+        return jsonResponse(envelope(connection))
+      }
+      if (url.endsWith('/mcp/connections')) return jsonResponse(envelope({ items: [connection], oauth_available: true }))
+      return fallback?.(url)
+    }))
+
+    const first = renderApp('/settings?mcp_oauth=failed')
+    let mcp = within(screen.getByRole('region', { name: 'MCP 连接' }))
+    expect(mcp.getByRole('alert')).toHaveTextContent('MCP 授权失败')
+    const authorize = await mcp.findByRole('button', { name: '授权' })
+    expect(mcp.getByText('待授权')).toBeInTheDocument()
+    expect(mcp.getByRole('button', { name: '删除' })).toBeEnabled()
+    expect(mcp.queryByRole('checkbox', { name: '启用 团队服务' })).not.toBeInTheDocument()
+    expect(mcp.queryByRole('button', { name: '测试并刷新' })).not.toBeInTheDocument()
+    await user.click(authorize)
+    expect(assign).toHaveBeenCalledExactlyOnceWith(authorizationUrl)
+    first.unmount()
+
+    renderApp('/settings?mcp_oauth=authorized')
+    mcp = within(screen.getByRole('region', { name: 'MCP 连接' }))
+    expect(mcp.getByText('MCP 授权成功')).toBeInTheDocument()
+    expect(await mcp.findByRole('button', { name: '重新授权' })).toBeEnabled()
+    expect(mcp.getByRole('button', { name: '测试并刷新' })).toBeEnabled()
+    expect(mcp.getByRole('checkbox', { name: '启用 团队服务' })).toBeEnabled()
+    expect(mcp.getByRole('combobox', { name: 'search 的授权方式' })).toHaveValue('approval_required')
+    await user.click(mcp.getByRole('button', { name: '解除授权' }))
+    const confirm = within(screen.getByRole('dialog', { name: '解除 MCP 授权' }))
+    await user.click(confirm.getByRole('button', { name: '确认解除' }))
+    expect(revoke).toHaveBeenCalledTimes(1)
+    expect(await mcp.findByRole('button', { name: '授权' })).toBeEnabled()
+    expect(mcp.queryByRole('combobox', { name: 'search 的授权方式' })).not.toBeInTheDocument()
+  })
+
+  it('公开 OAuth 客户端可省略秘密和 Issuer', async () => {
+    const user = userEvent.setup()
+    const fallback = stubSuccessFetch().getMockImplementation()
+    const save = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (!url.endsWith('/mcp/connections')) return fallback?.(url)
+      if (init?.method === 'POST') {
+        save(JSON.parse(String(init.body)))
+        return jsonResponse(envelope({ id: 3 }))
+      }
+      return jsonResponse(envelope({ items: [], oauth_available: true }))
+    }))
+
+    renderApp('/settings')
+    await user.click(await screen.findByRole('button', { name: '添加连接' }))
+    const dialog = within(screen.getByRole('dialog', { name: '添加 MCP 连接' }))
+    await user.click(dialog.getByRole('button', { name: 'OAuth' }))
+    await user.type(dialog.getByLabelText('连接名称'), '团队服务')
+    await user.type(dialog.getByLabelText('公网 HTTPS MCP 端点'), 'https://tools.example.net/mcp')
+    await user.type(dialog.getByLabelText('客户端 ID'), 'public-app')
+    await user.click(dialog.getByRole('button', { name: '保存连接' }))
+
+    expect(save).toHaveBeenCalledExactlyOnceWith({ name: '团队服务', endpoint: 'https://tools.example.net/mcp',
+      auth_mode: 'oauth', oauth_client_id: 'public-app' })
+  })
+
   it('从对应连接启停服务，展开工具说明后仍需确认只读授权', async () => {
     const user = userEvent.setup()
     const original = stubSuccessFetch().getMockImplementation()

@@ -154,22 +154,11 @@ func (s *Service) Prepare(ctx context.Context, ownerID int64, binding ToolBindin
 	if binding.Policy == PolicyApprovalRequired {
 		args = bytes.Clone(arguments)
 	}
-	token, err := s.bearerToken(conn)
-	if err != nil {
-		return nil, err
-	}
-	if containsCredential(args, token) {
-		return nil, ErrInvalid
-	}
-	session, err := s.openSession(ctx, conn.Endpoint, token)
+	session, tools, token, err := s.openToolCatalog(ctx, conn, args)
 	if err != nil {
 		return nil, err
 	}
 	prepared.session = session
-	tools, err := session.ListTools(ctx)
-	if err != nil {
-		return nil, err
-	}
 	for _, remote := range tools {
 		if remote.Name != stored.Name {
 			continue

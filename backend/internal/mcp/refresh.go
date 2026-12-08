@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"gorm.io/gorm"
 
 	platformmcp "github.com/luo303/mindos/backend/internal/platform/mcp"
@@ -62,20 +63,11 @@ func (s *Service) Refresh(ctx context.Context, ownerID, id int64) (ConnectionVie
 }
 
 func (s *Service) discover(ctx context.Context, c connection) ([]tool, error) {
-	token, err := s.bearerToken(c)
+	session, remote, token, err := s.openToolCatalog(ctx, c, nil)
 	if err != nil {
 		return nil, err
 	}
-	session, err := s.openSession(ctx, c.Endpoint, token)
-	if err != nil {
-		return nil, safeRemoteError(err)
-	}
 	defer func() { _ = session.Close() }()
-
-	remote, err := session.ListTools(ctx)
-	if err != nil {
-		return nil, safeRemoteError(err)
-	}
 	if len(remote) > maxCatalogTools {
 		return nil, platformmcp.ErrToolDirectory
 	}
@@ -96,6 +88,41 @@ func (s *Service) discover(ctx context.Context, c connection) ([]tool, error) {
 		candidates = append(candidates, candidate)
 	}
 	return candidates, nil
+}
+
+// openToolCatalog may reopen authentication before any tools/call is sent.
+// The actual tool execution and approved write receipt use the single session
+// returned here. They never refresh and replay a submitted tool request.
+func (s *Service) openToolCatalog(ctx context.Context, c connection, args []byte) (remoteSession, []*sdk.Tool, string, error) {
+	token, err := s.connectionToken(ctx, c)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	session, tools, err := s.listRemoteTools(ctx, c.Endpoint, token, args)
+	if c.AuthMode == authOAuth && errors.Is(err, platformmcp.ErrUnauthorized) {
+		token, err = s.oauthToken(ctx, c, token)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		session, tools, err = s.listRemoteTools(ctx, c.Endpoint, token, args)
+	}
+	return session, tools, token, err
+}
+
+func (s *Service) listRemoteTools(ctx context.Context, endpoint, token string, args []byte) (remoteSession, []*sdk.Tool, error) {
+	if containsCredential(args, token) {
+		return nil, nil, ErrInvalid
+	}
+	session, err := s.openSession(ctx, endpoint, token)
+	if err != nil {
+		return nil, nil, safeRemoteError(err)
+	}
+	tools, err := session.ListTools(ctx)
+	if err != nil {
+		_ = session.Close()
+		return nil, nil, safeRemoteError(err)
+	}
+	return session, tools, nil
 }
 
 func replaceCatalog(tx *gorm.DB, c connection, candidates []tool) error {
@@ -194,7 +221,7 @@ func safeRemoteError(err error) error {
 		return version
 	}
 	for _, category := range []error{
-		context.Canceled, context.DeadlineExceeded, platformmcp.ErrAuthentication, platformmcp.ErrRateLimited,
+		context.Canceled, context.DeadlineExceeded, platformmcp.ErrUnauthorized, platformmcp.ErrAuthentication, platformmcp.ErrRateLimited,
 		platformmcp.ErrProtocolVersion, platformmcp.ErrToolsCapability, platformmcp.ErrProtocol,
 		platformmcp.ErrToolDirectory, platformmcp.ErrResponseLimit,
 		platformmcp.ErrInvalidEndpoint, platformmcp.ErrDestinationBlocked, platformmcp.ErrRedirect,

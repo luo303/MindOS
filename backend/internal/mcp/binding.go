@@ -37,6 +37,9 @@ func (s *Service) LoadTools(ctx context.Context, ownerID int64, connectionIDs []
 			if !c.Enabled {
 				return fmt.Errorf("%w: selected MCP connection is disabled", ErrInvalid)
 			}
+			if c.AuthMode == authOAuth && s.oauth == nil {
+				return ErrOAuthDisabled
+			}
 			tools, err := connectionTools(tx, ownerID, id)
 			if err != nil {
 				return err
@@ -68,6 +71,9 @@ func (s *Service) LoadEnabledTools(ctx context.Context, ownerID int64) ([]ToolBi
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var connections []connection
 		enabled := tx.Model(&connection{}).Where("owner_id = ? AND enabled", ownerID)
+		if s.oauth == nil {
+			enabled = enabled.Where("auth_mode = ?", authBearer)
+		}
 		if err := enabled.Session(&gorm.Session{}).Select("id", "name", "endpoint", "version").Find(&connections).Error; err != nil {
 			return storageError("load enabled MCP connections", err)
 		}

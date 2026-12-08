@@ -51,6 +51,25 @@ func TestAgentSchemaRejectsMissingRetirementGuard(t *testing.T) {
 	}
 }
 
+func TestMCPAndGitHubRequireOAuthSchema(t *testing.T) {
+	ctx := t.Context()
+	db := testsupport.NewDatabase(t, "oauth_startup")
+	runner := migrate.New(db, migrations.FS)
+	if err := runner.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Down(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gormDB := testsupport.NewGorm(t, db)
+	if _, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), false); err != nil {
+		t.Fatalf("existing features could not start with migration 0036: %v", err)
+	}
+	if _, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), true); err == nil || !strings.Contains(err.Error(), "0037") {
+		t.Fatalf("expected a migration upgrade message: %v", err)
+	}
+}
+
 // TestPanicRequestStillWritesAccessLog 守住中间件装配顺序。
 //
 // 旧顺序 RequestID → Recovery → Logger 下，Handler panic 会跳过 Logger

@@ -32,7 +32,7 @@ func (h *Handler) List(c *gin.Context) {
 		httpx.Fail(c, httpError(err))
 		return
 	}
-	httpx.OK(c, gin.H{"items": items})
+	httpx.OK(c, gin.H{"items": items, "oauth_available": h.svc.oauth != nil})
 }
 
 func (h *Handler) Create(c *gin.Context) {
@@ -182,6 +182,12 @@ func httpError(err error) *httpx.Error {
 		return httpx.ErrNotFound
 	case errors.Is(err, ErrConflict):
 		return httpx.ErrConflict.WithMessage("MCP 配置或工具授权已变更，请刷新页面后重试")
+	case errors.Is(err, ErrOAuthDisabled):
+		return &httpx.Error{Code: "MCP_OAUTH_DISABLED", Message: "此部署未配置 MCP OAuth 回调地址", HTTPStatus: http.StatusServiceUnavailable}
+	case errors.Is(err, ErrOAuthRequired):
+		return &httpx.Error{Code: "MCP_OAUTH_REQUIRED", Message: "请在设置中授权此 MCP 连接", HTTPStatus: http.StatusConflict}
+	case errors.Is(err, ErrInvalidOAuthConfig):
+		return httpx.ErrInvalidArgument.WithMessage("请检查 OAuth 客户端 ID、授权服务 Issuer 和客户端密钥配置")
 	case errors.Is(err, errEndpointCredential):
 		return httpx.ErrInvalidArgument.WithMessage("更换地址时请明确替换或清除已保存的 Bearer 令牌")
 	case errors.Is(err, ErrInvalid):

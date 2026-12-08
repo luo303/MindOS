@@ -1,0 +1,70 @@
+package mcp
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/luo303/mindos/backend/internal/auth"
+	"github.com/luo303/mindos/backend/internal/httpx"
+	"github.com/luo303/mindos/backend/internal/platform/oauth"
+)
+
+func (h *Handler) OAuthStart(c *gin.Context) {
+	owner, id, ok := h.connection(c)
+	if !ok {
+		return
+	}
+	p, _ := auth.PrincipalFrom(c)
+	c.Header("Cache-Control", "no-store")
+	address, err := h.svc.BeginOAuth(c.Request.Context(), owner, p.SessionID, id)
+	switch {
+	case errors.Is(err, ErrOAuthIssuerRequired):
+		httpx.Fail(c, &httpx.Error{Code: "MCP_OAUTH_ISSUER", Message: "MCP 授权服务需支持在回调中返回 Issuer（RFC 9207）", HTTPStatus: http.StatusBadGateway})
+	case errors.Is(err, oauth.ErrDiscovery):
+		httpx.Fail(c, &httpx.Error{Code: "MCP_OAUTH_DISCOVERY", Message: "无法发现 MCP 授权服务，请检查端点和 Issuer", HTTPStatus: http.StatusBadGateway})
+	case errors.Is(err, oauth.ErrClient):
+		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("MCP 授权服务不支持当前客户端鉴权配置"))
+	case err != nil:
+		httpx.Fail(c, httpError(err))
+	default:
+		httpx.OK(c, gin.H{"authorization_url": address})
+	}
+}
+
+func (h *Handler) OAuthCallback(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("Referrer-Policy", "no-referrer")
+	p, ok := auth.PrincipalFrom(c)
+	if !ok {
+		httpx.Fail(c, httpx.ErrAuthRequired)
+		return
+	}
+	path := "/settings?mcp_oauth=failed"
+	query, parseErr := url.ParseQuery(c.Request.URL.RawQuery)
+	if parseErr == nil && len(query["state"]) == 1 && len(query["code"]) <= 1 && len(query["iss"]) <= 1 {
+		code := query.Get("code")
+		if query.Has("error") || query.Has("iss") && query.Get("iss") == "" {
+			code = ""
+		}
+		if err := h.svc.CompleteOAuth(c.Request.Context(), p.UserID, p.SessionID, query.Get("state"), code, query.Get("iss")); err == nil {
+			path = "/settings?mcp_oauth=authorized"
+		}
+	}
+	c.Redirect(http.StatusSeeOther, path)
+}
+
+func (h *Handler) OAuthDisconnect(c *gin.Context) {
+	owner, id, ok := h.connection(c)
+	if !ok {
+		return
+	}
+	view, err := h.svc.DisconnectOAuth(c.Request.Context(), owner, id)
+	if err != nil {
+		httpx.Fail(c, httpError(err))
+		return
+	}
+	httpx.OK(c, view)
+}

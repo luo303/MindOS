@@ -138,6 +138,9 @@ func Register(e *gin.Engine, deps Deps) {
 		authed.DELETE("/mcp/connections/:id", deps.MCP.Delete)
 		authed.POST("/mcp/connections/:id/refresh", deps.MCP.Refresh)
 		authed.PATCH("/mcp/connections/:id/tools/:toolID", deps.MCP.SetPolicy)
+		authed.POST("/mcp/connections/:id/oauth/start", deps.MCP.OAuthStart)
+		authed.DELETE("/mcp/connections/:id/oauth", deps.MCP.OAuthDisconnect)
+		authed.GET("/mcp/oauth/callback", deps.MCP.OAuthCallback)
 	}
 
 	// 问答：SSE 流式。用 POST 而不是 GET，因为问题在 body 里，

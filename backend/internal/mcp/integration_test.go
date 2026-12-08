@@ -82,6 +82,9 @@ func setupMCP(t *testing.T) (*Service, *gorm.DB, int64, int64) {
 	if err := runner.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if err := migrate.New(sqlDB, migrations.FS).Up(ctx); err != nil {
+		t.Fatal(err)
+	}
 	db := testsupport.NewGorm(t, sqlDB)
 	first := testsupport.NewUser(t, db, "mcp-first@test.local")
 	second := testsupport.NewUser(t, db, "mcp-second@test.local")

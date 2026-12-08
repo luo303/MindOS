@@ -96,7 +96,7 @@ func run() error {
 	}
 
 	health := handler.NewHealthHandler(db, cfg.DB.PingTimeout, version)
-	migrationRunner, err := checkDatabaseSchema(ctx, db, log, cfg.OAuth.GitHubClientID != "")
+	migrationRunner, err := checkDatabaseSchema(ctx, db, log, cfg.MCP.Enabled || cfg.OAuth.GitHubClientID != "")
 	if err != nil {
 		return err
 	}
@@ -151,6 +151,7 @@ func run() error {
 		authHandler.WithGitHub(oauthClient, oauthStore, auth.GitHubConfig{
 			Origin: cfg.OAuth.Origin, ClientID: cfg.OAuth.GitHubClientID, ClientSecret: cfg.OAuth.GitHubClientSecret,
 		})
+		chats.mcp.WithOAuth(oauthClient, oauthStore, cfg.OAuth.Origin, auth.ValidateAuthorizationSessionTx)
 	}
 
 	// 任务表在业务层之前创建：knowledge 需要它判断"取消时任务排着队还是在跑"，

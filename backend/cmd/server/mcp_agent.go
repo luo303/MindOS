@@ -26,7 +26,7 @@ func (adapter mcpAgent) Load(ctx context.Context, owner int64, ids []int64) ([]a
 		bindings, err = adapter.service.LoadTools(ctx, owner, ids)
 	}
 	switch {
-	case errors.Is(err, mcp.ErrDisabled), errors.Is(err, mcp.ErrInvalid), errors.Is(err, mcp.ErrNotFound):
+	case errors.Is(err, mcp.ErrDisabled), errors.Is(err, mcp.ErrOAuthDisabled), errors.Is(err, mcp.ErrInvalid), errors.Is(err, mcp.ErrNotFound):
 		return nil, chat.ErrExternalUnavailable
 	case err != nil:
 		return nil, err

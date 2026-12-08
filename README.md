@@ -203,12 +203,14 @@ go run ./cmd/memory-index-reconcile            # 再次核对；可加 --owner-i
 ## 外接 MCP
 
 1. 部署者先按下文升级数据库，再在后端配置 `MCP_ENABLED=true` 并重启；默认关闭。单轮 `/ask` 不加载 MCP。
-2. 打开 **设置 → MCP 连接**，填写服务的公网 HTTPS Streamable HTTP 实际端点。需要认证时，只填写 Bearer 令牌本身，不要带 `Bearer ` 前缀，不要放在 URL 里。令牌加密保存，不回显。
+2. 打开 **设置 → MCP 连接**，填写服务的公网 HTTPS Streamable HTTP 实际端点。使用 Bearer 时填写令牌本身。令牌加密保存。支持 OAuth 的服务按下文配置客户端。
 3. 点击 **测试并刷新**发现工具。只对确认没有副作用的工具选择「信任为只读」，其余使用「每次审批」或禁用。更新工具定义后需重新授权。授权完成后勾选 **用于对话**。
 4. 每条 Lore 聊天消息都按当前设置装配已启用连接中的全部授权工具。Lore 按需调用，外部服务会接收工具参数，可能包含模型从当前上下文中选出的内容。已完成轮次的长期记忆提炼只接收用户原文。
 5. 外部需审批操作与待办共享审批批次。核对目标和完整参数再批准。如果显示「结果未知」，应到目标系统核对，MindOS 不自动重发。
 
-百炼 WebSearch 可以作为外部 MCP 工具接入；填写服务提供的 SDK 地址，不填控制台详情页，令牌填自己的 `DASHSCOPE_API_KEY` 值。本期不提供内置联网搜索，也不支持私网、`stdio`、旧版 HTTP+SSE 或 OAuth。
+**MCP OAuth** 使用独立回调 `https://你的 MindOS 域名/api/v1/mcp/oauth/callback`。配置 `OAUTH_PUBLIC_ORIGIN` 后，在服务商注册对应回调，再在连接里选择 **OAuth** 并填写客户端 ID。机密客户端同时填写客户端秘密和服务商给出的授权服务 Issuer。保存后点 **授权**，同意后回设置发现并配置工具。到期时使用服务商颁发的 refresh token 续期。解除授权会移除 MindOS 本地凭据、停用连接并清空工具授权。首版支持预注册客户端。授权服务需按 RFC 9207 在回调中声明 Issuer。服务商使用公共客户端或 `client_secret_basic`，只声明 `client_secret_post` 时使用该方式。
+
+百炼 WebSearch 使用服务商提供的 SDK 地址和 `DASHSCOPE_API_KEY`。MCP 接入范围为公网 HTTPS Streamable HTTP。
 
 验证百炼时优先用设置页的「测试并刷新」，不会调用搜索工具。也可在 `backend/` 下使用 `go test -count=1 -v ./internal/platform/mcp -run '^TestPublicMCPManualSmoke$'`，先在本地环境设置真实端点 `MINDOS_MCP_SMOKE_ENDPOINT` 及轮换后的 `DASHSCOPE_API_KEY`。这只验证发现。若要再验证一次查询，额外提供已核实的只读工具名 `MINDOS_MCP_SMOKE_READ_TOOL` 与 JSON 参数 `MINDOS_MCP_SMOKE_READ_ARGS`；不要传秘密或个人数据作为查询参数。
 

@@ -49,6 +49,7 @@ type Service struct {
 	enabled     bool
 	refreshes   accountLimit
 	calls       accountLimit
+	oauth       *oauthService
 }
 
 func NewService(db *gorm.DB, cipher credentialCipher, client *platformmcp.Client, enabled bool) *Service {
@@ -63,16 +64,24 @@ func NewService(db *gorm.DB, cipher credentialCipher, client *platformmcp.Client
 }
 
 type CreateInput struct {
-	Name        string `json:"name"`
-	Endpoint    string `json:"endpoint"`
-	BearerToken string `json:"bearer_token"`
+	Name              string `json:"name"`
+	Endpoint          string `json:"endpoint"`
+	BearerToken       string `json:"bearer_token"`
+	AuthMode          string `json:"auth_mode"`
+	OAuthClientID     string `json:"oauth_client_id"`
+	OAuthIssuer       string `json:"oauth_issuer"`
+	OAuthClientSecret string `json:"oauth_client_secret"`
 }
 
 type UpdateInput struct {
-	Name        *string `json:"name"`
-	Endpoint    *string `json:"endpoint"`
-	BearerToken *string `json:"bearer_token"`
-	Enabled     *bool   `json:"enabled"`
+	Name              *string `json:"name"`
+	Endpoint          *string `json:"endpoint"`
+	BearerToken       *string `json:"bearer_token"`
+	Enabled           *bool   `json:"enabled"`
+	AuthMode          *string `json:"auth_mode"`
+	OAuthClientID     *string `json:"oauth_client_id"`
+	OAuthIssuer       *string `json:"oauth_issuer"`
+	OAuthClientSecret *string `json:"oauth_client_secret"`
 }
 
 func (s *Service) checkOwner(ownerID int64) error {
@@ -126,10 +135,33 @@ func (s *Service) Create(ctx context.Context, ownerID int64, in CreateInput) (Co
 	if err := validateToken(in.BearerToken); err != nil {
 		return ConnectionView{}, err
 	}
-	c := connection{OwnerID: ownerID, Name: name, Endpoint: endpoint, Version: 1, CatalogVersion: 1}
+	mode := in.AuthMode
+	if mode == "" {
+		mode = authBearer
+	}
+	c := connection{OwnerID: ownerID, Name: name, Endpoint: endpoint, Version: 1, CatalogVersion: 1, AuthMode: mode}
+	if mode == authOAuth {
+		if s.oauth == nil {
+			return ConnectionView{}, ErrOAuthDisabled
+		}
+		if in.BearerToken != "" || !validOAuthConfig(in.OAuthClientID, in.OAuthIssuer, in.OAuthClientSecret) {
+			return ConnectionView{}, ErrInvalidOAuthConfig
+		}
+		c.OAuthClientID, c.OAuthIssuer = in.OAuthClientID, in.OAuthIssuer
+	} else if mode != authBearer || in.OAuthClientID != "" || in.OAuthIssuer != "" || in.OAuthClientSecret != "" {
+		return ConnectionView{}, ErrInvalidOAuthConfig
+	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&c).Error; err != nil {
 			return storageError("create MCP connection", err)
+		}
+		if mode == authOAuth && in.OAuthClientSecret != "" {
+			c.OAuthSecretCipher, err = s.sealOAuth(c, "secret", in.OAuthClientSecret)
+			if err != nil {
+				return err
+			}
+			return checkUpdate("store MCP OAuth client secret", tx.Model(&connection{}).
+				Where("owner_id = ? AND id = ?", ownerID, c.ID).UpdateColumn("oauth_secret_cipher", c.OAuthSecretCipher))
 		}
 		if in.BearerToken == "" {
 			return nil
@@ -169,7 +201,8 @@ func (s *Service) Update(ctx context.Context, ownerID, id int64, in UpdateInput)
 			}
 		}
 		result := tx.Model(&connection{}).Where("owner_id = ? AND id = ? AND version = ?", ownerID, id, current.Version).
-			Select("Name", "Endpoint", "BearerCipher", "Enabled", "Version").Updates(next)
+			Select("Name", "Endpoint", "BearerCipher", "Enabled", "Version", "AuthMode", "OAuthClientID", "OAuthIssuer",
+				"OAuthSecretCipher", "OAuthGrantCipher", "OAuthRefreshUntil").Updates(next)
 		if err := checkUpdate("update MCP connection", result); err != nil {
 			return err
 		}
@@ -201,6 +234,23 @@ func (s *Service) updateConnection(current connection, in UpdateInput) (connecti
 		}
 	}
 	endpointChanged := current.Endpoint != next.Endpoint
+	if in.AuthMode != nil {
+		next.AuthMode = *in.AuthMode
+	}
+	if in.Enabled != nil {
+		next.Enabled = *in.Enabled
+	}
+	if next.AuthMode == authOAuth {
+		return s.updateOAuthConnection(current, next, in, endpointChanged)
+	}
+	if next.AuthMode != authBearer || in.OAuthClientID != nil || in.OAuthIssuer != nil || in.OAuthClientSecret != nil {
+		return connection{}, false, ErrInvalidOAuthConfig
+	}
+	if current.AuthMode == authOAuth {
+		next.OAuthClientID, next.OAuthIssuer = "", ""
+		next.OAuthSecretCipher, next.OAuthGrantCipher, next.OAuthRefreshUntil = nil, nil, nil
+		next.Enabled = false
+	}
 	if endpointChanged && len(current.BearerCipher) != 0 && in.BearerToken == nil {
 		return connection{}, false, errEndpointCredential
 	}
@@ -218,10 +268,7 @@ func (s *Service) updateConnection(current connection, in UpdateInput) (connecti
 			}
 		}
 	}
-	if in.Enabled != nil {
-		next.Enabled = *in.Enabled
-	}
-	clearCatalog := endpointChanged || credentialChanged
+	clearCatalog := endpointChanged || credentialChanged || next.AuthMode != current.AuthMode
 	if clearCatalog || current.Enabled != next.Enabled {
 		next.Version++
 	}
