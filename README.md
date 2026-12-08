@@ -212,6 +212,8 @@ go run ./cmd/memory-index-reconcile            # 再次核对；可加 --owner-i
 
 **MCP OAuth** 使用独立回调 `https://你的 MindOS 域名/api/v1/mcp/oauth/callback`。配置 `OAUTH_PUBLIC_ORIGIN` 后，在服务商注册对应回调，再在连接里选择 **OAuth** 并填写客户端 ID。机密客户端同时填写客户端秘密和服务商给出的授权服务 Issuer。保存后点 **授权**，同意后回设置发现并配置工具。到期时使用服务商颁发的 refresh token 续期。解除授权会移除 MindOS 本地凭据、停用连接并清空工具授权。首版支持预注册客户端。授权服务需按 RFC 9207 在回调中声明 Issuer。服务商使用公共客户端或 `client_secret_basic`，只声明 `client_secret_post` 时使用该方式。
 
+GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https://github.com/login/oauth`，客户端使用登记了 MCP 回调的 GitHub OAuth App。GitHub 的元数据省略令牌鉴权方式时，MindOS 按其文档将凭据放进表单。回调失败可按响应头 `X-Request-ID` 在后端访问日志中查找 `mcp oauth callback failed`。
+
 百炼 WebSearch 使用服务商提供的 SDK 地址和 `DASHSCOPE_API_KEY`。MCP 接入范围为公网 HTTPS Streamable HTTP。
 
 验证百炼时优先用设置页的「测试并刷新」，不会调用搜索工具。也可在 `backend/` 下使用 `go test -count=1 -v ./internal/platform/mcp -run '^TestPublicMCPManualSmoke$'`，先在本地环境设置真实端点 `MINDOS_MCP_SMOKE_ENDPOINT` 及轮换后的 `DASHSCOPE_API_KEY`。这只验证发现。若要再验证一次查询，额外提供已核实的只读工具名 `MINDOS_MCP_SMOKE_READ_TOOL` 与 JSON 参数 `MINDOS_MCP_SMOKE_READ_ARGS`；不要传秘密或个人数据作为查询参数。

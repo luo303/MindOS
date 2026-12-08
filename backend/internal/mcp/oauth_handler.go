@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -43,15 +44,33 @@ func (h *Handler) OAuthCallback(c *gin.Context) {
 		return
 	}
 	path := "/settings?mcp_oauth=failed"
+	stage := "callback_parameters"
 	query, parseErr := url.ParseQuery(c.Request.URL.RawQuery)
 	if parseErr == nil && len(query["state"]) == 1 && len(query["code"]) <= 1 && len(query["iss"]) <= 1 {
 		code := query.Get("code")
 		if query.Has("error") || query.Has("iss") && query.Get("iss") == "" {
 			code = ""
 		}
-		if err := h.svc.CompleteOAuth(c.Request.Context(), p.UserID, p.SessionID, query.Get("state"), code, query.Get("iss")); err == nil {
+		err := h.svc.CompleteOAuth(c.Request.Context(), p.UserID, p.SessionID, query.Get("state"), code, query.Get("iss"))
+		switch {
+		case err == nil:
 			path = "/settings?mcp_oauth=authorized"
+			stage = ""
+		case query.Has("error"):
+			stage = "provider_error"
+		case errors.Is(err, errOAuthCallbackIssuer):
+			stage = "issuer"
+		case errors.Is(err, oauth.ErrState):
+			stage = "state"
+		case errors.Is(err, oauth.ErrExchange), errors.Is(err, oauth.ErrInvalidGrant), errors.Is(err, oauth.ErrClient):
+			stage = "token_exchange"
+		default:
+			stage = "local_grant"
 		}
+	}
+	if stage != "" {
+		// The access log ties this fixed stage to the request ID and omits the callback query.
+		_ = c.Error(fmt.Errorf("mcp oauth callback failed: %s", stage))
 	}
 	c.Redirect(http.StatusSeeOther, path)
 }

@@ -116,6 +116,11 @@ func authMethod(provider Provider, creds Credentials) (string, error) {
 		return "", ErrClient
 	}
 	methods := provider.TokenAuthMethods
+	// GitHub omits this metadata field and documents client credentials as form parameters.
+	if len(methods) == 0 && provider.Issuer == "https://github.com/login/oauth" &&
+		provider.TokenEndpoint == "https://github.com/login/oauth/access_token" {
+		methods = []string{"client_secret_post"}
+	}
 	if creds.ClientSecret == "" {
 		if len(methods) == 0 || slices.Contains(methods, "none") {
 			return "none", nil

@@ -29,6 +29,7 @@ var (
 	ErrOAuthRequired       = errors.New("MCP OAuth authorization is required")
 	ErrInvalidOAuthConfig  = errors.New("invalid MCP OAuth client configuration")
 	ErrOAuthIssuerRequired = errors.New("MCP OAuth server does not advertise authorization response issuer validation")
+	errOAuthCallbackIssuer = fmt.Errorf("%w: MCP OAuth callback issuer is missing or mismatched", oauth.ErrState)
 )
 
 type oauthService struct {
@@ -230,7 +231,7 @@ func (s *Service) CompleteOAuth(ctx context.Context, owner, session int64, state
 		return err
 	}
 	if issuer == "" || issuer != flow.Provider.Issuer {
-		return oauth.ErrState
+		return errOAuthCallbackIssuer
 	}
 	c, err := findConnection(s.db.WithContext(ctx), owner, flow.ConnectionID)
 	if err != nil {

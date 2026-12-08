@@ -95,6 +95,33 @@ func TestTokenErrorDoesNotExposeProviderText(t *testing.T) {
 	}
 }
 
+func TestGitHubTokenExchangeUsesFormWhenMetadataOmitsAuthenticationMethods(t *testing.T) {
+	provider := Provider{
+		Issuer:                "https://github.com/login/oauth",
+		AuthorizationEndpoint: "https://github.com/login/oauth/authorize",
+		TokenEndpoint:         "https://github.com/login/oauth/access_token",
+	}
+	creds := Credentials{ClientID: "demo-client", ClientSecret: "demo-secret",
+		RedirectURI: "http://localhost:5173/api/v1/mcp/oauth/callback", Resource: "https://api.githubcopilot.com/mcp/"}
+	client := &Client{HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		if err := req.ParseForm(); err != nil {
+			t.Fatal(err)
+		}
+		if req.URL.String() != provider.TokenEndpoint || req.Header.Get("Authorization") != "" ||
+			req.PostForm.Get("client_id") != "demo-client" || req.PostForm.Get("client_secret") != "demo-secret" ||
+			req.PostForm.Get("resource") != creds.Resource {
+			t.Fatal("GitHub token request must send client authentication in the form and preserve the MCP resource")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"token_type":"bearer","access_token":"demo-access"}`))}, nil
+	})}}
+	if _, err := client.Exchange(t.Context(), provider, creds, "demo-code", "demo-verifier"); err != nil {
+		t.Fatalf("GitHub token exchange: %v", err)
+	}
+	if _, err := client.Refresh(t.Context(), provider, creds, "demo-refresh"); err != nil {
+		t.Fatalf("GitHub token refresh: %v", err)
+	}
+}
+
 func TestAuthorizationURLRejectsPreselectedProtocolParameters(t *testing.T) {
 	provider := Provider{AuthorizationEndpoint: "https://id.example/authorize?redirect_uri=https://other.example/callback"}
 	url, err := AuthorizationURL(provider, Credentials{ClientID: "client", RedirectURI: "https://mindos.example/callback"}, "state", "verifier")

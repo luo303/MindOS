@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -13,9 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/luo303/mindos/backend/internal/auth"
+	"github.com/luo303/mindos/backend/internal/middleware"
 	"github.com/luo303/mindos/backend/internal/migrate"
 	platformmcp "github.com/luo303/mindos/backend/internal/platform/mcp"
 	"github.com/luo303/mindos/backend/internal/platform/oauth"
@@ -29,6 +34,7 @@ func TestOAuthConnectionLifecycle(t *testing.T) {
 	var invalidGrant atomic.Bool
 	var expiryUnknown atomic.Bool
 	var revokeSession atomic.Bool
+	var rejectExchange atomic.Bool
 	now := time.Now()
 	session := auth.Session{UserID: owner, TokenHash: make([]byte, 32), LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
 	if err := db.Create(&session).Error; err != nil {
@@ -62,6 +68,9 @@ func TestOAuthConnectionLifecycle(t *testing.T) {
 					return response(400, `{"error":"invalid_grant"}`), nil
 				}
 				return response(200, `{"token_type":"Bearer","access_token":"current-access","refresh_token":"rotated-refresh","expires_in":3600}`), nil
+			}
+			if rejectExchange.Load() {
+				return response(400, `{"error":"invalid_client","error_description":"fixture-only-provider-detail"}`), nil
 			}
 			if revokeSession.Load() {
 				if err := db.Delete(&session).Error; err != nil {
@@ -177,9 +186,46 @@ func TestOAuthConnectionLifecycle(t *testing.T) {
 		}
 		return parsed.Query().Get("state")
 	}
-	if err := svc.CompleteOAuth(ctx, owner, session.ID, newState(), "code", ""); !errors.Is(err, oauth.ErrState) {
-		t.Fatalf("accepted callback without authorization-server identity: %v", err)
+	core, logs := observer.New(zap.InfoLevel)
+	router := gin.New()
+	router.Use(middleware.RequestID(), middleware.Logger(zap.New(core)))
+	const callback = "/api/v1/mcp/oauth/callback"
+	router.GET(callback, func(c *gin.Context) {
+		auth.SetPrincipal(c, auth.Principal{UserID: owner, SessionID: session.ID})
+	}, NewHandler(svc).OAuthCallback)
+	rejectExchange.Store(true)
+	for _, attempt := range []struct {
+		state, issuer, stage string
+	}{
+		{"", issuer, "callback_parameters"},
+		{"fixture-only-invalid-state", issuer, "state"},
+		{newState(), "", "issuer"},
+		{newState(), issuer, "token_exchange"},
+	} {
+		query := url.Values{"code": {"fixture-only-authorization-code"}}
+		if attempt.state != "" {
+			query.Set("state", attempt.state)
+		}
+		if attempt.issuer != "" {
+			query.Set("iss", attempt.issuer)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, callback+"?"+query.Encode(), nil))
+		if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/settings?mcp_oauth=failed" {
+			t.Fatalf("callback %s redirect = %d %q", attempt.stage, res.Code, res.Header().Get("Location"))
+		}
+		entries := logs.TakeAll()
+		if len(entries) != 1 {
+			t.Fatalf("callback %s emitted %d logs", attempt.stage, len(entries))
+		}
+		fields := entries[0].ContextMap()
+		messages, ok := fields["errors"].([]any)
+		if !ok || len(messages) != 1 || messages[0] != "mcp oauth callback failed: "+attempt.stage ||
+			fields["request_id"] != res.Header().Get(middleware.RequestIDHeader) || fields["query"] != nil {
+			t.Fatalf("callback %s did not record only the safe failure stage with its request ID", attempt.stage)
+		}
 	}
+	rejectExchange.Store(false)
 	expiryUnknown.Store(true)
 	if err := svc.CompleteOAuth(ctx, owner, session.ID, newState(), "code", issuer); err != nil {
 		t.Fatal(err)
