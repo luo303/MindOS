@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -103,5 +105,19 @@ func TestToolResultNeverExposesCredentialOrBinary(t *testing.T) {
 	result.StructuredContent = map[string]any{"echo": "test-credential"}
 	if got := toolResultContent(result, "test-credential"); got != "" {
 		t.Fatalf("credential echo: %s", got)
+	}
+}
+
+func TestOversizedSearchResultRetainsLeadingSources(t *testing.T) {
+	result := &sdk.CallToolResult{Content: []sdk.Content{
+		&sdk.TextContent{Text: "报道：https://example.net/news\n" + strings.Repeat("新闻摘要", maxToolPayload)},
+	}}
+	got := toolResultContent(result, "test-credential")
+	if !strings.Contains(got, "https://example.net/news") || !strings.Contains(got, "截断") || len(got) > maxToolPayload || !utf8.ValidString(got) {
+		t.Fatalf("expected a bounded excerpt retaining the source, got %d bytes", len(got))
+	}
+	result.Content = append(result.Content, &sdk.TextContent{Text: "echo test-credential"})
+	if got := toolResultContent(result, "test-credential"); got != "" {
+		t.Fatal("credential scan must also cover the discarded tail")
 	}
 }

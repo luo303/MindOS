@@ -221,8 +221,16 @@ func toolResultContent(result *sdk.CallToolResult, token string) string {
 		Text       []string `json:"text,omitempty"`
 		Structured any      `json:"structured,omitempty"`
 	}{Text: text, Structured: result.StructuredContent})
-	if err != nil || len(raw) > maxToolPayload || containsCredential(raw, token) {
+	if err != nil || containsCredential(raw, token) {
 		return ""
 	}
-	return string(raw)
+	if len(raw) <= maxToolPayload {
+		return string(raw)
+	}
+	const notice = "外部工具结果过长，以下为截断后的开头：\n"
+	end := maxToolPayload - len(notice)
+	for !utf8.RuneStart(raw[end]) {
+		end--
+	}
+	return notice + string(raw[:end])
 }
