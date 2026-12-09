@@ -1,6 +1,6 @@
 # Lore 外接 MCP 工具：需求
 
-Status: Approved
+Status: Implemented
 
 ## 背景与目标
 
