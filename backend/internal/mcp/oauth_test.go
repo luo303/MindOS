@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,34 @@ import (
 	"github.com/luo303/mindos/backend/internal/platform/oauth"
 	"github.com/luo303/mindos/backend/migrations"
 )
+
+func TestOAuthStartReportsDiscoveryTimeout(t *testing.T) {
+	svc, db, owner, _ := setupMCP(t)
+	client := &oauth.Client{HTTP: &http.Client{Transport: oauthResponse(func(req *http.Request) (*http.Response, error) {
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})}}
+	svc.WithOAuth(client, oauth.NewStore(db, svc.cipher), "https://mindos.example", auth.ValidateAuthorizationSessionTx)
+	connection, err := svc.Create(t.Context(), owner, CreateInput{
+		Name: "OAuth", Endpoint: "https://fixture.example/mcp", AuthMode: "oauth", OAuthClientID: "fixture-client",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const start = "/connections/:id/oauth/start"
+	router := gin.New()
+	router.POST(start, func(c *gin.Context) {
+		auth.SetPrincipal(c, auth.Principal{UserID: owner, SessionID: 1})
+	}, NewHandler(svc).OAuthStart)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, httptest.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("/connections/%d/oauth/start", connection.ID), nil))
+	if res.Code != http.StatusBadGateway || !strings.Contains(res.Body.String(), `"code":"MCP_OAUTH_DISCOVERY"`) ||
+		!strings.Contains(res.Body.String(), "超时") || !strings.Contains(res.Body.String(), "DNS") {
+		t.Fatalf("discovery timeout response = %d %s", res.Code, res.Body.String())
+	}
+}
 
 func TestOAuthConnectionLifecycle(t *testing.T) {
 	svc, db, owner, other := setupMCP(t)

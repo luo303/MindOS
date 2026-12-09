@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -25,7 +26,11 @@ func (h *Handler) OAuthStart(c *gin.Context) {
 	case errors.Is(err, ErrOAuthIssuerRequired):
 		httpx.Fail(c, &httpx.Error{Code: "MCP_OAUTH_ISSUER", Message: "MCP 授权服务需支持在回调中返回 Issuer（RFC 9207）", HTTPStatus: http.StatusBadGateway})
 	case errors.Is(err, oauth.ErrDiscovery):
-		httpx.Fail(c, &httpx.Error{Code: "MCP_OAUTH_DISCOVERY", Message: "无法发现 MCP 授权服务，请检查端点和 Issuer", HTTPStatus: http.StatusBadGateway})
+		message := "无法发现 MCP 授权服务，请检查端点和 Issuer"
+		if errors.Is(err, context.DeadlineExceeded) {
+			message = "发现 MCP 授权服务超时，请检查后端的网络和 DNS 后重试"
+		}
+		httpx.Fail(c, &httpx.Error{Code: "MCP_OAUTH_DISCOVERY", Message: message, HTTPStatus: http.StatusBadGateway})
 	case errors.Is(err, oauth.ErrClient):
 		httpx.Fail(c, httpx.ErrInvalidArgument.WithMessage("MCP 授权服务不支持当前客户端鉴权配置"))
 	case err != nil:

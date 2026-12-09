@@ -187,7 +187,7 @@ func (s *Service) BeginOAuth(ctx context.Context, owner, session, id int64) (str
 	defer cancel()
 	provider, scopes, err := s.oauth.client.DiscoverMCP(ctx, c.Endpoint, c.OAuthIssuer)
 	if err != nil {
-		return "", err
+		return "", errors.Join(err, ctx.Err())
 	}
 	if !provider.RequireIssuer {
 		return "", ErrOAuthIssuerRequired
