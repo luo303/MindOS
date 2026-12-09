@@ -216,6 +216,8 @@ Lore 以 `AGENT_CONTEXT_WINDOW`（默认 `128000`）、`AGENT_OUTPUT_RESERVE` �
 
 GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https://github.com/login/oauth`，客户端使用登记了 MCP 回调的 GitHub OAuth App。GitHub 的元数据省略令牌鉴权方式时，MindOS 按其文档将凭据放进表单。回调失败可按响应头 `X-Request-ID` 在后端访问日志中查找 `mcp oauth callback failed`。
 
+若授权发现接近 20 秒后超时，检查运行后端的环境能否及时解析并访问 MCP 端点和 Issuer。Linux 本地开发时，如果系统 DNS 响应慢，可在 `backend/` 下用 `RES_OPTIONS='timeout:1 attempts:1' GODEBUG=netdns=cgo go run ./cmd/server` 临时复测。环境变量在启动后端的命令中生效。
+
 百炼 WebSearch 使用服务商提供的 SDK 地址和 `DASHSCOPE_API_KEY`。MCP 接入范围为公网 HTTPS Streamable HTTP。
 
 验证百炼时优先用设置页的「测试并刷新」，不会调用搜索工具。也可在 `backend/` 下使用 `go test -count=1 -v ./internal/platform/mcp -run '^TestPublicMCPManualSmoke$'`，先在本地环境设置真实端点 `MINDOS_MCP_SMOKE_ENDPOINT` 及轮换后的 `DASHSCOPE_API_KEY`。这只验证发现。若要再验证一次查询，额外提供已核实的只读工具名 `MINDOS_MCP_SMOKE_READ_TOOL` 与 JSON 参数 `MINDOS_MCP_SMOKE_READ_ARGS`；不要传秘密或个人数据作为查询参数。
