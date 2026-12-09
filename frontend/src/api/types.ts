@@ -57,7 +57,13 @@ export type SettingsView = {
   }
   // 对话模型不在 .env 里：它由用户配置并存库，接口在 /chat-models。
   embedding: ModelSettings
-  agent: { max_steps: number; token_budget: number }
+  agent: {
+    max_steps: number
+    max_tool_calls: number
+    context_window: number
+    output_reserve: number
+    context_margin: number
+  }
 }
 
 export type DocumentStatus = 'pending' | 'parsing' | 'indexing' | 'ready' | 'failed' | 'cancelling'
@@ -184,6 +190,7 @@ export type ChatModel = {
   api_key_hint: string
   api_key_configured: boolean
   temperature: number | null
+  context_window: number | null
   max_tokens: number | null
   is_default: boolean
   last_used_at: string | null
@@ -198,6 +205,7 @@ export type ChatModelInput = {
   model: string
   api_key?: string
   temperature: number | null
+  context_window: number | null
   max_tokens: number | null
   is_default?: boolean
 }

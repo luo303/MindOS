@@ -71,11 +71,11 @@ func newModelClient(cfg ChatModelConfig) *modelClient {
 	return &modelClient{client: openai.NewClientWithConfig(config), config: cfg}
 }
 
-func (client *modelClient) request(messages []ModelMessage, tools []ModelTool, outputLimit int) openai.ChatCompletionRequest {
-	if limit := client.config.MaxTokens; limit != nil && (outputLimit <= 0 || *limit < outputLimit) {
-		outputLimit = *limit
+func (client *modelClient) request(messages []ModelMessage, tools []ModelTool) openai.ChatCompletionRequest {
+	request := openai.ChatCompletionRequest{Model: client.config.Model, Temperature: client.config.Temperature}
+	if client.config.MaxTokens != nil {
+		request.MaxTokens = *client.config.MaxTokens
 	}
-	request := openai.ChatCompletionRequest{Model: client.config.Model, Temperature: client.config.Temperature, MaxTokens: outputLimit}
 	for _, input := range messages {
 		message := openai.ChatCompletionMessage{Role: input.Role, Content: input.Content, ToolCallID: input.ToolCallID}
 		for _, call := range input.Calls {
@@ -99,7 +99,7 @@ func GenerateText(ctx context.Context, config ChatModelConfig, messages []ModelM
 	client := newModelClient(config)
 	ctx, cancel := context.WithTimeout(ctx, client.config.Timeout)
 	defer cancel()
-	response, err := client.client.CreateChatCompletion(ctx, client.request(messages, nil, 0))
+	response, err := client.client.CreateChatCompletion(ctx, client.request(messages, nil))
 	if err != nil {
 		return ModelTurn{}, normalizeModelError(err, config.APIKey)
 	}
@@ -118,10 +118,10 @@ type openAIStreamCall struct {
 	id, name, arguments strings.Builder
 }
 
-func (client *modelClient) stream(ctx context.Context, messages []ModelMessage, tools []ModelTool, outputLimit int, onDelta func(string) error) (ModelTurn, error) {
+func (client *modelClient) stream(ctx context.Context, messages []ModelMessage, tools []ModelTool, onDelta func(string) error) (ModelTurn, error) {
 	ctx, cancel := context.WithTimeout(ctx, client.config.Timeout)
 	defer cancel()
-	request := client.request(messages, tools, outputLimit)
+	request := client.request(messages, tools)
 	request.StreamOptions = &openai.StreamOptions{IncludeUsage: true}
 	stream, err := client.client.CreateChatCompletionStream(ctx, request)
 	if err != nil {

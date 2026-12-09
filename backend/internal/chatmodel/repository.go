@@ -15,7 +15,7 @@ import (
 // （比如真加上"加密前的备份"这种字段，绝不能顺手读出来）。
 var chatModelColumns = []string{
 	"id", "owner_id", "name", "base_url", "model", "api_key_cipher", "api_key_hint",
-	"temperature", "max_tokens", "is_default", "last_used_at",
+	"temperature", "max_tokens", "context_window", "is_default", "last_used_at",
 	"created_at", "updated_at",
 }
 
@@ -87,7 +87,7 @@ func (r *Repository) Create(ctx context.Context, m *ChatModel) error {
 //
 // 为什么用 map 而不是 Save：Save 会把没填的字段写成零值（包括 is_default），
 // 而"改一个名字"不该顺手把默认标记清掉。map 里显式列出要改的列，
-// 意图明确；temperature / max_tokens 传 nil 就写 NULL，正是"不设置"的语义。
+// 意图明确；可选模型参数传 nil 就写 NULL，正是"用默认值"的语义。
 func (r *Repository) Update(ctx context.Context, m *ChatModel) error {
 	res := r.db.WithContext(ctx).Model(&ChatModel{}).Where("owner_id = ? AND id = ?", m.OwnerID, m.ID).
 		Updates(map[string]any{
@@ -98,6 +98,7 @@ func (r *Repository) Update(ctx context.Context, m *ChatModel) error {
 			"api_key_hint":   m.APIKeyHint,
 			"temperature":    m.Temperature,
 			"max_tokens":     m.MaxTokens,
+			"context_window": m.ContextWindow,
 			"updated_at":     time.Now().UTC(),
 		})
 	if res.Error != nil {

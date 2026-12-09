@@ -52,11 +52,16 @@ func newChatServices(
 	todoSvc := todo.NewService(todo.NewRepository(db))
 	approvalSvc := approval.NewService(approval.NewRepository(db))
 
+	limits := agent.DefaultLimits()
+	limits.MaxIterations = cfg.Agent.MaxSteps
+	limits.ContextWindow = cfg.Agent.ContextWindow
+	limits.OutputReserve = cfg.Agent.OutputReserve
+	limits.ContextMargin = cfg.Agent.ContextMargin
 	agentBuilder := agent.NewBuilder(
 		knowledgeRetriever{searcher: searcher},
 		sqlExecutor,
 		todoSvc,
-		agent.DefaultLimits(),
+		limits,
 		cfg.Rag.TopK,
 	).WithChunkVisibility(knowledgeRepo.VisibleChunkIDs)
 

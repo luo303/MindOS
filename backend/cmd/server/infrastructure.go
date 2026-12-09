@@ -69,6 +69,9 @@ func checkDatabaseSchema(ctx context.Context, db *gorm.DB, log *zap.Logger, need
 	if needsOAuthSchema && st.Version < 37 {
 		return nil, fmt.Errorf("MCP and GitHub login need migration 0037 (database version %d); run go run ./cmd/migrate up", st.Version)
 	}
+	if st.Version < 38 {
+		return nil, fmt.Errorf("chat model context windows need migration 0038 (database version %d); run go run ./cmd/migrate up", st.Version)
+	}
 	log.Info("migration status", zap.Int("version", st.Version), zap.Bool("dirty", st.Dirty))
 	return runner, nil
 }

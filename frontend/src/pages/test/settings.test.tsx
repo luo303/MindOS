@@ -396,7 +396,10 @@ describe('设置页', () => {
     expect(screen.getByText('已是最新')).toBeInTheDocument()
     expect(screen.getByText(/当前版本 1 \/ 代码最新 1/)).toBeInTheDocument()
     expect(screen.getByText('未配置模型 · 未配置')).toBeInTheDocument()
-    expect(screen.getByText('200,000')).toBeInTheDocument()
+    expect(screen.getByText('128,000')).toBeInTheDocument()
+    expect(screen.getByText('8,192')).toBeInTheDocument()
+    expect(screen.getByText('6,400')).toBeInTheDocument()
+    expect(screen.getByText('24')).toBeInTheDocument()
     // 对话模型卡片独立请求 /chat-models，也要渲染出来
     expect(await screen.findByText('讯飞 Spark')).toBeInTheDocument()
     expect(screen.getByText('Key ****wxyz')).toBeInTheDocument()

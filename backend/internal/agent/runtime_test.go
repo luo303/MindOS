@@ -3,15 +3,19 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/luo303/mindos/backend/internal/chatmodel"
 )
 
 func TestNativeRuntimeResumesInToolOrder(t *testing.T) {
 	var order []string
 	modelTurns := 0
 	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry(),
-		stream: func(_ context.Context, input []ModelMessage, _ []ModelTool, _ int, emit func(string) error) (ModelTurn, error) {
+		stream: func(_ context.Context, input []ModelMessage, _ []ModelTool, emit func(string) error) (ModelTurn, error) {
 			modelTurns++
 			if modelTurns == 1 {
 				return ModelTurn{Message: ModelMessage{Role: "assistant", Content: "准备处理。", Calls: []ModelCall{
@@ -53,5 +57,47 @@ func TestNativeRuntimeResumesInToolOrder(t *testing.T) {
 	result, err = runtime.Resume(context.Background(), state, journal, onDelta)
 	if err != nil || result == nil || modelTurns != 2 || result.ToolCalls != 4 || result.PromptTokens < 30 || !reflect.DeepEqual(order, []string{"read", "write", "read"}) {
 		t.Fatalf("恢复结果不符: result=%+v err=%v order=%v", result, err, order)
+	}
+}
+
+func TestContextWindowUsesEachRequestAndPreservesTotalUsage(t *testing.T) {
+	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
+	modelCalls := 0
+	runtime.tools = []runtimeTool{{definition: ModelTool{Name: "read"}, read: func(context.Context, string) (string, error) {
+		return "result", nil
+	}}}
+	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, _ func(string) error) (ModelTurn, error) {
+		modelCalls++
+		message := ModelMessage{Role: "assistant", Content: "answer"}
+		if modelCalls == 1 {
+			message.Calls = []ModelCall{{ID: "read1", Name: "read", Arguments: "{}"}}
+		}
+		return ModelTurn{Message: message, Usage: &ModelUsage{PromptTokens: 90000}}, nil
+	}
+	_, result, err := runtime.Run(t.Context(), []HistoryMessage{{Role: "user", Content: "question"}}, Journal{}, nil)
+	if err != nil || modelCalls != 2 || result == nil || result.PromptTokens != 180000 {
+		t.Fatalf("calls = %d, result = %+v, error = %v", modelCalls, result, err)
+	}
+}
+
+func TestContextWindowCountsToolDefinitionsBeforeSending(t *testing.T) {
+	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
+	runtime.tools = []runtimeTool{{definition: ModelTool{Name: "read", Description: strings.Repeat("x", 360000)}}}
+	runtime.stream = func(context.Context, []ModelMessage, []ModelTool, func(string) error) (ModelTurn, error) {
+		t.Fatal("oversized request reached model")
+		return ModelTurn{}, nil
+	}
+	_, _, err := runtime.Run(t.Context(), []HistoryMessage{{Role: "user", Content: "question"}}, Journal{}, nil)
+	if !errors.Is(err, ErrContextWindowExceeded) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestModelContextWindowOverridesDeploymentDefault(t *testing.T) {
+	modelWindow := 64000
+	runner, ok := NewBuilder(nil, nil, nil, DefaultLimits(), 8).
+		Build(&chatmodel.Resolved{Model: "fixture", ContextWindow: &modelWindow}, RunMeta{}, NewRegistry(), "", nil).(*Native)
+	if !ok || runner.limits.ContextWindow != 64000 || runner.limits.OutputReserve != 4096 || runner.limits.ContextMargin != 3200 {
+		t.Fatalf("model-specific window limits = %+v", runner.limits)
 	}
 }

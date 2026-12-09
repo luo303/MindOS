@@ -55,18 +55,26 @@ func TestValidateOptions(t *testing.T) {
 	zeroTokens := 0
 	tokens := 4096
 
-	if err := validateOptions(&tooHot, nil); !errors.Is(err, ErrInvalidInput) {
+	if err := validateOptions(&tooHot, nil, nil); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("temperature 2.5 err = %v, want ErrInvalidInput", err)
 	}
-	if err := validateOptions(&ok, &zeroTokens); !errors.Is(err, ErrInvalidInput) {
+	if err := validateOptions(&ok, &zeroTokens, nil); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("max_tokens 0 err = %v, want ErrInvalidInput", err)
 	}
 	// 两个字段都为空是合法的：表示"用厂商默认值"，不是"没填"。
-	if err := validateOptions(nil, nil); err != nil {
+	if err := validateOptions(nil, nil, nil); err != nil {
 		t.Errorf("nil options err = %v, want nil", err)
 	}
-	if err := validateOptions(&ok, &tokens); err != nil {
+	if err := validateOptions(&ok, &tokens, new(128000)); err != nil {
 		t.Errorf("valid options err = %v, want nil", err)
+	}
+	tooLargeWindow := int(1 << 31)
+	if err := validateOptions(nil, nil, &tooLargeWindow); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("context_window outside the database integer range err = %v", err)
+	}
+	equalOutputAndWindow := 128000
+	if err := validateOptions(nil, &equalOutputAndWindow, &equalOutputAndWindow); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("output filling the complete model window err = %v", err)
 	}
 }
 

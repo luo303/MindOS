@@ -16,29 +16,32 @@ type Retriever interface {
 	Search(ctx context.Context, ownerID int64, query string, limit int) ([]Hit, error)
 }
 
-// Limits 是一次问答的硬上限（AGENTS 的三重预算：步数、token、超时）。
-//
-// 超时不在这个结构体里：单次模型调用由 模型客户端的 Timeout 控制；
-// 而 ctx 会一路传到模型调用，不需要第二处配置。
+// Limits applies to each Lore run, including its approval continuations.
 type Limits struct {
-	// MaxToolCalls 是工具调用次数上限。模型收到"工具失败"通常会收手。
-	MaxToolCalls int
-	// MaxIterations 是 ChatModel 生成轮数上限，比工具次数多留两轮给收尾。
+	MaxToolCalls  int
 	MaxIterations int
-	// MaxTokens 是提示 + 补全的累计上限，<=0 表示不限。
-	MaxTokens int64
+	ContextWindow int64
+	OutputReserve int64
+	ContextMargin int64
 }
 
-// DefaultLimits 返回产品级的默认预算。
-//
-// 这些值刻意不做成配置项：它们不是部署差异，而是产品约束。
-// 做成配置只会让人以为可以放开，然后某天收到一张意外的账单。
+const (
+	MaxToolCalls         = 24
+	DefaultMaxSteps      = 30
+	DefaultContextWindow = 128000
+	DefaultOutputReserve = 8192
+	DefaultContextMargin = 6400
+)
+
 func DefaultLimits() Limits {
-	return Limits{MaxToolCalls: 12, MaxIterations: 20, MaxTokens: 120000}
+	return Limits{MaxToolCalls: MaxToolCalls, MaxIterations: DefaultMaxSteps,
+		ContextWindow: DefaultContextWindow, OutputReserve: DefaultOutputReserve, ContextMargin: DefaultContextMargin}
 }
 
-// ErrBudgetExceeded 表示本次问答消耗的 token 超过上限。
-var ErrBudgetExceeded = errors.New("token budget exceeded")
+var (
+	ErrBudgetExceeded        = errors.New("agent execution budget exceeded")
+	ErrContextWindowExceeded = errors.New("model context window exceeded")
+)
 
 // Result 是一次问答的产出。
 type Result struct {

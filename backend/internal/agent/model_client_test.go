@@ -47,13 +47,13 @@ func TestNativeModelClientStreamsOrderedToolsAndUsage(t *testing.T) {
 	}))
 	defer server.Close()
 	zero := float32(0)
-	client := newModelClient(ChatModelConfig{BaseURL: server.URL + "/proxy/v2/", Model: "fixture", APIKey: "fixture-key", Temperature: &zero})
+	client := newModelClient(ChatModelConfig{BaseURL: server.URL + "/proxy/v2/", Model: "fixture", APIKey: "fixture-key", Temperature: &zero, MaxTokens: new(20)})
 	var text string
 	response, err := client.stream(t.Context(), []ModelMessage{
 		{Role: "user", Content: "查数据"},
 		{Role: "assistant", Calls: []ModelCall{{ID: "previous", Name: "lookup", Arguments: "{}"}}},
 		{Role: "tool", ToolCallID: "previous", Content: "found"},
-	}, []ModelTool{{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}}, 20, func(delta string) error { text += delta; return nil })
+	}, []ModelTool{{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}}, func(delta string) error { text += delta; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +64,21 @@ func TestNativeModelClientStreamsOrderedToolsAndUsage(t *testing.T) {
 	}
 }
 
+func TestModelRequestOmitsImplicitOutputLimit(t *testing.T) {
+	client := newModelClient(ChatModelConfig{Model: "fixture"})
+	encoded, err := json.Marshal(client.request([]ModelMessage{{Role: "user", Content: "question"}}, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if fields["max_tokens"] != nil || fields["max_completion_tokens"] != nil {
+		t.Fatalf("unexpected output limit: %s", encoded)
+	}
+}
+
 func TestNativeModelClientDiscardsIncompleteToolStream(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "text/event-stream")
@@ -71,7 +86,7 @@ func TestNativeModelClientDiscardsIncompleteToolStream(t *testing.T) {
 	}))
 	defer server.Close()
 	client := newModelClient(ChatModelConfig{BaseURL: server.URL, Model: "fixture"})
-	result, err := client.stream(t.Context(), []ModelMessage{{Role: "user", Content: "test"}}, nil, 0, nil)
+	result, err := client.stream(t.Context(), []ModelMessage{{Role: "user", Content: "test"}}, nil, nil)
 	if err == nil || len(result.Message.Calls) != 0 {
 		t.Fatalf("incomplete call escaped: %+v, %v", result, err)
 	}

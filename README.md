@@ -210,6 +210,8 @@ go run ./cmd/memory-index-reconcile            # 再次核对；可加 --owner-i
 4. 每条 Lore 聊天消息都按当前设置装配已启用连接中的全部授权工具。Lore 按需调用，外部服务会接收工具参数，可能包含模型从当前上下文中选出的内容。已完成轮次的长期记忆提炼只接收用户原文。
 5. 外部需审批操作与待办共享审批批次。核对目标和完整参数再批准。如果显示「结果未知」，应到目标系统核对，MindOS 不自动重发。
 
+Lore 以 `AGENT_CONTEXT_WINDOW`（默认 `128000`）、`AGENT_OUTPUT_RESERVE` 和 `AGENT_CONTEXT_MARGIN` 检查每次模型请求。单个对话模型可填写自己的上下文窗口覆盖部署默认。`AGENT_MAX_STEPS` 控制单轮生成次数。MCP 工具与内置工具共用每轮 24 次调用限制。修改配置后重启后端；模型窗口配置保存到数据库。
+
 **MCP OAuth** 使用独立回调 `https://你的 MindOS 域名/api/v1/mcp/oauth/callback`。配置 `OAUTH_PUBLIC_ORIGIN` 后，在服务商注册对应回调，再在连接里选择 **OAuth** 并填写客户端 ID。机密客户端同时填写客户端秘密和服务商给出的授权服务 Issuer。保存后点 **授权**，同意后回设置发现并配置工具。到期时使用服务商颁发的 refresh token 续期。解除授权会移除 MindOS 本地凭据、停用连接并清空工具授权。首版支持预注册客户端。授权服务需按 RFC 9207 在回调中声明 Issuer。服务商使用公共客户端或 `client_secret_basic`，只声明 `client_secret_post` 时使用该方式。
 
 GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https://github.com/login/oauth`，客户端使用登记了 MCP 回调的 GitHub OAuth App。GitHub 的元数据省略令牌鉴权方式时，MindOS 按其文档将凭据放进表单。回调失败可按响应头 `X-Request-ID` 在后端访问日志中查找 `mcp oauth callback failed`。
@@ -222,7 +224,7 @@ GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https
 
 ## 数据库迁移
 
-迁移文件在 `backend/migrations/`，命名对齐 golang-migrate（`0001_xxx.up.sql` / `0001_xxx.down.sql`），由 `cmd/migrate` 执行。**`server` 启动时不会自动迁移**：部署与数据结构变更分开，误重启不会动到库。原生 Agent 要求数据库已完成 `0031`：有旧实例时先在兼容版本停止新问答、处理遗留审批，再停旧实例、执行迁移并启动新版本。迁移保留历史审批和旧快照，不向已退役格式写入。
+迁移文件在 `backend/migrations/`，命名对齐 golang-migrate（`0001_xxx.up.sql` / `0001_xxx.down.sql`），由 `cmd/migrate` 执行。**`server` 启动时不会自动迁移**：部署与数据结构变更分开，误重启不会动到库。当前版本需要 `0038`：升级前先按下文处理旧审批并停用旧实例，再运行迁移后启动新版本。迁移保留历史审批和旧快照，不向已退役格式写入。
 
 | 命令（工作目录 `backend/`） | 作用 |
 |---|---|

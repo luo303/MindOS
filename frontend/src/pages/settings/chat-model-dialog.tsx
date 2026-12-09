@@ -17,6 +17,7 @@ type Draft = {
   model: string
   api_key: string
   temperature: string
+  context_window: string
   max_tokens: string
 }
 
@@ -26,6 +27,7 @@ const emptyDraft: Draft = {
   model: '',
   api_key: '',
   temperature: '',
+  context_window: '',
   max_tokens: '',
 }
 
@@ -47,6 +49,7 @@ export function ChatModelDialog({
     base_url: model.base_url,
     model: model.model,
     temperature: model.temperature === null ? '' : String(model.temperature),
+    context_window: model.context_window === null ? '' : String(model.context_window),
     max_tokens: model.max_tokens === null ? '' : String(model.max_tokens),
   } : emptyDraft)
   const [clearKey, setClearKey] = useState(false)
@@ -67,6 +70,7 @@ export function ChatModelDialog({
       base_url: draft.base_url.trim(),
       model: draft.model.trim(),
       temperature: draft.temperature.trim() === '' ? null : Number(draft.temperature),
+      context_window: draft.context_window === '' ? null : Number(draft.context_window),
       max_tokens: draft.max_tokens.trim() === '' ? null : Number(draft.max_tokens),
       ...(clearKey || apiKey !== '' ? { api_key: clearKey ? '' : apiKey } : {}),
     }
@@ -142,6 +146,16 @@ export function ChatModelDialog({
               onChange={(event) => setDraft({ ...draft, temperature: event.target.value })}
               placeholder="0 ~ 2，留空用厂商默认"
               inputMode="decimal"
+            />
+          </Field>
+          <Field label="上下文窗口（token）">
+            <Input
+              type="number"
+              min={1}
+              max={2147483647}
+              value={draft.context_window}
+              onChange={(event) => setDraft({ ...draft, context_window: event.target.value })}
+              placeholder="留空用部署默认"
             />
           </Field>
           <Field label="max_tokens（可空）">

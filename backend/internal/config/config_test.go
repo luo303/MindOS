@@ -132,7 +132,7 @@ func TestLoadNewPhase2Defaults(t *testing.T) {
 	if cfg.Embedding.APIBase != "" || cfg.Embedding.APIKey != "" || cfg.Embedding.Model != "" {
 		t.Fatalf("Embedding should be empty by default, got %+v", cfg.Embedding)
 	}
-	if cfg.Agent.MaxSteps != 30 || cfg.Agent.TokenBudget != 200000 {
+	if cfg.Agent.MaxSteps != 30 || cfg.Agent.ContextWindow != 128000 || cfg.Agent.OutputReserve != 8192 || cfg.Agent.ContextMargin != 6400 {
 		t.Fatalf("Agent defaults wrong: %+v", cfg.Agent)
 	}
 }
@@ -149,7 +149,10 @@ func TestLoadReadsModelAndBudgetConfig(t *testing.T) {
 	t.Setenv("EMBEDDING_API_KEY", "sk-1234567890abcdef")
 	t.Setenv("EMBEDDING_MODEL", "bge-m3")
 	t.Setenv("AGENT_MAX_STEPS", "15")
-	t.Setenv("AGENT_TOKEN_BUDGET", "50000")
+	t.Setenv("AGENT_TOKEN_BUDGET", "ignored")
+	t.Setenv("AGENT_CONTEXT_WINDOW", "64000")
+	t.Setenv("AGENT_OUTPUT_RESERVE", "4096")
+	t.Setenv("AGENT_CONTEXT_MARGIN", "3200")
 
 	cfg, err := Load()
 	if err != nil {
@@ -165,7 +168,7 @@ func TestLoadReadsModelAndBudgetConfig(t *testing.T) {
 	if cfg.Storage.MinIO.Bucket != "mindos-test" {
 		t.Fatalf("Storage.MinIO.Bucket = %q", cfg.Storage.MinIO.Bucket)
 	}
-	if cfg.Agent.MaxSteps != 15 || cfg.Agent.TokenBudget != 50000 {
+	if cfg.Agent.MaxSteps != 15 || cfg.Agent.ContextWindow != 64000 || cfg.Agent.OutputReserve != 4096 || cfg.Agent.ContextMargin != 3200 {
 		t.Fatalf("Agent = %+v", cfg.Agent)
 	}
 }
@@ -278,7 +281,9 @@ func TestValidate(t *testing.T) {
 			c.Storage.MinIO.Bucket = " "
 		}, want: "MINIO_BUCKET"},
 		{name: "agent max steps", mutate: func(c *Config) { c.Agent.MaxSteps = 0 }, want: "AGENT_MAX_STEPS"},
-		{name: "agent token budget", mutate: func(c *Config) { c.Agent.TokenBudget = 0 }, want: "AGENT_TOKEN_BUDGET"},
+		{name: "agent context window", mutate: func(c *Config) { c.Agent.ContextWindow = 0 }, want: "AGENT_CONTEXT_WINDOW"},
+		{name: "agent output reserve", mutate: func(c *Config) { c.Agent.OutputReserve = -1 }, want: "AGENT_OUTPUT_RESERVE"},
+		{name: "agent context margin", mutate: func(c *Config) { c.Agent.ContextMargin = c.Agent.ContextWindow - c.Agent.OutputReserve }, want: "AGENT_CONTEXT_MARGIN"},
 		{name: "embedding partial", mutate: func(c *Config) {
 			c.Embedding.APIBase = "https://x"
 			c.Embedding.APIKey = "k"

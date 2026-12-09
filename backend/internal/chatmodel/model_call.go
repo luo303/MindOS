@@ -8,13 +8,14 @@ import (
 
 // Resolved 含明文 API Key，仅用于模型调用。
 type Resolved struct {
-	ID          int64
-	Name        string
-	BaseURL     string
-	Model       string
-	APIKey      string
-	Temperature *float32
-	MaxTokens   *int
+	ID            int64
+	Name          string
+	BaseURL       string
+	Model         string
+	APIKey        string
+	Temperature   *float32
+	MaxTokens     *int
+	ContextWindow *int
 }
 
 type Probe struct {
@@ -31,12 +32,13 @@ func (s *Service) Resolve(ctx context.Context, ownerID int64, id *int64) (*Resol
 		return nil, err
 	}
 	resolved := &Resolved{
-		ID:          item.ID,
-		Name:        item.Name,
-		BaseURL:     item.BaseURL,
-		Model:       item.Model,
-		Temperature: item.Temperature,
-		MaxTokens:   item.MaxTokens,
+		ID:            item.ID,
+		Name:          item.Name,
+		BaseURL:       item.BaseURL,
+		Model:         item.Model,
+		Temperature:   item.Temperature,
+		MaxTokens:     item.MaxTokens,
+		ContextWindow: item.ContextWindow,
 	}
 	if len(item.APIKeyCipher) > 0 {
 		key, err := s.cipher.Decrypt(item.APIKeyCipher, AADForOwner(item.OwnerID))

@@ -30,12 +30,18 @@ func normalizeModel(name, baseURL, model string) (string, string, string, error)
 	return name, baseURL, model, nil
 }
 
-func validateOptions(temperature *float32, maxTokens *int) error {
+func validateOptions(temperature *float32, maxTokens, contextWindow *int) error {
 	if temperature != nil && (*temperature < 0 || *temperature > 2) {
 		return fmt.Errorf("%w: temperature must be between 0 and 2", ErrInvalidInput)
 	}
 	if maxTokens != nil && *maxTokens <= 0 {
 		return fmt.Errorf("%w: max_tokens must be positive", ErrInvalidInput)
+	}
+	if contextWindow != nil && (*contextWindow <= 0 || int64(*contextWindow) > 2147483647) {
+		return fmt.Errorf("%w: context_window must be a positive 32-bit integer", ErrInvalidInput)
+	}
+	if maxTokens != nil && contextWindow != nil && int64(*maxTokens) >= int64(*contextWindow) {
+		return fmt.Errorf("%w: max_tokens must be smaller than context_window", ErrInvalidInput)
 	}
 	return nil
 }

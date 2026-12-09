@@ -15,18 +15,19 @@ type ChatModel struct {
 	ID int64 `gorm:"column:id;primaryKey"`
 	// OwnerID 是配置归属。Key 的密文用 AADForOwner(OwnerID) 绑定，
 	// 所以这个字段在解密前就必须正确（从库里读出来的行天然带着它）。
-	OwnerID      int64      `gorm:"column:owner_id"`
-	Name         string     `gorm:"column:name"`
-	BaseURL      string     `gorm:"column:base_url"`
-	Model        string     `gorm:"column:model"`
-	APIKeyCipher []byte     `gorm:"column:api_key_cipher"`
-	APIKeyHint   string     `gorm:"column:api_key_hint"`
-	Temperature  *float32   `gorm:"column:temperature"`
-	MaxTokens    *int       `gorm:"column:max_tokens"`
-	IsDefault    bool       `gorm:"column:is_default"`
-	LastUsedAt   *time.Time `gorm:"column:last_used_at"`
-	CreatedAt    time.Time  `gorm:"column:created_at"`
-	UpdatedAt    time.Time  `gorm:"column:updated_at"`
+	OwnerID       int64      `gorm:"column:owner_id"`
+	Name          string     `gorm:"column:name"`
+	BaseURL       string     `gorm:"column:base_url"`
+	Model         string     `gorm:"column:model"`
+	APIKeyCipher  []byte     `gorm:"column:api_key_cipher"`
+	APIKeyHint    string     `gorm:"column:api_key_hint"`
+	Temperature   *float32   `gorm:"column:temperature"`
+	MaxTokens     *int       `gorm:"column:max_tokens"`
+	ContextWindow *int       `gorm:"column:context_window"`
+	IsDefault     bool       `gorm:"column:is_default"`
+	LastUsedAt    *time.Time `gorm:"column:last_used_at"`
+	CreatedAt     time.Time  `gorm:"column:created_at"`
+	UpdatedAt     time.Time  `gorm:"column:updated_at"`
 }
 
 // TableName 显式写出来：改结构体名时不会悄悄换表。

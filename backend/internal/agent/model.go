@@ -13,7 +13,7 @@ const (
 	//
 	// 必须有：推理型模型偶尔会卡住几十秒，没有超时就会把整个问答拖到
 	// HTTP 连接断开为止，而那时用户已经不知道发生了什么。
-	defaultModelTimeout = 60 * time.Second
+	defaultModelTimeout = 120 * time.Second
 
 	// probeTimeout 是连通性测试的超时，比正常调用短：
 	// 测试的目的是"能不能通"，不是"能不能生成一篇长文"。
@@ -28,12 +28,13 @@ const (
 // 它刻意不是 chatmodel.Resolved：那一层带 ID、名字等管理字段，
 // 这一层只需要"怎么发请求"。转换写在 FromResolved 里。
 type ChatModelConfig struct {
-	BaseURL     string
-	APIKey      string
-	Model       string
-	Temperature *float32
-	MaxTokens   *int
-	Timeout     time.Duration
+	BaseURL       string
+	APIKey        string
+	Model         string
+	Temperature   *float32
+	MaxTokens     *int
+	ContextWindow *int
+	Timeout       time.Duration
 }
 
 // FromResolved 把一条已解密的配置翻成构造参数。
@@ -41,12 +42,13 @@ type ChatModelConfig struct {
 // 明文 Key 只在这一步出现一次，之后交给 SDK；不落库、不进日志。
 func FromResolved(target *chatmodel.Resolved, timeout time.Duration) ChatModelConfig {
 	return ChatModelConfig{
-		BaseURL:     target.BaseURL,
-		APIKey:      target.APIKey,
-		Model:       target.Model,
-		Temperature: target.Temperature,
-		MaxTokens:   target.MaxTokens,
-		Timeout:     timeout,
+		BaseURL:       target.BaseURL,
+		APIKey:        target.APIKey,
+		Model:         target.Model,
+		Temperature:   target.Temperature,
+		MaxTokens:     target.MaxTokens,
+		ContextWindow: target.ContextWindow,
+		Timeout:       timeout,
 	}
 }
 

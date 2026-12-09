@@ -149,7 +149,7 @@ function migrationDetail(migration: MigrationStatus): string {
 
 function SettingsCard({ settings }: { settings: SettingsView }) {
   const notify = useToast()
-  const tokenBudget = settings.agent.token_budget.toLocaleString('zh-CN')
+  const { agent } = settings
   // 连通性测试：真发一条短文本给模型。配了不等于能用——Key 过期、
   // 模型名拼错、代理没放行，都只有发一次请求才知道。
   const probe = useMutation({ mutationFn: testEmbedding })
@@ -175,8 +175,11 @@ function SettingsCard({ settings }: { settings: SettingsView }) {
             value={`${(settings.storage.max_upload_bytes / 1024 / 1024).toFixed(0)} MiB`}
           />
           <ModelField label="Embedding" model={settings.embedding} />
-          <Field label="Agent 步数上限" value={String(settings.agent.max_steps)} />
-          <Field label="Agent token 预算" value={tokenBudget} />
+          <Field label="单轮模型生成上限" value={String(agent.max_steps)} />
+          <Field label="单轮工具调用上限" value={String(agent.max_tool_calls)} />
+          <Field label="默认上下文窗口" value={agent.context_window.toLocaleString('zh-CN')} />
+          <Field label="输出预留 token" value={agent.output_reserve.toLocaleString('zh-CN')} />
+          <Field label="估算余量 token" value={agent.context_margin.toLocaleString('zh-CN')} />
         </dl>
 
         <div className="mt-4 flex flex-wrap items-center gap-3 border-t pt-4">

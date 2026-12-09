@@ -42,7 +42,7 @@ func TestSettingsGetMasksSecrets(t *testing.T) {
 		Embedding: config.EmbeddingConfig{
 			APIBase: "https://api.example.com/v1", APIKey: apiKey, Model: "BAAI/bge-m3",
 		},
-		Agent: config.AgentConfig{MaxSteps: 30, TokenBudget: 200000},
+		Agent: config.AgentConfig{MaxSteps: 30, ContextWindow: 128000, OutputReserve: 8192, ContextMargin: 6400},
 	}
 	h := NewSettingsHandler(cfg, nil)
 

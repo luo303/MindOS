@@ -57,7 +57,19 @@ func NewBuilder(retriever Retriever, sqlRunner SQLRunner, todos *todo.Service, l
 // Build 装配本次运行允许使用的工具。恢复时会重新应用当前账号策略。
 func (builder *Builder) Build(target *chatmodel.Resolved, meta RunMeta, registry *Registry, question string, onHits func([]Numbered)) Runner {
 	client := newModelClient(FromResolved(target, 0))
-	runner := &Native{stream: client.stream, registry: registry, audits: &auditLog{}, limits: builder.limits}
+	limits := builder.limits
+	if target.ContextWindow != nil {
+		modelWindow := int64(*target.ContextWindow)
+		if modelWindow < limits.ContextWindow {
+			limits.OutputReserve = limits.OutputReserve * modelWindow / limits.ContextWindow
+			limits.ContextMargin = limits.ContextMargin * modelWindow / limits.ContextWindow
+		}
+		limits.ContextWindow = modelWindow
+	}
+	runner := &Native{stream: client.stream, registry: registry, audits: &auditLog{}, limits: limits}
+	if target.MaxTokens != nil {
+		runner.maxOutput = int64(*target.MaxTokens)
+	}
 	runner.modelIdentity = modelIdentity(target)
 	if builder.visibleChunks != nil {
 		runner.visibleChunks = func(ctx context.Context, ids []int64) ([]int64, error) {

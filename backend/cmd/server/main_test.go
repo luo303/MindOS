@@ -51,7 +51,7 @@ func TestAgentSchemaRejectsMissingRetirementGuard(t *testing.T) {
 	}
 }
 
-func TestMCPAndGitHubRequireOAuthSchema(t *testing.T) {
+func TestServerRequiresModelContextWindowSchema(t *testing.T) {
 	ctx := t.Context()
 	db := testsupport.NewDatabase(t, "oauth_startup")
 	runner := migrate.New(db, migrations.FS)
@@ -62,11 +62,14 @@ func TestMCPAndGitHubRequireOAuthSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	gormDB := testsupport.NewGorm(t, db)
-	if _, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), false); err != nil {
-		t.Fatalf("existing features could not start with migration 0036: %v", err)
+	if _, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), false); err == nil || !strings.Contains(err.Error(), "0038") {
+		t.Fatalf("expected context window migration upgrade message: %v", err)
+	}
+	if err := runner.Down(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), true); err == nil || !strings.Contains(err.Error(), "0037") {
-		t.Fatalf("expected a migration upgrade message: %v", err)
+		t.Fatalf("expected OAuth migration upgrade message: %v", err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/luo303/mindos/backend/internal/agent"
 	"github.com/luo303/mindos/backend/internal/config"
 	"github.com/luo303/mindos/backend/internal/httpx"
 )
@@ -119,8 +120,11 @@ type settingsView struct {
 	// "配了但读不到"，不如干脆不出现。
 	Embedding modelSettingsView `json:"embedding"`
 	Agent     struct {
-		MaxSteps    int   `json:"max_steps"`
-		TokenBudget int64 `json:"token_budget"`
+		MaxSteps      int   `json:"max_steps"`
+		MaxToolCalls  int   `json:"max_tool_calls"`
+		ContextWindow int64 `json:"context_window"`
+		OutputReserve int64 `json:"output_reserve"`
+		ContextMargin int64 `json:"context_margin"`
 	} `json:"agent"`
 }
 
@@ -147,7 +151,10 @@ func (h *SettingsHandler) Get(c *gin.Context) {
 	view.Storage.MaxUploadBytes = cfg.Storage.MaxUploadBytes
 	view.Embedding = modelView(cfg.Embedding.APIBase, cfg.Embedding.APIKey, cfg.Embedding.Model)
 	view.Agent.MaxSteps = cfg.Agent.MaxSteps
-	view.Agent.TokenBudget = cfg.Agent.TokenBudget
+	view.Agent.MaxToolCalls = agent.MaxToolCalls
+	view.Agent.ContextWindow = cfg.Agent.ContextWindow
+	view.Agent.OutputReserve = cfg.Agent.OutputReserve
+	view.Agent.ContextMargin = cfg.Agent.ContextMargin
 
 	httpx.OK(c, view)
 }

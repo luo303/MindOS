@@ -23,6 +23,7 @@ import (
 //
 //	MINDOS_TEST_DSN="host=localhost port=5432 user=mindos password=mindos_dev_password dbname=postgres sslmode=disable" \
 //	go test -count=1 -run Integration ./internal/chatmodel/
+//
 // setupChatModelDB 建库、跑迁移，并造一个归属用户：chat_models.owner_id 是 NOT NULL 外键。
 func setupChatModelDB(t *testing.T) (*gorm.DB, int64) {
 	t.Helper()
@@ -54,10 +55,11 @@ func TestChatModelIntegration(t *testing.T) {
 
 	t.Run("first config becomes the default automatically", func(t *testing.T) {
 		view, err := svc.Create(ctx, owner, CreateInput{
-			Name:    "讯飞 Spark",
-			BaseURL: "https://maas-api.cn-huabei-1.xf-yun.com/v2/",
-			Model:   "spark-x2.6",
-			APIKey:  "ak-1234567890abcdef",
+			Name:          "讯飞 Spark",
+			BaseURL:       "https://maas-api.cn-huabei-1.xf-yun.com/v2/",
+			Model:         "spark-x2.6",
+			APIKey:        "ak-1234567890abcdef",
+			ContextWindow: new(128000),
 		})
 		if err != nil {
 			t.Fatalf("Create: %v", err)
@@ -75,6 +77,9 @@ func TestChatModelIntegration(t *testing.T) {
 		if !view.APIKeyConfigured {
 			t.Error("api_key_configured should be true")
 		}
+		if view.ContextWindow == nil || *view.ContextWindow != 128000 {
+			t.Fatalf("context_window = %v, want 128000", view.ContextWindow)
+		}
 
 		// 密文落库：直接读原始行确认库里没有明文。
 		raw, err := NewRepository(db).Get(ctx, owner, view.ID)
@@ -86,6 +91,9 @@ func TestChatModelIntegration(t *testing.T) {
 		}
 		if len(raw.APIKeyCipher) == 0 {
 			t.Fatal("ciphertext should not be empty")
+		}
+		if raw.ContextWindow == nil || *raw.ContextWindow != 128000 {
+			t.Fatalf("stored context_window = %v, want 128000", raw.ContextWindow)
 		}
 	})
 

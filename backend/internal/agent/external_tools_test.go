@@ -24,7 +24,7 @@ func TestSelectedExternalReadUsesOnlyToolArguments(t *testing.T) {
 	model := &chatmodel.Resolved{ID: 1, BaseURL: "https://example.com", Model: "fixture"}
 	runner := builder.Build(model, RunMeta{OwnerID: 3, ConversationID: 5, ExternalTools: []ExternalTool{tool}}, NewRegistry(), "", nil).(*Native)
 	var turns int
-	runner.stream = func(_ context.Context, messages []ModelMessage, tools []ModelTool, _ int, _ func(string) error) (ModelTurn, error) {
+	runner.stream = func(_ context.Context, messages []ModelMessage, tools []ModelTool, _ func(string) error) (ModelTurn, error) {
 		turns++
 		if len(tools) != 1 || tools[0].Name != "mcp_6_11" {
 			t.Fatalf("tool definitions: %+v", tools)
@@ -76,7 +76,7 @@ func TestExternalWritePausesWithoutPreflight(t *testing.T) {
 	model := &chatmodel.Resolved{ID: 1, BaseURL: "https://example.com", Model: "fixture"}
 	runner := builder.Build(model, RunMeta{OwnerID: 1, ConversationID: 2, CheckpointID: "write", ExternalTools: []ExternalTool{tool}},
 		NewRegistry(), "", nil).(*Native)
-	runner.stream = func(_ context.Context, _ []ModelMessage, tools []ModelTool, _ int, _ func(string) error) (ModelTurn, error) {
+	runner.stream = func(_ context.Context, _ []ModelMessage, tools []ModelTool, _ func(string) error) (ModelTurn, error) {
 		if len(tools) != 1 || tools[0].Name != target.ModelName() {
 			t.Fatalf("missing external tool: %+v", tools)
 		}

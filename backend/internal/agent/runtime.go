@@ -8,8 +8,9 @@ import (
 
 // Native 执行一个有界模型循环；每次问答或恢复使用独立实例。
 type Native struct {
-	stream          func(context.Context, []ModelMessage, []ModelTool, int, func(string) error) (ModelTurn, error)
+	stream          func(context.Context, []ModelMessage, []ModelTool, func(string) error) (ModelTurn, error)
 	limits          Limits
+	maxOutput       int64
 	registry        *Registry
 	audits          *auditLog
 	tools           []runtimeTool
@@ -147,13 +148,12 @@ func (runner *Native) loop(ctx context.Context, state *State, journal Journal, e
 		if state.Iterations >= runner.limits.MaxIterations {
 			return nil, ErrBudgetExceeded
 		}
-		outputLimit := 0
-		if runner.limits.MaxTokens > 0 {
-			remaining := runner.limits.MaxTokens - state.PromptTokens - state.CompletionTokens - estimateMessages(state.Messages, definitions)
-			if remaining <= 0 {
-				return nil, ErrBudgetExceeded
+		estimated := estimateMessages(state.Messages, definitions)
+		if runner.limits.ContextWindow > 0 {
+			inputBudget := runner.limits.ContextWindow - runner.limits.ContextMargin - max(runner.limits.OutputReserve, runner.maxOutput)
+			if estimated > inputBudget {
+				return nil, ErrContextWindowExceeded
 			}
-			outputLimit = int(remaining)
 		}
 		state.Iterations++
 		if journal.Save != nil {
@@ -162,20 +162,19 @@ func (runner *Native) loop(ctx context.Context, state *State, journal Journal, e
 				return nil, err
 			}
 		}
-		turn, err := runner.stream(ctx, state.Messages, definitions, outputLimit, emit)
+		turn, err := runner.stream(ctx, state.Messages, definitions, emit)
 		if err != nil {
 			return nil, err
 		}
 		usage := turn.Usage
 		if usage == nil {
-			usage = &ModelUsage{PromptTokens: estimateMessages(state.Messages, definitions), CompletionTokens: estimateMessages([]ModelMessage{turn.Message}, nil)}
+			usage = &ModelUsage{PromptTokens: estimated, CompletionTokens: estimateMessages([]ModelMessage{turn.Message}, nil)}
 		}
 		state.PromptTokens += usage.PromptTokens
 		state.CompletionTokens += usage.CompletionTokens
 		state.Answer += turn.Message.Content
 		state.Messages = append(state.Messages, turn.Message)
-		if runner.limits.MaxTokens > 0 && state.PromptTokens+state.CompletionTokens >= runner.limits.MaxTokens ||
-			len(turn.Message.Calls) > runner.limits.MaxToolCalls-state.ToolCalls {
+		if len(turn.Message.Calls) > runner.limits.MaxToolCalls-state.ToolCalls {
 			if journal.Save != nil {
 				if err := journal.Save(ctx, state); err != nil {
 					return nil, err

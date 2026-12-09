@@ -55,7 +55,7 @@ export function settingsFixture(overrides: Partial<SettingsView> = {}): Settings
     },
     // 对话模型不在 /settings 里：它由用户配置并存库（/chat-models）。
     embedding: { api_base: '', model: '', api_key_masked: '', api_key_configured: false },
-    agent: { max_steps: 12, token_budget: 200000 },
+    agent: { max_steps: 30, max_tool_calls: 24, context_window: 128000, output_reserve: 8192, context_margin: 6400 },
     ...overrides,
   }
 }
@@ -120,6 +120,7 @@ export function chatModelFixture(overrides: Partial<ChatModel> = {}): ChatModel 
     api_key_hint: 'wxyz',
     api_key_configured: true,
     temperature: null,
+    context_window: null,
     max_tokens: null,
     is_default: true,
     last_used_at: null,

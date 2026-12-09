@@ -24,6 +24,7 @@ type View struct {
 	APIKeyConfigured bool       `json:"api_key_configured"`
 	Temperature      *float32   `json:"temperature"`
 	MaxTokens        *int       `json:"max_tokens"`
+	ContextWindow    *int       `json:"context_window"`
 	IsDefault        bool       `json:"is_default"`
 	LastUsedAt       *time.Time `json:"last_used_at"`
 	CreatedAt        time.Time  `json:"created_at"`
@@ -31,23 +32,25 @@ type View struct {
 }
 
 type CreateInput struct {
-	Name        string
-	BaseURL     string
-	Model       string
-	APIKey      string
-	Temperature *float32
-	MaxTokens   *int
-	IsDefault   bool
+	Name          string
+	BaseURL       string
+	Model         string
+	APIKey        string
+	Temperature   *float32
+	MaxTokens     *int
+	ContextWindow *int
+	IsDefault     bool
 }
 
 // UpdateInput.APIKey 缺省时保留，空字符串清除，其余值替换。
 type UpdateInput struct {
-	Name        string
-	BaseURL     string
-	Model       string
-	APIKey      *string
-	Temperature *float32
-	MaxTokens   *int
+	Name          string
+	BaseURL       string
+	Model         string
+	APIKey        *string
+	Temperature   *float32
+	MaxTokens     *int
+	ContextWindow *int
 }
 
 type Service struct {
@@ -77,17 +80,18 @@ func (s *Service) Create(ctx context.Context, ownerID int64, in CreateInput) (*V
 	if err != nil {
 		return nil, err
 	}
-	if err := validateOptions(in.Temperature, in.MaxTokens); err != nil {
+	if err := validateOptions(in.Temperature, in.MaxTokens, in.ContextWindow); err != nil {
 		return nil, err
 	}
 
 	item := &ChatModel{
-		OwnerID:     ownerID,
-		Name:        name,
-		BaseURL:     baseURL,
-		Model:       model,
-		Temperature: in.Temperature,
-		MaxTokens:   in.MaxTokens,
+		OwnerID:       ownerID,
+		Name:          name,
+		BaseURL:       baseURL,
+		Model:         model,
+		Temperature:   in.Temperature,
+		MaxTokens:     in.MaxTokens,
+		ContextWindow: in.ContextWindow,
 	}
 	if key := strings.TrimSpace(in.APIKey); key != "" {
 		if err := validateKey(key); err != nil {
@@ -130,7 +134,7 @@ func (s *Service) Update(ctx context.Context, ownerID, id int64, in UpdateInput)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateOptions(in.Temperature, in.MaxTokens); err != nil {
+	if err := validateOptions(in.Temperature, in.MaxTokens, in.ContextWindow); err != nil {
 		return nil, err
 	}
 
@@ -139,6 +143,7 @@ func (s *Service) Update(ctx context.Context, ownerID, id int64, in UpdateInput)
 	current.Model = model
 	current.Temperature = in.Temperature
 	current.MaxTokens = in.MaxTokens
+	current.ContextWindow = in.ContextWindow
 
 	// Key 三态：nil 保留原密文，空串清除，有值则重新加密。
 	// 清除时连 hint 一起清掉，否则界面会显示"已配置 ****a1b2"但其实没有 Key。
@@ -202,6 +207,7 @@ func viewOf(item *ChatModel) *View {
 		APIKeyConfigured: len(item.APIKeyCipher) > 0,
 		Temperature:      item.Temperature,
 		MaxTokens:        item.MaxTokens,
+		ContextWindow:    item.ContextWindow,
 		IsDefault:        item.IsDefault,
 		LastUsedAt:       item.LastUsedAt,
 		CreatedAt:        item.CreatedAt,

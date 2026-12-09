@@ -24,7 +24,7 @@ func TestResumeRechecksContextAndPreservesCitationNumbers(t *testing.T) {
 		visibleChunks:   func(context.Context, []int64) ([]int64, error) { return []int64{22}, nil },
 		visibleMemories: func(context.Context, []int64) (map[int64]int, error) { return map[int64]int{8: 2, 9: 2}, nil },
 	}
-	runner.stream = func(_ context.Context, messages []ModelMessage, _ []ModelTool, _ int, _ func(string) error) (ModelTurn, error) {
+	runner.stream = func(_ context.Context, messages []ModelMessage, _ []ModelTool, _ func(string) error) (ModelTurn, error) {
 		if len(messages) != 5 || messages[0].Content != "new instructions" || messages[3].ToolCallID != "k" || messages[4].ToolCallID != "m" ||
 			strings.Contains(messages[3].Content, "deleted") || !strings.Contains(messages[3].Content, "visible") ||
 			strings.Contains(messages[4].Content, "superseded") || !strings.Contains(messages[4].Content, "current") {

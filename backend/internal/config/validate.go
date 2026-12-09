@@ -120,8 +120,16 @@ func (c *Config) validate() error {
 	if c.Agent.MaxSteps < 1 {
 		errs = append(errs, fmt.Errorf("AGENT_MAX_STEPS must be at least 1, got %d", c.Agent.MaxSteps))
 	}
-	if c.Agent.TokenBudget < 1 {
-		errs = append(errs, fmt.Errorf("AGENT_TOKEN_BUDGET must be at least 1, got %d", c.Agent.TokenBudget))
+	if c.Agent.ContextWindow < 1 || c.Agent.ContextWindow > 2147483647 {
+		errs = append(errs, errors.New("AGENT_CONTEXT_WINDOW must be a positive 32-bit integer"))
+	}
+	if c.Agent.OutputReserve < 0 || c.Agent.OutputReserve >= c.Agent.ContextWindow {
+		errs = append(errs, errors.New("AGENT_OUTPUT_RESERVE must be nonnegative and smaller than AGENT_CONTEXT_WINDOW"))
+	}
+	if c.Agent.ContextMargin < 0 || c.Agent.ContextMargin >= c.Agent.ContextWindow ||
+		(c.Agent.OutputReserve >= 0 && c.Agent.OutputReserve < c.Agent.ContextWindow &&
+			c.Agent.ContextMargin >= c.Agent.ContextWindow-c.Agent.OutputReserve) {
+		errs = append(errs, errors.New("AGENT_CONTEXT_MARGIN and AGENT_OUTPUT_RESERVE must leave room in AGENT_CONTEXT_WINDOW"))
 	}
 	if c.Job.Workers < 1 || c.Job.Workers > 64 {
 		errs = append(errs, fmt.Errorf("JOB_WORKERS must be between 1 and 64, got %d", c.Job.Workers))

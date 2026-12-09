@@ -45,7 +45,7 @@ func TestLorePromptMatchesToolsSentToModel(t *testing.T) {
 			runner := builder.Build(&chatmodel.Resolved{}, test.meta, NewRegistry(), "你是谁？", nil).(*Native)
 			var prompt string
 			var definitions []ModelTool
-			runner.stream = func(_ context.Context, messages []ModelMessage, tools []ModelTool, _ int, _ func(string) error) (ModelTurn, error) {
+			runner.stream = func(_ context.Context, messages []ModelMessage, tools []ModelTool, _ func(string) error) (ModelTurn, error) {
 				prompt, definitions = messages[0].Content, tools
 				return ModelTurn{Message: ModelMessage{Role: "assistant", Content: "你好，我是 Lore。"}}, nil
 			}

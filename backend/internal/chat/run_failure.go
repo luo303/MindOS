@@ -106,6 +106,8 @@ func classifyRunError(err error) (code, message string, retryable bool) {
 		return ReasonCancelled, "已停止生成", false
 	case errors.Is(err, context.DeadlineExceeded):
 		return ReasonTimeout, "回答超时了，可以重试，或把问题拆小一些", true
+	case errors.Is(err, agent.ErrContextWindowExceeded):
+		return "context_window_exceeded", "本次请求超出模型的上下文容量。可以缩小任务范围、停用用不到的 MCP 工具，或选用更大窗口的模型。", false
 	case errors.Is(err, agent.ErrBudgetExceeded):
 		return ReasonBudget, "本次问答超出预算，已停止", false
 	case errors.Is(err, knowledge.ErrEmbeddingNotConfigured):

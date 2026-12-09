@@ -135,10 +135,11 @@ type RagConfig struct {
 	TopK int
 }
 
-// AgentConfig 供设置页展示，原生 Agent 的运行预算仍由 agent.DefaultLimits 决定。
 type AgentConfig struct {
-	MaxSteps    int
-	TokenBudget int64
+	MaxSteps      int
+	ContextWindow int64
+	OutputReserve int64
+	ContextMargin int64
 }
 
 type MCPConfig struct {
@@ -264,8 +265,10 @@ func Load() (*Config, error) {
 			BatchSize: reader.integer("EMBEDDING_BATCH_SIZE", 10),
 		},
 		Agent: AgentConfig{
-			MaxSteps:    reader.integer("AGENT_MAX_STEPS", 30),
-			TokenBudget: reader.integer64("AGENT_TOKEN_BUDGET", 200000),
+			MaxSteps:      reader.integer("AGENT_MAX_STEPS", 30),
+			ContextWindow: reader.integer64("AGENT_CONTEXT_WINDOW", 128000),
+			OutputReserve: reader.integer64("AGENT_OUTPUT_RESERVE", 8192),
+			ContextMargin: reader.integer64("AGENT_CONTEXT_MARGIN", 6400),
 		},
 		MCP: MCPConfig{
 			Enabled: reader.boolean("MCP_ENABLED", false),

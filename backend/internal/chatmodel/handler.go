@@ -29,13 +29,14 @@ func NewHandler(svc *Service) *Handler {
 // binding:"required" 只拦"字段缺失或为空串"，格式校验交给 service：
 // 校验规则只写一份，否则 handler 与 service 迟早给出不一致的结论。
 type createRequest struct {
-	Name        string   `json:"name" binding:"required"`
-	BaseURL     string   `json:"base_url" binding:"required"`
-	Model       string   `json:"model" binding:"required"`
-	APIKey      string   `json:"api_key"`
-	Temperature *float32 `json:"temperature"`
-	MaxTokens   *int     `json:"max_tokens"`
-	IsDefault   bool     `json:"is_default"`
+	Name          string   `json:"name" binding:"required"`
+	BaseURL       string   `json:"base_url" binding:"required"`
+	Model         string   `json:"model" binding:"required"`
+	APIKey        string   `json:"api_key"`
+	Temperature   *float32 `json:"temperature"`
+	MaxTokens     *int     `json:"max_tokens"`
+	ContextWindow *int     `json:"context_window"`
+	IsDefault     bool     `json:"is_default"`
 }
 
 // updateRequest 是全量替换 + Key 三态。
@@ -43,12 +44,13 @@ type createRequest struct {
 // APIKey 用 *string 而不是 string：JSON 里没有这个字段时是 nil（不改），
 // 传 "" 时是指向空串的指针（清除）。这两种意图不能合并。
 type updateRequest struct {
-	Name        string   `json:"name" binding:"required"`
-	BaseURL     string   `json:"base_url" binding:"required"`
-	Model       string   `json:"model" binding:"required"`
-	APIKey      *string  `json:"api_key"`
-	Temperature *float32 `json:"temperature"`
-	MaxTokens   *int     `json:"max_tokens"`
+	Name          string   `json:"name" binding:"required"`
+	BaseURL       string   `json:"base_url" binding:"required"`
+	Model         string   `json:"model" binding:"required"`
+	APIKey        *string  `json:"api_key"`
+	Temperature   *float32 `json:"temperature"`
+	MaxTokens     *int     `json:"max_tokens"`
+	ContextWindow *int     `json:"context_window"`
 }
 
 // probeView 是连通性测试的响应体。
@@ -88,13 +90,14 @@ func (h *Handler) Create(c *gin.Context) {
 		return
 	}
 	view, err := h.svc.Create(c.Request.Context(), p.UserID, CreateInput{
-		Name:        req.Name,
-		BaseURL:     req.BaseURL,
-		Model:       req.Model,
-		APIKey:      req.APIKey,
-		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
-		IsDefault:   req.IsDefault,
+		Name:          req.Name,
+		BaseURL:       req.BaseURL,
+		Model:         req.Model,
+		APIKey:        req.APIKey,
+		Temperature:   req.Temperature,
+		MaxTokens:     req.MaxTokens,
+		ContextWindow: req.ContextWindow,
+		IsDefault:     req.IsDefault,
 	})
 	if err != nil {
 		httpx.Fail(c, mapError(err))
@@ -120,12 +123,13 @@ func (h *Handler) Update(c *gin.Context) {
 		return
 	}
 	view, err := h.svc.Update(c.Request.Context(), p.UserID, id, UpdateInput{
-		Name:        req.Name,
-		BaseURL:     req.BaseURL,
-		Model:       req.Model,
-		APIKey:      req.APIKey,
-		Temperature: req.Temperature,
-		MaxTokens:   req.MaxTokens,
+		Name:          req.Name,
+		BaseURL:       req.BaseURL,
+		Model:         req.Model,
+		APIKey:        req.APIKey,
+		Temperature:   req.Temperature,
+		MaxTokens:     req.MaxTokens,
+		ContextWindow: req.ContextWindow,
 	})
 	if err != nil {
 		httpx.Fail(c, mapError(err))
