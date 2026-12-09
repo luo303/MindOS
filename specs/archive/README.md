@@ -5,7 +5,7 @@
 | 主题 | 归档文档 |
 | --- | --- |
 | 隔离与检索 | [多租户](multi-tenancy.md)、[检索架构](search-architecture.md)、[分块向量化](embedding.md)、[只读 SQL 工具](sql-query-tool.md) |
-| 问答演进 | [初版 RAG](rag.md)、[ReAct 自主检索](react-agent.md)、[原生 Agent 运行时与批量审批](native-agent-runtime.md) |
+| 问答演进 | [初版 RAG](rag.md)、[ReAct 自主检索](react-agent.md)、[原生 Agent 运行时与批量审批](native-agent-runtime.md)、[Lore 上下文与调用上限](lore-capacity/requirements.md) |
 | 会话与长期记忆 | [会话记忆](conversation-memory.md)、[固定偏好首版](long-term-memory.md)、[开放长期记忆 v2](memory-v2.md)、[提炼调度](memory-scheduling.md)、[长期记忆 ES 召回](memory-es-recall/requirements.md) |
 | 账号与外部授权 | [GitHub 登录与 MCP OAuth](oauth/design.md) |
 | 异步链路 | [Outbox 发布确认及索引补偿](outbox-publisher-confirm/design.md)、[RabbitMQ 自动恢复](rabbitmq-reconnect/design.md) |

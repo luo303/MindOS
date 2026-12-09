@@ -92,6 +92,10 @@ func TestValidateArgumentsRejectsDuplicateKeysAndPreservesExactIntegers(t *testi
 	if err != nil || string(args) != `{"id":9007199254740993}` {
 		t.Fatalf("exact integer: %s, %v", args, err)
 	}
+	oversized := json.RawMessage(`{"id":1,"padding":"` + strings.Repeat("x", maxToolArguments) + `"}`)
+	if _, err := ValidateArguments(schema, oversized); err == nil {
+		t.Fatal("tool arguments exceeded the independent 16 KiB limit")
+	}
 }
 
 func TestToolResultNeverExposesCredentialOrBinary(t *testing.T) {

@@ -15,14 +15,13 @@ import (
 )
 
 const (
-	batchPending   = "pending"
-	batchResuming  = "resuming"
-	batchContinued = "continued"
-	batchCompleted = "completed"
-	batchFailed    = "failed"
-	batchExpired   = "expired"
-	// 大于单次模型调用的 60 秒；在每次受限外部调用前刷新。
-	batchLease         = 90 * time.Second
+	batchPending       = "pending"
+	batchResuming      = "resuming"
+	batchContinued     = "continued"
+	batchCompleted     = "completed"
+	batchFailed        = "failed"
+	batchExpired       = "expired"
+	batchLease         = 180 * time.Second
 	maxBatchStateBytes = 4 << 20
 )
 

@@ -161,7 +161,12 @@ func (s *Service) execute(
 		return emit.Delta(delta)
 	}
 	runner := s.builder.Build(resolved, meta, registry, question, onHits)
-	state, result, runErr := runner.Run(runCtx, msgs, s.batches.journal(meta, nil), onDelta)
+	runErr := startSSE(emit)
+	var state *agent.State
+	var result *agent.Result
+	if runErr == nil {
+		state, result, runErr = runner.Run(runCtx, msgs, s.batches.journal(meta, nil), onDelta)
+	}
 	if runErr == nil && result == nil {
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()

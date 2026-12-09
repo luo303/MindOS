@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -81,10 +83,14 @@ func (h *Handler) Ask(c *gin.Context) {
 // 事件体是 {"type","seq","payload"}：与项目既有 SSE 约定一致，
 // 前端按 seq 排序即可，不需要自己维护顺序。
 type sseWriter struct {
+	mu  sync.Mutex
 	c   *gin.Context
 	seq int
 	// started 表示响应头已经写出：此后不能再改状态码，也不能再返回 JSON。
-	started bool
+	started           bool
+	heartbeatInterval time.Duration
+	heartbeatStop     chan struct{}
+	heartbeatDone     chan struct{}
 }
 
 type sseEvent struct {
@@ -136,23 +142,93 @@ func (w *sseWriter) ErrorDetail(code, message, detail string, retryable bool) er
 }
 
 func (w *sseWriter) send(eventType string, payload any) error {
+	w.mu.Lock()
 	w.seq++
 	// 先序列化再写：编码失败时不能把半条 JSON 推出去，
 	// 前端按空行切分，半条会让后面所有事件错位。
 	data, err := json.Marshal(sseEvent{Type: eventType, Seq: w.seq, Payload: payload})
 	if err != nil {
+		w.mu.Unlock()
 		return fmt.Errorf("encode sse event %s: %w", eventType, err)
 	}
 
 	w.ensureStarted()
+	var heartbeatDone chan struct{}
+	if eventType == "done" || eventType == "error" {
+		heartbeatDone = w.stopHeartbeatLocked()
+	}
+	_, writeErr := fmt.Fprintf(w.c.Writer, "data: %s\n\n", data)
+	if writeErr == nil {
+		// 必须显式 Flush：gin 默认会缓冲事件。
+		w.c.Writer.Flush()
+	}
+	w.mu.Unlock()
+	if heartbeatDone != nil {
+		<-heartbeatDone
+	}
+	return writeErr
+}
 
-	if _, err := fmt.Fprintf(w.c.Writer, "data: %s\n\n", data); err != nil {
+func (w *sseWriter) Start() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.ensureStarted()
+	if _, err := io.WriteString(w.c.Writer, ": ping\n\n"); err != nil {
 		return err
 	}
-	// 必须显式 Flush：gin 默认会缓冲，不刷就变成"全部算完再一次性吐出来"，
-	// 流式就白做了。
 	w.c.Writer.Flush()
+	if w.heartbeatStop != nil {
+		return nil
+	}
+	interval := w.heartbeatInterval
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	w.heartbeatStop = make(chan struct{})
+	w.heartbeatDone = make(chan struct{})
+	go w.heartbeat(w.heartbeatStop, w.heartbeatDone, interval)
 	return nil
+}
+
+func (w *sseWriter) heartbeat(stop, done chan struct{}, interval time.Duration) {
+	defer close(done)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+			w.mu.Lock()
+			if w.heartbeatStop != stop {
+				w.mu.Unlock()
+				return
+			}
+			_, err := io.WriteString(w.c.Writer, ": ping\n\n")
+			if err == nil {
+				w.c.Writer.Flush()
+			}
+			if err != nil {
+				close(stop)
+				w.heartbeatStop = nil
+				w.mu.Unlock()
+				return
+			}
+			w.mu.Unlock()
+		}
+	}
+}
+
+func (w *sseWriter) stopHeartbeatLocked() chan struct{} {
+	if w.heartbeatStop == nil {
+		done := w.heartbeatDone
+		w.heartbeatDone = nil
+		return done
+	}
+	close(w.heartbeatStop)
+	done := w.heartbeatDone
+	w.heartbeatStop, w.heartbeatDone = nil, nil
+	return done
 }
 
 func (w *sseWriter) ensureStarted() {

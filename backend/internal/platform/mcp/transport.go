@@ -21,8 +21,8 @@ import (
 const (
 	maxEndpointBytes = 2048
 	maxResponseBytes = 1 << 20
-	operationTimeout = 10 * time.Second
-	dialTimeout      = 4 * time.Second
+	operationTimeout = 30 * time.Second
+	dialTimeout      = 8 * time.Second
 )
 
 var (

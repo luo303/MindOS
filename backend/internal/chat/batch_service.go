@@ -55,10 +55,13 @@ func (s *Service) DecideApprovalBatch(ctx context.Context, owner, batchID int64,
 			_ = emit.Retrieval(retrievalPayload(hits))
 		})
 		var result *agent.Result
-		result, runErr = runner.Resume(runCtx, state, s.batches.journal(meta, row), func(delta string) error {
-			partial.WriteString(delta)
-			return emit.Delta(delta)
-		})
+		runErr = startSSE(emit)
+		if runErr == nil {
+			result, runErr = runner.Resume(runCtx, state, s.batches.journal(meta, row), func(delta string) error {
+				partial.WriteString(delta)
+				return emit.Delta(delta)
+			})
+		}
 		if runErr == nil && result == nil {
 			done, pauseErr := s.batches.pause(context.WithoutCancel(ctx), meta, row, state)
 			if pauseErr == nil {

@@ -19,7 +19,7 @@ import (
 	platformmcp "github.com/luo303/mindos/backend/internal/platform/mcp"
 )
 
-const discoveryTimeout = 10 * time.Second
+const discoveryTimeout = 20 * time.Second
 
 var (
 	ErrDisabled           = errors.New("MCP is disabled for this deployment")

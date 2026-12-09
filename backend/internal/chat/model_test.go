@@ -57,3 +57,16 @@ func TestMessageCitationsJSONIsArray(t *testing.T) {
 		t.Fatalf("citations looks like base64: %s", body)
 	}
 }
+
+func TestApprovalDecisionsAcceptTwentyFourItems(t *testing.T) {
+	decisions := make([]BatchDecision, 24)
+	for i := range decisions {
+		decisions[i] = BatchDecision{ApprovalID: int64(i + 1), Decision: "approve"}
+	}
+	if _, err := decisionsByID(decisions); err != nil {
+		t.Fatalf("24 decisions rejected: %v", err)
+	}
+	if _, err := decisionsByID(append(decisions, BatchDecision{ApprovalID: 25, Decision: "approve"})); err == nil {
+		t.Fatal("25 decisions accepted")
+	}
+}

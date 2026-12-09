@@ -132,7 +132,7 @@ func (repo *batchRepository) executeMCP(ctx context.Context, meta agent.RunMeta,
 		invoke, closeCall, prepareErr := prepare(ctx)
 		if prepareErr == nil {
 			defer closeCall()
-			callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel()
 			existing, permit, err = repo.reserveMCP(callCtx, row, step)
 			if err != nil {

@@ -15,10 +15,13 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const maxToolPayload = 16 << 10
+const (
+	maxToolArguments = 16 << 10
+	maxToolPayload   = 32 << 10
+)
 
 func ValidateArguments(schema, raw json.RawMessage) (json.RawMessage, error) {
-	if len(raw) == 0 || len(raw) > maxToolPayload || !utf8.Valid(raw) {
+	if len(raw) == 0 || len(raw) > maxToolArguments || !utf8.Valid(raw) {
 		return nil, ErrInvalid
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -36,7 +39,7 @@ func ValidateArguments(schema, raw json.RawMessage) (json.RawMessage, error) {
 		return nil, ErrInvalid
 	}
 	canonical, err := json.Marshal(object)
-	if err != nil || len(canonical) > maxToolPayload {
+	if err != nil || len(canonical) > maxToolArguments {
 		return nil, ErrInvalid
 	}
 	return canonical, nil

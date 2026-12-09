@@ -23,7 +23,7 @@ func (h *Handler) DecideApprovalBatch(c *gin.Context) {
 		return
 	}
 	var body struct {
-		Decisions []BatchDecision `json:"decisions" binding:"required,min=1,max=12,dive"`
+		Decisions []BatchDecision `json:"decisions" binding:"required,min=1,max=24,dive"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
 	if err := c.ShouldBindJSON(&body); err != nil {

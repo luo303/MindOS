@@ -19,6 +19,13 @@ type Emitter interface {
 	Error(code, message string, retryable bool) error
 }
 
+func startSSE(emit Emitter) error {
+	if starter, ok := emit.(interface{ Start() error }); ok {
+		return starter.Start()
+	}
+	return nil
+}
+
 func emitRunError(emit Emitter, code, message, detail string, retryable bool) {
 	if detailed, ok := emit.(interface {
 		ErrorDetail(code, message, detail string, retryable bool) error

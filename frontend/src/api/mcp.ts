@@ -31,7 +31,7 @@ export function deleteMCPConnection(id: number) {
 }
 
 export function startMCPOAuth(id: number) {
-  return apiRequest<{ authorization_url: string }>(`${connectionsPath}/${id}/oauth/start`, { method: 'POST' })
+	return apiRequest<{ authorization_url: string }>(`${connectionsPath}/${id}/oauth/start`, { method: 'POST', timeoutMs: 30_000 })
 }
 
 export function revokeMCPOAuth(id: number) {
@@ -39,7 +39,7 @@ export function revokeMCPOAuth(id: number) {
 }
 
 export function refreshMCPConnection(id: number) {
-  return apiRequest<MCPConnection>(`${connectionsPath}/${id}/refresh`, { method: 'POST', timeoutMs: 20_000 })
+	return apiRequest<MCPConnection>(`${connectionsPath}/${id}/refresh`, { method: 'POST', timeoutMs: 30_000 })
 }
 
 export function setMCPPolicy(connectionId: number, tool: MCPTool, policy: MCPPolicy) {
