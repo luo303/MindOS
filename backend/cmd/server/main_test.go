@@ -58,8 +58,20 @@ func TestServerRequiresModelContextWindowSchema(t *testing.T) {
 	if err := runner.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := runner.Down(ctx); err != nil {
-		t.Fatal(err)
+	for {
+		status, err := runner.Version(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.Version == 37 {
+			break
+		}
+		if status.Version < 37 {
+			t.Fatalf("expected migration 0037 to be available, reached %d", status.Version)
+		}
+		if err := runner.Down(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	gormDB := testsupport.NewGorm(t, db)
 	if _, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), false); err == nil || !strings.Contains(err.Error(), "0038") {

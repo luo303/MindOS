@@ -46,6 +46,7 @@ go test -race -count=1 ./...
 ```
 
 - 真实 PostgreSQL 集成测试需要显式提供 `MINDOS_TEST_DSN` 和可创建测试库的账号；未配置时相关测试会跳过。测试使用独立临时库，不对应用库执行迁移。
+- 新建表和新增列须在同一条正向迁移中写入中文 `COMMENT ON TABLE` 或 `COMMENT ON COLUMN`。注释说明用途，关键字段注明取值、单位、空值含义或关联。调整已有字段含义时同步更新注释。迁移验收运行 `go test -race -count=1 -run TestSchemaCommentsIntegration ./internal/migrate` 检查完整的表和列覆盖。
 - Docker 与数据库由项目所有者启动。基础设施和升级步骤见 [项目 README](README.md)。`go run ./cmd/migrate up` 是部署操作，不为验证命令擅自执行；不得清库或删除数据卷。
 
 在 `frontend/` 执行：

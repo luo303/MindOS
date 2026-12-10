@@ -235,6 +235,8 @@ GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https
 | `go run ./cmd/migrate version` | 打印当前版本与 dirty 标记 |
 | `go run ./cmd/migrate force N` | 仅把版本号改写为 N 并清除 dirty，**不执行任何 SQL** |
 
+`0039` 为数据库表和列补齐中文注释。执行 `go run ./cmd/migrate up` 后，在数据库客户端刷新结构即可查看表与字段的说明。后续新表和新增字段的注释随各自迁移交付。
+
 `up` 与 `down` 都先写 `schema_migrations.dirty = true`（事务外），再在事务内执行 SQL，成功后清除标记。版本号记录在 `schema_migrations` 表，重复 `up` 不会重复建表；`force` 只用于人工确认后的恢复，不当日常命令用。
 
 ### 中断后处于 dirty 状态怎么处理

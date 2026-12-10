@@ -137,6 +137,52 @@ func TestDocumentSearchSyncBackfillsExistingChunksIntegration(t *testing.T) {
 	}
 }
 
+func TestSchemaCommentsIntegration(t *testing.T) {
+	runner := setupTestDB(t)
+	ctx := t.Context()
+	if err := runner.Up(ctx); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+
+	rows, err := runner.db.QueryContext(ctx, `
+		WITH app_tables AS (
+			SELECT c.oid, format('%I.%I', n.nspname, c.relname) AS table_name
+			FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.relkind IN ('r', 'p')
+			AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+			AND NOT EXISTS (
+				SELECT 1 FROM pg_depend d
+				WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e'
+			)
+		)
+		SELECT table_name AS object_name
+		FROM app_tables
+		WHERE COALESCE(obj_description(oid, 'pg_class'), '') !~ '[^[:space:]]'
+		UNION ALL
+		SELECT t.table_name || '.' || quote_ident(a.attname)
+		FROM app_tables t
+		JOIN pg_attribute a ON a.attrelid = t.oid
+		WHERE a.attnum > 0 AND NOT a.attisdropped
+		AND COALESCE(col_description(t.oid, a.attnum), '') !~ '[^[:space:]]'
+		ORDER BY object_name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		t.Errorf("missing database comment: %s", name)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUpDownUpIntegration(t *testing.T) {
 	runner := setupTestDB(t)
 	ctx := context.Background()
