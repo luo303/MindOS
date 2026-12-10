@@ -26,7 +26,7 @@ export type ChatMessage = {
 }
 
 export const conversationKeys = {
-  all: ['conversations'] as const,
+  list: (ownerId: number) => ['conversations', 'list', ownerId] as const,
   messages: (id: number) => ['conversations', id, 'messages'] as const,
   streamResults: (id: number) => ['conversations', id, 'stream-results'] as const,
 }

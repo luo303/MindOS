@@ -9,19 +9,29 @@ const CONVERSATION_STORAGE_KEY = 'mindos.chat.conversationId'
 
 function readStoredId(key: string): number | null {
   try {
-    const id = Number(localStorage.getItem(key))
-    return Number.isFinite(id) && id > 0 ? id : null
+    return parseStoredId(localStorage.getItem(key))
   } catch {
     return null
   }
+}
+
+function parseStoredId(value: string | null): number | null {
+  const id = Number(value)
+  return Number.isSafeInteger(id) && id > 0 ? id : null
 }
 
 export function readStoredModelId(): number | null {
   return readStoredId(MODEL_STORAGE_KEY)
 }
 
-export function readStoredConversationId(): number | null {
-  return readStoredId(CONVERSATION_STORAGE_KEY)
+export function readStoredConversationId(ownerId: number): number | null {
+  try {
+    const stored = localStorage.getItem(`${CONVERSATION_STORAGE_KEY}.${ownerId}`)
+    // 老版本只存一个 ID。会话页会用当前账号的会话列表校验它。
+    return parseStoredId(stored ?? localStorage.getItem(CONVERSATION_STORAGE_KEY))
+  } catch {
+    return null
+  }
 }
 
 export function rememberModelId(id: number) {
@@ -32,13 +42,10 @@ export function rememberModelId(id: number) {
   }
 }
 
-export function rememberConversationId(id: number | null) {
+export function rememberConversationId(ownerId: number, id: number | null) {
   try {
-    if (id === null) {
-      localStorage.removeItem(CONVERSATION_STORAGE_KEY)
-    } else {
-      localStorage.setItem(CONVERSATION_STORAGE_KEY, String(id))
-    }
+    // 空值表示该账号已清除选择，读取时无需再回退到旧键。
+    localStorage.setItem(`${CONVERSATION_STORAGE_KEY}.${ownerId}`, id === null ? '' : String(id))
   } catch {
     // 隐私模式存不了不影响当前会话。
   }

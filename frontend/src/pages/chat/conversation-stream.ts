@@ -13,7 +13,7 @@ import { clearApprovalDraft, clearLive, liveControllerOf, liveTurnOf, publishLiv
 
 type ConversationStream = {
   queryClient: QueryClient
-  ownerId: number | undefined
+  ownerId: number
   conversationId: number
 }
 
@@ -41,7 +41,7 @@ function startLiveTurn({ queryClient, ownerId, conversationId }: ConversationStr
   function finish() {
     if (liveControllerOf(conversationId) !== controller) return
     const currentOwner = queryClient.getQueryData<AuthUser | null>(authQueryKeys.me)?.id
-    if (ownerId !== undefined && currentOwner === ownerId) {
+    if (currentOwner === ownerId) {
       queryClient.setQueryData<Turn[]>(conversationKeys.streamResults(conversationId), (previous) =>
         withLiveTurn(previous ?? [], current).slice(-25),
       )
@@ -61,7 +61,7 @@ export async function streamConversationTurn(
   question: string,
   modelId: number | null,
 ): Promise<void> {
-  const { queryClient, conversationId } = context
+  const { queryClient, ownerId, conversationId } = context
   const id = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
   const { controller, patch, progressHandlers, finish } = startLiveTurn(context, {
     id, question, answer: '', phase: 'streaming', hits: [], citations: [],
@@ -85,7 +85,7 @@ export async function streamConversationTurn(
             awaitingApproval = true
             void queryClient.invalidateQueries({ queryKey: approvalKeys.conversation(conversationId) })
           }
-          void queryClient.invalidateQueries({ queryKey: conversationKeys.all, exact: true })
+          void queryClient.invalidateQueries({ queryKey: conversationKeys.list(ownerId) })
         },
       },
       controller.signal,
@@ -115,7 +115,7 @@ export async function streamApprovalTurn(
     onError: (message: string) => void
   },
 ): Promise<void> {
-  const { queryClient, conversationId } = context
+  const { queryClient, ownerId, conversationId } = context
   const previousPause = liveTurnOf(conversationId)
   const messageId = approval.user_message_id ?? undefined
   const partial = approval.partial_answer ?? ''
@@ -149,7 +149,7 @@ export async function streamApprovalTurn(
           phase: turn.phase === 'failed' ? 'failed' : 'settled',
         }))
         void queryClient.invalidateQueries({ queryKey: approvalKeys.conversation(conversationId) })
-        void queryClient.invalidateQueries({ queryKey: conversationKeys.all, exact: true })
+        void queryClient.invalidateQueries({ queryKey: conversationKeys.list(ownerId) })
       },
       onError: (code, message) => {
         progressHandlers.onError(code, message)

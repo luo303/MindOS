@@ -273,7 +273,7 @@ export function ChatWorkspace({
                   pending={generating}
                   disabled={
                     generating || awaitingApproval ||
-                    models.length === 0 ||
+                    models.length === 0 || conversationsQuery.isPending ||
                     (activeId !== null && messagesQuery.isPending)
                   }
                 />

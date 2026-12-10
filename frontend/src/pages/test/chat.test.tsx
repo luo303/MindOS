@@ -3,11 +3,12 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { authQueryKeys } from '@/api/auth'
 import { conversationKeys, type ChatMessage } from '@/api/conversations'
 import type { AskEvent } from '@/api/types'
 import { REFUSAL_TEXT, WITHDRAWN_TEXT } from '@/pages/chat/format'
 import { MarkdownAnswer } from '@/pages/chat/markdown-answer'
-import { chatModelFixture, envelope, jsonResponse } from '@/test/fixtures'
+import { authUserFixture, chatModelFixture, envelope, jsonResponse } from '@/test/fixtures'
 import { renderApp } from '@/test/render-app'
 
 afterEach(() => {
@@ -165,6 +166,24 @@ describe('Markdown 回答', () => {
 })
 
 describe('问答页', () => {
+  it.each(['/chat', '/chat?conversation=999&message=30'])('新账号打开 %s 时不请求旧账号的会话', async (path) => {
+    localStorage.setItem('mindos.chat.conversationId', '999')
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/chat-models')) return jsonResponse(envelope({ items: [] }))
+      if (url.endsWith('/conversations')) return jsonResponse(envelope({ items: null }))
+      return jsonResponse({ code: 'NOT_FOUND', message: '会话不存在' }, 404)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    renderApp(path, { user: { ...authUserFixture, id: 2 } })
+
+    expect(await screen.findByText('未配置对话模型')).toBeVisible()
+    const history = screen.getByRole('complementary', { name: '历史会话' })
+    expect(await within(history).findByText('还没有历史会话')).toBeVisible()
+    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(['/api/v1/chat-models', '/api/v1/conversations'])
+    expect(screen.getByRole('heading', { name: '今天想聊什么？' })).toBeVisible()
+  })
+
   it('连续发送消息时直接使用已启用的 MCP，无需读取目录或选择连接', async () => {
     const user = userEvent.setup()
     stubChatFetch(sseResponse([doneEvent(1)]), sseResponse([doneEvent(2)]))
@@ -202,8 +221,74 @@ describe('问答页', () => {
 
     expect(await screen.findByRole('heading', { name: '今天想聊什么？' })).toBeVisible()
     expect(conversation).not.toHaveAttribute('aria-current')
-    expect(localStorage.getItem('mindos.chat.conversationId')).toBeNull()
+    expect(localStorage.getItem(`mindos.chat.conversationId.${authUserFixture.id}`)).toBe('')
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  })
+
+  it('新账号等自己的空会话列表加载完成后创建首个会话', async () => {
+    const user = userEvent.setup()
+    localStorage.setItem('mindos.chat.conversationId', '999')
+    let finishLoading!: () => void
+    const loading = new Promise<void>((resolve) => {
+      finishLoading = resolve
+    })
+    stubChatFetchWithConversations([], sseResponse([
+      { type: 'delta', seq: 1, payload: { text: '新账号的回答' } },
+      doneEvent(1),
+    ]))
+    const respond = vi.mocked(fetch).getMockImplementation()
+    let created = false
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/conversations')) {
+        if (init?.method === 'POST') created = true
+        if (init?.method === 'GET') {
+          await loading
+          return jsonResponse(envelope({ items: created ? [conversationFixture] : [] }))
+        }
+      }
+      return respond?.(url, init)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp('/chat', { user: { ...authUserFixture, id: 2 } })
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/conversations', expect.objectContaining({ method: 'GET' })))
+    expect(screen.getByLabelText('输入问题')).toBeDisabled()
+    finishLoading()
+    await ask(user, '这是我的第一条消息')
+    expect(await screen.findByText('新账号的回答')).toBeVisible()
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('999'))).toBe(false)
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url)).toEqual([
+      '/api/v1/conversations', '/api/v1/conversations/1/messages',
+    ])
+  })
+
+  it('切换账号时恢复各自上次选择的会话', async () => {
+    const originalPreference = 'mindos.chat.conversationId.1'
+    const githubPreference = 'mindos.chat.conversationId.2'
+    const githubConversation = { ...conversationFixture, id: 2, title: 'GitHub 账号会话' }
+    localStorage.setItem(originalPreference, '1')
+    localStorage.setItem(githubPreference, '2')
+    let ownerId = 1
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith('/chat-models')) return jsonResponse(envelope({ items: [chatModelFixture()] }))
+      if (url.endsWith('/conversations')) {
+        return jsonResponse(envelope({ items: ownerId === 1 ? [conversationFixture] : [githubConversation] }))
+      }
+      return jsonResponse(envelope({ items: [] }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const { queryClient } = renderApp('/chat')
+    expect(await screen.findByRole('button', { name: conversationFixture.title })).toHaveAttribute('aria-current', 'true')
+
+    ownerId = 2
+    fetchMock.mockClear()
+    act(() => queryClient.setQueryData(authQueryKeys.me, { ...authUserFixture, id: ownerId }))
+
+    expect(await screen.findByRole('button', { name: githubConversation.title })).toHaveAttribute('aria-current', 'true')
+    expect(screen.queryByRole('button', { name: conversationFixture.title })).not.toBeInTheDocument()
+    expect(fetchMock.mock.calls.some(([url]) => /conversations\/1\/|conversation_id=1(&|$)/.test(url))).toBe(false)
+    expect(localStorage.getItem(originalPreference)).toBe('1')
+    expect(localStorage.getItem(githubPreference)).toBe('2')
   })
 
   it('右键删除时只删除弹框中确认的会话', async () => {

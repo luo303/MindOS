@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { useSearchParams } from 'react-router'
 
 import { approvalKeys, fetchConversationApprovals, type BatchDecision } from '@/api/approvals'
-import { authQueryKeys, type AuthUser } from '@/api/auth'
 import { chatModelKeys, fetchChatModels } from '@/api/chat-models'
 import {
   conversationKeys,
@@ -15,6 +14,7 @@ import {
 } from '@/api/conversations'
 import { describeError } from '@/api/errors'
 import { memoryKeys } from '@/api/memory'
+import { useMe } from '@/app/auth'
 
 import { ChatWorkspace, type ConversationMenu } from './chat/chat-workspace'
 import {
@@ -37,8 +37,12 @@ import {
 } from './chat/live'
 
 export function ChatPage() {
+  const { data: owner } = useMe()
+  return owner ? <AccountChatPage key={owner.id} ownerId={owner.id} /> : null
+}
+
+function AccountChatPage({ ownerId }: { ownerId: number }) {
   const queryClient = useQueryClient()
-  const ownerId = queryClient.getQueryData<AuthUser | null>(authQueryKeys.me)?.id
   const [searchParams] = useSearchParams()
   const modelsQuery = useQuery({
     queryKey: chatModelKeys.all,
@@ -53,10 +57,27 @@ export function ChatPage() {
     setSelectedId(fallbackModel.id)
   }
 
-  const [activeId, setActiveId] = useState<number | null>(() => {
+  const [selectedConversationId, setSelectedConversationId] = useState<number | null>(() => {
     const sourceId = Number(searchParams.get('conversation'))
-    return Number.isSafeInteger(sourceId) && sourceId > 0 ? sourceId : readStoredConversationId()
+    if (Number.isSafeInteger(sourceId) && sourceId > 0) return sourceId
+    return readStoredConversationId(ownerId)
   })
+  // 用户主动点“新对话”后进入空白草稿，不要被自动选择逻辑选回旧会话。
+  const [isDraft, setIsDraft] = useState(false)
+  const conversationsQuery = useQuery({
+    queryKey: conversationKeys.list(ownerId),
+    queryFn: ({ signal }) => fetchConversations(signal),
+    staleTime: 10_000,
+  })
+  const conversations = conversationsQuery.data ?? []
+  // 确认会话出现在当前账号的列表后，再加载它的消息、审批和记忆。
+  const activeConversation = isDraft ? null
+    : conversations.find((conv) => conv.id === selectedConversationId) ?? conversations[0] ?? null
+  const activeId = activeConversation?.id ?? null
+  if (conversationsQuery.isSuccess && selectedConversationId !== activeId) {
+    setSelectedConversationId(activeId)
+  }
+
   const [creating, setCreating] = useState(false)
   const liveTurn = useSyncExternalStore(
     subscribeLive,
@@ -72,8 +93,6 @@ export function ChatPage() {
   const [createError, setCreateError] = useState('')
   const creatingRef = useRef(false)
   const activeIdRef = useRef(activeId)
-  // 用户主动点“新对话”后进入空白草稿，不要被自动选择逻辑选回旧会话。
-  const [isDraft, setIsDraft] = useState(false)
   const deleteMutation = useMutation({
     mutationFn: (conversationId: number) => deleteConversation(conversationId),
     onSuccess: (_result, conversationId) => {
@@ -82,35 +101,19 @@ export function ChatPage() {
       void queryClient.invalidateQueries({ queryKey: memoryKeys.candidates })
       void queryClient.invalidateQueries({ queryKey: memoryKeys.preferences })
       // 先把它从列表缓存里移除，避免 activeId 置空后自动选回刚删掉的会话。
-      queryClient.setQueryData<Conversation[]>(conversationKeys.all, (old) =>
+      queryClient.setQueryData<Conversation[]>(conversationKeys.list(ownerId), (old) =>
         old?.filter((conv) => conv.id !== conversationId),
       )
-      setActiveId((current) => (current === conversationId ? null : current))
+      setSelectedConversationId((current) => (current === conversationId ? null : current))
       // 删除当前会话后允许自动选下一条；如果删的是别的，不影响当前。
       if (activeId === conversationId) {
         setIsDraft(false)
-        rememberConversationId(null)
       }
       setDeleteTarget(null)
       setContextMenu(null)
-      void queryClient.invalidateQueries({ queryKey: conversationKeys.all, exact: true })
+      void queryClient.invalidateQueries({ queryKey: conversationKeys.list(ownerId) })
     },
   })
-
-  const conversationsQuery = useQuery({
-    queryKey: conversationKeys.all,
-    queryFn: ({ signal }) => fetchConversations(signal),
-    enabled: models.length > 0,
-    staleTime: 10_000,
-  })
-  if (conversationsQuery.isSuccess && models.length > 0) {
-    const list = conversationsQuery.data
-    if (list.length === 0 && activeId !== null) {
-      setActiveId(null)
-    } else if (list.length > 0 && (activeId === null ? !isDraft : !list.some((conv) => conv.id === activeId))) {
-      setActiveId(list[0].id)
-    }
-  }
 
   // 点击任意位置/按 Esc 关闭右键菜单。
   useEffect(() => {
@@ -190,8 +193,10 @@ export function ChatPage() {
 
   useEffect(() => {
     activeIdRef.current = activeId
-    rememberConversationId(activeId)
-  }, [activeId])
+    if (conversationsQuery.isSuccess) {
+      rememberConversationId(ownerId, activeId)
+    }
+  }, [activeId, conversationsQuery.isSuccess, ownerId])
 
   // 审批也可能在任务页/另一个标签页被处理；当 approval 已不再 pending 时，
   // 清掉聊天页里停留的审批前 live turn，避免回来看到过期的“待审批”正文。
@@ -227,8 +232,7 @@ export function ChatPage() {
       return
     }
     setIsDraft(true)
-    rememberConversationId(null)
-    setActiveId(null)
+    setSelectedConversationId(null)
     setCreateError('')
     setSidebarOpen(false)
   }
@@ -245,12 +249,13 @@ export function ChatPage() {
       try {
         const conv = await createConversation()
         conversationId = conv.id
+        await queryClient.cancelQueries({ queryKey: conversationKeys.list(ownerId) })
+        queryClient.setQueryData<Conversation[]>(conversationKeys.list(ownerId), (old) =>
+          [conv, ...(old ?? []).filter((item) => item.id !== conv.id)],
+        )
         setIsDraft(false)
         setCreateError('')
-        setActiveId(conv.id)
-        queryClient.setQueryData<Conversation[]>(conversationKeys.all, (old) =>
-          old ? [conv, ...old] : [conv],
-        )
+        setSelectedConversationId(conv.id)
       } catch (error) {
         setCreateError(describeError(error))
         setCreating(false)
@@ -266,7 +271,7 @@ export function ChatPage() {
 
   const submit = (raw: string) => {
     const question = raw.trim()
-    if (question === '' || generating || pendingApproval || liveTurnOf(activeId)?.done?.awaiting_approval) {
+    if (question === '' || generating || conversationsQuery.isPending || pendingApproval || liveTurnOf(activeId)?.done?.awaiting_approval) {
       return
     }
     void run(question)
@@ -280,18 +285,17 @@ export function ChatPage() {
 
   function selectConversation(id: number) {
     setIsDraft(false)
-    setActiveId(id)
+    setSelectedConversationId(id)
     setSidebarOpen(false)
   }
 
   const noModel = modelsQuery.isSuccess && models.length === 0
-  const conversations = conversationsQuery.data ?? []
-  const activeConversation = conversations.find((conv) => conv.id === activeId) ?? null
   const showEmpty =
     turns.length === 0 &&
     !generating &&
     !createError &&
     !pendingApproval &&
+    modelsQuery.isSuccess &&
     (activeId === null || (messagesQuery.isSuccess && !messagesQuery.isError))
 
   return (
