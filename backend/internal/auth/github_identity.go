@@ -16,7 +16,7 @@ const githubOnlyPasswordHash = "!github-only"
 
 var (
 	errGitHubUnlinked         = errors.New("GitHub identity is not linked")
-	errGitHubIdentityConflict = errors.New("GitHub identity or account already linked")
+	errGitHubIdentityConflict = errors.New("GitHub identity already exists")
 )
 
 type githubIdentity struct {
@@ -25,45 +25,6 @@ type githubIdentity struct {
 }
 
 func (githubIdentity) TableName() string { return "github_identities" }
-
-func (s *Service) githubLinked(ctx context.Context, userID int64) (bool, error) {
-	if userID <= 0 {
-		return false, ErrSessionInvalid
-	}
-	var count int64
-	err := s.repo.githubDB(ctx).Model(&githubIdentity{}).Where("user_id = ?", userID).Count(&count).Error
-	if err != nil {
-		return false, fmt.Errorf("auth: count GitHub identities: %w", err)
-	}
-	return count != 0, nil
-}
-
-// githubLink receives a verified GitHub ID and the MindOS session reauthenticated
-// by the callback. The session must still be active when the link is written.
-func (s *Service) githubLink(ctx context.Context, p Principal, githubUserID int64) error {
-	if githubUserID <= 0 {
-		return ErrInvalidCredentials
-	}
-	return s.repo.githubDB(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := ValidateAuthorizationSessionTx(ctx, tx, p.UserID, p.SessionID); err != nil {
-			return err
-		}
-		err := insertGitHubIdentity(tx, p.UserID, githubUserID)
-		if !errors.Is(err, errGitHubIdentityConflict) {
-			return err
-		}
-		var count int64
-		err = tx.Model(&githubIdentity{}).Where("user_id = ? AND github_user_id = ?", p.UserID, githubUserID).
-			Count(&count).Error
-		if err != nil {
-			return fmt.Errorf("auth: recheck GitHub identity: %w", err)
-		}
-		if count == 0 {
-			return errGitHubIdentityConflict
-		}
-		return nil
-	})
-}
 
 func (s *Service) githubSignIn(ctx context.Context, githubUserID int64, userAgent, clientIP string) (*SessionResult, error) {
 	if githubUserID <= 0 {
@@ -79,7 +40,7 @@ func (s *Service) githubSignIn(ctx context.Context, githubUserID int64, userAgen
 		if err != nil {
 			return fmt.Errorf("auth: find GitHub identity: %w", err)
 		}
-		user, err := lockAuthorizationUser(tx, identity.UserID)
+		user, err := lockAuthorizationUser(tx.Where("password_hash = ?", githubOnlyPasswordHash), identity.UserID)
 		if err != nil {
 			return err
 		}
@@ -120,15 +81,8 @@ func (s *Service) githubRegister(ctx context.Context, githubUserID int64, primar
 	if err == nil {
 		return result, nil
 	}
-	if errors.Is(err, errDuplicate) || errors.Is(err, errGitHubIdentityConflict) {
-		// A simultaneous callback may have created the same identity. Retry
-		// using the GitHub ID alone, including when the email also conflicted.
-		if session, signInErr := s.githubSignIn(ctx, githubUserID, userAgent, clientIP); !errors.Is(signInErr, errGitHubUnlinked) {
-			return session, signInErr
-		}
-		if errors.Is(err, errDuplicate) {
-			return nil, ErrEmailTaken
-		}
+	if errors.Is(err, errGitHubIdentityConflict) {
+		return s.githubSignIn(ctx, githubUserID, userAgent, clientIP)
 	}
 	return nil, err
 }

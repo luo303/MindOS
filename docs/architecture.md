@@ -30,7 +30,8 @@ MindOS 是模块化单体：Go 服务处理 HTTP、SSE 和后台消费，React S
 ## 账号隔离与接口
 
 - 一个账号就是一个隔离域。浏览器使用 HttpOnly Cookie 对应数据库会话，撤销会话无需维护 JWT 黑名单。路由从登录态取得账号 ID，显式传到服务和持久层；用户查询不能根据 ID 零值省掉 owner 条件。跨账号资源按不存在处理。
-- `platform/oauth` 共用授权码、PKCE、短期一次性状态及令牌交换。`auth` 从固定的 GitHub API 获取数字用户 ID，加载已绑定账号或按注册策略创建账号，再签发现有 MindOS 会话。`mcp` 按账号和连接加密保存外部授权，读取有效凭据后走原 MCP 传输。两者使用各自的回调和状态绑定。[OAuth 设计](../specs/archive/oauth/design.md)
+- `auth` 从固定的 GitHub API 获取数字用户 ID，加载或按注册策略创建 GitHub 专属账号，再签发 MindOS 会话。密码账号与 GitHub 专属账号分别拥有工作区，可以使用相同邮箱。两种登录都由 `users.id` 确定业务数据归属。
+- `platform/oauth` 提供授权码、PKCE、短期一次性状态及令牌交换。`mcp` 按账号和连接加密保存外部授权，读取有效凭据后走原 MCP 传输。GitHub 登录和 MCP 授权各自使用专用回调和状态绑定。
 - 用户可配对话模型；API Key 加密存储，不在响应或日志中输出。可选 `query_knowledge` 经独立只读角色和 PostgreSQL RLS 查文档元数据，不读正文或执行写操作；普通业务查询仍使用应用层隔离。
 - JSON API 使用 `httpx` 信封；SSE 使用 `type`、`seq`、`payload`。`request_id` 和安全的错误分类用于服务端排查，界面显示可处理的错误说明，不展示底层技术字段。
 
@@ -54,7 +55,7 @@ MindOS 是模块化单体：Go 服务处理 HTTP、SSE 和后台消费，React S
 
 | 领域 | 主要表 | 用途 |
 | --- | --- | --- |
-| 账号 | `users`、`sessions` | 账号和可撤销登录态 |
+| 账号 | `users`、`sessions`、`github_identities` | 账号、可撤销登录态与 GitHub 专属身份 |
 | 知识 | `documents`、`document_chunks` | 元数据、正文关系、分块与位置、向量 |
 | 对话 | `conversations`、`messages`、`conversation_summaries` | 会话、历史原文和滚动摘要 |
 | 模型与运行 | `chat_models`、`qa_runs`、`tool_audits` | 模型配置、问答结果与用量、工具审计 |

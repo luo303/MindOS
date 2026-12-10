@@ -11,9 +11,8 @@ import { useAuthorization } from '@/lib/use-authorization'
 import { AuthShell } from '@/pages/auth-shell'
 
 const githubCallbackMessages = new Map([
-  ['failed', 'GitHub 登录失败，请重试或使用密码登录。'],
-  ['email_taken', '此邮箱已关联 MindOS 账号。请先登录已有账号，再到设置绑定 GitHub。'],
-  ['registration_closed', '当前未开放注册。已有账号可登录后在设置中绑定 GitHub。'],
+  ['failed', 'GitHub 登录失败，请重试。'],
+  ['registration_closed', '当前未开放注册，无法创建新的 GitHub 账号。'],
 ])
 
 /**

@@ -41,7 +41,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*SessionResult, err
 		return nil, ErrInvalidCredentials
 	}
 
-	user, err := s.repo.GetUserByEmail(ctx, email)
+	user, err := s.repo.GetPasswordUserByEmail(ctx, email)
 	if errors.Is(err, ErrUserNotFound) {
 		// 不存在的邮箱也跑一次 bcrypt，让两条路径的耗时接近。
 		compareDummy(in.Password)

@@ -196,9 +196,11 @@ go run ./cmd/memory-index-reconcile            # 再次核对；可加 --owner-i
 
 ## 使用 GitHub 登录
 
-1. 完成 `0036`、`0037` 数据库迁移。在 GitHub 的 **Settings → Developer settings → OAuth Apps** 创建应用，Authorization callback URL 填写 `https://你的 MindOS 域名/api/v1/auth/github/callback`。
+1. 完成数据库迁移 `0040`。在 GitHub 的 **Settings → Developer settings → OAuth Apps** 创建应用，Authorization callback URL 填写 `https://你的 MindOS 域名/api/v1/auth/github/callback`。
 2. 在 `backend/.env` 中配置 `OAUTH_PUBLIC_ORIGIN`（浏览器访问 MindOS 的同源地址）、`AUTH_GITHUB_CLIENT_ID` 和 `AUTH_GITHUB_CLIENT_SECRET`。生产走 HTTPS，开发可使用 `http://localhost:5173`。反向代理需同源转发 `/api`，回调访问日志应省略查询串。
-3. 登录页选择 **使用 GitHub 登录**。已有 MindOS 账号可先用原方式登录，再到设置绑定 GitHub。开启 `AUTH_REGISTRATION=open` 时，首次 GitHub 登录可使用已验证的主邮箱注册。同邮箱的现有账号通过显式绑定关联。
+3. 登录页选择 **使用 GitHub 登录**。开启 `AUTH_REGISTRATION=open` 时，首次登录会用 GitHub 的已验证主邮箱创建专属账号。之后按 GitHub 的数字用户 ID 进入这个工作区。使用同一邮箱的密码账号有自己的工作区。
+
+升级到 `0040` 时，旧 GitHub 绑定和受影响密码账号的登录会话会被删除。重新用密码登录即可访问原来的数据。原先通过 GitHub 注册的专属账号继续使用原有工作区。若需要恢复旧绑定，请在升级前保留备份。存在同邮箱的独立账号时，旧版本的全局唯一索引无法恢复，回滚会保留账号并报错。
 
 从 `OAUTH_PUBLIC_ORIGIN` 对应的地址发起登录。配置为 `http://localhost:5173` 时，浏览器也从该地址打开 MindOS，GitHub 回调地址填写 `http://localhost:5173/api/v1/auth/github/callback`。回调失败可在后端按响应头 `X-Request-ID` 查找 `github oauth callback failed` 日志中的 `stage`。
 
@@ -226,7 +228,7 @@ GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https
 
 ## 数据库迁移
 
-迁移文件在 `backend/migrations/`，命名对齐 golang-migrate（`0001_xxx.up.sql` / `0001_xxx.down.sql`），由 `cmd/migrate` 执行。**`server` 启动时不会自动迁移**：部署与数据结构变更分开，误重启不会动到库。当前版本需要 `0038`：升级前先按下文处理旧审批并停用旧实例，再运行迁移后启动新版本。迁移保留历史审批和旧快照，不向已退役格式写入。
+迁移文件在 `backend/migrations/`，命名对齐 golang-migrate（`0001_xxx.up.sql` / `0001_xxx.down.sql`），由 `cmd/migrate` 执行。**`server` 启动时不会自动迁移**。当前版本需要 `0040`。升级前先按下文处理旧审批并停用旧实例，执行迁移后再启动新版本。
 
 | 命令（工作目录 `backend/`） | 作用 |
 |---|---|

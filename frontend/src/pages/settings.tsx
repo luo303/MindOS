@@ -19,7 +19,6 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useToast } from '@/lib/toast'
 import { ChatModelsCard } from '@/pages/settings/chat-models'
-import { GitHubSettingsCard } from '@/pages/settings/github-settings'
 import { MCPConnectionsCard } from '@/pages/settings/mcp-connections'
 
 type Tone = 'ok' | 'warn' | 'danger' | 'muted'
@@ -74,7 +73,6 @@ export function SettingsPage() {
         }
       />
 
-      <GitHubSettingsCard />
       <ChatModelsCard />
       <MCPConnectionsCard />
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">

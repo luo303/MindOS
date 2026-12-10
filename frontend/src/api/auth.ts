@@ -24,7 +24,6 @@ export type SessionInfo = {
 export const authQueryKeys = {
   me: ['auth', 'me'] as const,
   github: ['auth', 'github'] as const,
-  githubLink: ['auth', 'github-link'] as const,
 }
 
 export function fetchMe(signal?: AbortSignal): Promise<AuthUser> {
@@ -46,14 +45,6 @@ export function fetchGitHubStatus(signal?: AbortSignal) {
 
 export function startGitHubLogin() {
   return apiRequest<{ authorization_url: string }>('/auth/github/start', { method: 'POST' })
-}
-
-export function fetchGitHubLink(signal?: AbortSignal) {
-  return apiRequest<{ linked: boolean }>('/auth/github/link', { signal })
-}
-
-export function startGitHubLink() {
-  return apiRequest<{ authorization_url: string }>('/auth/github/link', { method: 'POST' })
 }
 
 export type RegisterInput = LoginInput & {

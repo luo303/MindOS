@@ -53,7 +53,7 @@ func TestGitHubFixedAuthorizationAndBrowserState(t *testing.T) {
 	h := NewHandler(NewService(nil, 0, true, zap.New(core)), true).WithGitHub(provider.client, &oauth.Store{}, githubFixtureConfig())
 	h.github.store = &githubMemoryStore{state: make(map[string]githubMemoryState)}
 	router := githubFixtureRouter(h)
-	start, cookies := startGitHubFixture(t, router, "/auth/github/start", nil)
+	start, cookies := startGitHubFixture(t, router)
 	provider.setAuthorization(t, start, "user:email")
 	browser := findGitHubTestCookie(t, cookies, githubBrowserCookie)
 	if !browser.Secure || !browser.HttpOnly || browser.SameSite != http.SameSiteLaxMode ||
@@ -70,7 +70,7 @@ func TestGitHubFixedAuthorizationAndBrowserState(t *testing.T) {
 	}{
 		{state, "/login?github=failed", "browser_cookie", nil, 0},
 		{state, "/login?github=failed", "state", &http.Cookie{Name: browser.Name, Value: "other-browser"}, 0},
-		{"github_link." + key, "/settings?github=failed", "link_session", browser, 0},
+		{"github_link." + key, "/login?github=failed", "callback_parameters", browser, 0},
 		{state, "/login?github=failed", "github_user", browser, 1},
 		{state, "/login?github=failed", "state", browser, 1},
 	} {
@@ -97,6 +97,22 @@ func TestGitHubFixedAuthorizationAndBrowserState(t *testing.T) {
 	}
 	if provider.emailRequests != 0 || provider.profileRequests != 1 {
 		t.Fatalf("invalid numeric identity reached provisioning")
+	}
+
+	start, cookies = startGitHubFixture(t, router)
+	browser = findGitHubTestCookie(t, cookies, githubBrowserCookie)
+	denied := url.Values{"state": {start.Get("state")}, "error": {"access_denied"}}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/github/callback?"+denied.Encode(), nil)
+	req.AddCookie(browser)
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/login?github=failed" || provider.exchanges != 1 {
+		t.Fatalf("denied callback status = %d, location = %q, exchanges = %d", res.Code, res.Header().Get("Location"), provider.exchanges)
+	}
+	for _, cookie := range res.Result().Cookies() {
+		if cookie.Name == CookieName {
+			t.Fatal("denied callback created a session")
+		}
 	}
 }
 
@@ -275,8 +291,6 @@ func githubFixtureRouter(h *Handler) *gin.Engine {
 	r.Use(middleware.RequestID())
 	r.GET("/auth/github", h.GitHubStatus)
 	r.POST("/auth/github/start", h.GitHubStart)
-	r.GET("/auth/github/link", NewSessionMiddleware(h.svc), h.GitHubLinkStatus)
-	r.POST("/auth/github/link", NewSessionMiddleware(h.svc), h.GitHubLink)
 	r.GET("/api/v1/auth/github/callback", h.GitHubCallback)
 	return r
 }
@@ -292,12 +306,9 @@ func (f *githubFixture) setAuthorization(t *testing.T, params url.Values, scope 
 	f.challenge = params.Get("code_challenge")
 }
 
-func startGitHubFixture(t *testing.T, router http.Handler, path string, session *http.Cookie) (url.Values, []*http.Cookie) {
+func startGitHubFixture(t *testing.T, router http.Handler) (url.Values, []*http.Cookie) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodPost, path, nil)
-	if session != nil {
-		req.AddCookie(session)
-	}
+	req := httptest.NewRequest(http.MethodPost, "/auth/github/start", nil)
 	res := httptest.NewRecorder()
 	router.ServeHTTP(res, req)
 	var payload struct {

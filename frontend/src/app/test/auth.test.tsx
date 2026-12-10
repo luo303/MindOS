@@ -42,8 +42,7 @@ describe('登录、注册与路由守卫', () => {
 
   it.each([
     ['failed', 'GitHub 登录失败'],
-    ['email_taken', '请先登录已有账号，再到设置绑定 GitHub'],
-    ['registration_closed', '当前未开放注册'],
+    ['registration_closed', '当前未开放注册，无法创建新的 GitHub 账号。'],
   ])('GitHub 登录回调显示错误（%s）后仍可登录', async (code, message) => {
     fetchMock.mockImplementation(() => jsonOk(envelope({ enabled: true })))
 

@@ -137,6 +137,72 @@ func TestDocumentSearchSyncBackfillsExistingChunksIntegration(t *testing.T) {
 	}
 }
 
+func TestGitHubAccountSeparationIntegration(t *testing.T) {
+	runner := setupTestDB(t)
+	ctx := t.Context()
+	applyFixtureMigrationsThrough(t, ctx, runner, 39)
+	_, err := runner.db.ExecContext(ctx, `
+		INSERT INTO users (email, password_hash) VALUES
+			('local@example.test', 'fixture-hash'),
+			('github@example.test', '!github-only'),
+			('unbound@example.test', 'fixture-hash');
+		INSERT INTO github_identities (github_user_id, user_id)
+			SELECT 42, id FROM users WHERE email = 'local@example.test'
+			UNION ALL SELECT 43, id FROM users WHERE email = 'github@example.test';
+		INSERT INTO sessions (user_id, token_hash, expires_at)
+			SELECT id, decode(lpad(id::text, 64, '0'), 'hex'), now() + interval '1 day' FROM users;
+		INSERT INTO conversations (owner_id, title)
+			SELECT id, 'Original workspace' FROM users WHERE email = 'local@example.test';
+		INSERT INTO oauth_flows (state_hash, purpose, binding_hash, payload, expires_at)
+			SELECT decode(lpad(n::text, 64, '0'), 'hex'), purpose, decode(repeat('00', 32), 'hex'),
+				decode('00', 'hex'), now() + interval '1 day'
+			FROM (VALUES (1, 'github_link'), (2, 'github_login'), (3, 'mcp_authorize')) AS flows(n, purpose)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		query string
+		want  int
+	}{
+		{"SELECT count(*) FROM users", 3},
+		{"SELECT count(*) FROM github_identities WHERE github_user_id = 42", 0},
+		{"SELECT count(*) FROM github_identities i JOIN users u ON u.id = i.user_id WHERE github_user_id = 43 AND u.email = 'github@example.test'", 1},
+		{"SELECT count(*) FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'local@example.test'", 0},
+		{"SELECT count(*) FROM sessions", 2},
+		{"SELECT count(*) FROM conversations c JOIN users u ON u.id = c.owner_id WHERE u.email = 'local@example.test' AND c.title = 'Original workspace'", 1},
+		{"SELECT count(*) FROM oauth_flows WHERE purpose = 'github_link'", 0},
+		{"SELECT count(*) FROM oauth_flows", 2},
+	} {
+		var count int
+		if err := runner.db.QueryRowContext(ctx, check.query).Scan(&count); err != nil || count != check.want {
+			t.Fatalf("%s: count=%d, want %d, err=%v", check.query, count, check.want, err)
+		}
+	}
+
+	if err := runner.Down(ctx); err != nil {
+		t.Fatalf("rollback with unique emails: %v", err)
+	}
+	if _, err := runner.db.ExecContext(ctx, `INSERT INTO users (email, password_hash) VALUES ('local@example.test', '!github-only')`); err == nil {
+		t.Fatal("rollback did not restore the global email uniqueness constraint")
+	}
+	if err := runner.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.db.ExecContext(ctx, `INSERT INTO users (email, password_hash) VALUES ('local@example.test', '!github-only')`); err != nil {
+		t.Fatalf("same email across login types: %v", err)
+	}
+	if err := runner.Down(ctx); err == nil || !strings.Contains(err.Error(), "duplicate account emails") {
+		t.Fatalf("rollback with duplicate emails: %v", err)
+	}
+	var count int
+	if err := runner.db.QueryRowContext(ctx, `SELECT count(*) FROM users WHERE email = 'local@example.test'`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("rollback changed account data: count=%d err=%v", count, err)
+	}
+}
+
 func TestSchemaCommentsIntegration(t *testing.T) {
 	runner := setupTestDB(t)
 	ctx := t.Context()

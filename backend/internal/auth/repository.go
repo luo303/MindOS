@@ -40,12 +40,13 @@ func (r *Repository) CreateUser(ctx context.Context, u *User) error {
 	return nil
 }
 
-// GetUserByEmail 按小写邮箱读取账号。
-func (r *Repository) GetUserByEmail(ctx context.Context, email string) (*User, error) {
+// GetPasswordUserByEmail 按小写邮箱读取密码账号。
+func (r *Repository) GetPasswordUserByEmail(ctx context.Context, email string) (*User, error) {
 	var u User
-	err := r.db.WithContext(ctx).Select(userColumns).Where("email = ?", email).Take(&u).Error
+	err := r.db.WithContext(ctx).Select(userColumns).
+		Where("email = ? AND password_hash <> ?", email, githubOnlyPasswordHash).Take(&u).Error
 	if err != nil {
-		return nil, translateUserError("get user by email", err)
+		return nil, translateUserError("get password account by email", err)
 	}
 	return &u, nil
 }

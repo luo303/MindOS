@@ -6,32 +6,25 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/luo303/mindos/backend/internal/platform/oauth"
 )
 
-func TestGitHubProvisioningAndExplicitLinkIntegration(t *testing.T) {
+func TestGitHubIndependentLoginIntegration(t *testing.T) {
 	svc, db := setupAuthService(t, true)
 	ctx := t.Context()
 	local, err := svc.Register(ctx, RegisterInput{Email: "person@example.com", Password: "local-fixture-password"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := svc.Login(ctx, LoginInput{Email: local.User.Email, Password: "local-fixture-password"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	localCookie := &http.Cookie{Name: CookieName, Value: local.Token}
-	otherSession := &http.Cookie{Name: CookieName, Value: second.Token}
 	provider := newGitHubFixture(t)
 	router := githubFixtureRouter(NewHandler(svc, true).WithGitHub(provider.client,
 		oauth.NewStore(db, newGitHubStoreCipher(t)), githubFixtureConfig()))
 	login := func() *httptest.ResponseRecorder {
 		t.Helper()
-		params, cookies := startGitHubFixture(t, router, "/auth/github/start", nil)
+		params, cookies := startGitHubFixture(t, router)
 		scope := ""
 		if svc.registrationOpen {
 			scope = "user:email"
@@ -50,72 +43,45 @@ func TestGitHubProvisioningAndExplicitLinkIntegration(t *testing.T) {
 			}
 		}
 	}
-	assertFailure(login(), "/login?github=email_taken")
-	if linked, err := svc.githubLinked(ctx, local.User.ID); err != nil || linked {
-		t.Fatalf("email collision left an identity: linked = %t, err = %v", linked, err)
+	requireSession := func(res *httptest.ResponseRecorder) Principal {
+		t.Helper()
+		if res.Code != http.StatusSeeOther || res.Header().Get("Location") != "/" {
+			t.Fatalf("GitHub callback status = %d, location = %q", res.Code, res.Header().Get("Location"))
+		}
+		session := findGitHubTestCookie(t, res.Result().Cookies(), CookieName)
+		principal, err := svc.Authenticate(ctx, session.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return principal
 	}
+
 	svc.registrationOpen = false
 	assertFailure(login(), "/login?github=registration_closed")
-	if provider.emailRequests != 1 {
+	if provider.emailRequests != 0 {
 		t.Fatal("closed registration queried the email API")
 	}
 
-	link, _ := startGitHubFixture(t, router, "/auth/github/link", localCookie)
-	provider.setAuthorization(t, link, "")
-	assertFailure(finishGitHubFixture(router, link.Get("state"), otherSession), "/settings?github=failed")
-	assertFailure(finishGitHubFixture(router, link.Get("state"), localCookie), "/settings?github=linked")
-	assertFailure(finishGitHubFixture(router, link.Get("state"), localCookie), "/settings?github=failed")
-	req := httptest.NewRequest(http.MethodGet, "/auth/github/link", nil)
-	req.AddCookie(localCookie)
-	linkStatus := httptest.NewRecorder()
-	router.ServeHTTP(linkStatus, req)
-	if linkStatus.Code != http.StatusOK || !strings.Contains(linkStatus.Body.String(), `"linked":true`) {
-		t.Fatalf("linked account status = %d, body = %s", linkStatus.Code, linkStatus.Body.String())
+	svc.registrationOpen = true
+	verifiedEmails := provider.emails
+	provider.emails = `[{"email":"person@example.com","primary":true,"verified":false}]`
+	assertFailure(login(), "/login?github=failed")
+	provider.emails = verifiedEmails
+	github := requireSession(login())
+	if github.UserID == local.User.ID || github.Email != local.User.Email {
+		t.Fatalf("provider session has the wrong account or email: %+v", github)
 	}
-	provider.profile = `{"id":42,"login":"renamed-at-github","email":"different@example.com"}`
-	res := login()
-	if res.Header().Get("Location") != "/" || provider.emailRequests != 1 {
-		t.Fatal("linked login did not use the numeric ID without requesting email")
-	}
-	session := findGitHubTestCookie(t, res.Result().Cookies(), CookieName)
-	p, err := svc.Authenticate(ctx, session.Value)
-	if err != nil || p.UserID != local.User.ID {
-		t.Fatalf("linked login user = %d, err = %v", p.UserID, err)
+	if err := svc.ChangePassword(ctx, github.UserID, github.SessionID, "", "some-new-password"); !errors.Is(err, ErrPasswordMismatch) {
+		t.Fatalf("GitHub-only password change: %v", err)
 	}
 
-	svc.registrationOpen = true
-	provider.profile = `{"id":43,"email":"different@example.com"}`
-	provider.emails = `[{"email":"different@example.com","verified":true},{"email":"primary@example.com","primary":true,"verified":false}]`
-	assertFailure(login(), "/login?github=failed")
-	provider.emails = `[{"email":"New@example.com","primary":true,"verified":true}]`
-	res = login()
-	if res.Header().Get("Location") != "/" {
-		t.Fatalf("first GitHub signup redirected to %q", res.Header().Get("Location"))
+	svc.registrationOpen = false
+	emailRequests := provider.emailRequests
+	provider.profile = `{"id":42,"login":"renamed-at-github","email":"different@example.com"}`
+	if again := requireSession(login()); again.UserID != github.UserID || provider.emailRequests != emailRequests {
+		t.Fatalf("subsequent login did not use the stable GitHub ID: %+v", again)
 	}
-	session = findGitHubTestCookie(t, res.Result().Cookies(), CookieName)
-	p, err = svc.Authenticate(ctx, session.Value)
-	if err != nil || p.UserID == local.User.ID || p.Email != "new@example.com" {
-		t.Fatalf("provisioned session = %+v, err = %v", p, err)
-	}
-	user, err := svc.repo.GetUserByID(ctx, p.UserID)
-	if err != nil || user.PasswordHash != githubOnlyPasswordHash {
-		t.Fatal("provisioned user lacks the disabled password sentinel")
-	}
-	if _, err := svc.Login(ctx, LoginInput{Email: p.Email, Password: githubOnlyPasswordHash}); !errors.Is(err, ErrInvalidCredentials) {
-		t.Fatalf("GitHub-only password login = %v", err)
-	}
-	if err := svc.ChangePassword(ctx, p.UserID, p.SessionID, "", "some-new-password"); !errors.Is(err, ErrPasswordMismatch) {
-		t.Fatalf("GitHub-only password change bypassed current password: %v", err)
-	}
-	if err := svc.githubLink(ctx, p, 42); !errors.Is(err, errGitHubIdentityConflict) {
-		t.Fatalf("another account bound an existing GitHub identity: %v", err)
-	}
-	if err := svc.Logout(ctx, p.SessionID); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.githubLink(ctx, p, 43); !errors.Is(err, ErrSessionInvalid) {
-		t.Fatalf("a revoked session could bind a GitHub identity: %v", err)
-	}
+
 	for _, check := range []struct {
 		updates map[string]any
 		want    error
@@ -123,12 +89,66 @@ func TestGitHubProvisioningAndExplicitLinkIntegration(t *testing.T) {
 		{map[string]any{"locked_until": time.Now().Add(time.Hour)}, ErrAccountLocked},
 		{map[string]any{"status": StatusDisabled, "locked_until": nil}, ErrAccountDisabled},
 	} {
-		if err := db.Model(&User{}).Where("id = ?", p.UserID).Updates(check.updates).Error; err != nil {
+		if err := db.Model(&User{}).Where("id = ?", github.UserID).Updates(check.updates).Error; err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.githubSignIn(ctx, 43, "", ""); !errors.Is(err, check.want) {
+		if _, err := svc.githubSignIn(ctx, 42, "", ""); !errors.Is(err, check.want) {
 			t.Fatalf("GitHub login error = %v, want %v", err, check.want)
 		}
+	}
+}
+
+func TestGitHubAndPasswordAccountsShareEmailIntegration(t *testing.T) {
+	svc, db := setupAuthService(t, true)
+	ctx := t.Context()
+	for _, fixture := range []struct {
+		email       string
+		githubID    int64
+		githubFirst bool
+	}{
+		{"password-first@example.test", 101, false},
+		{"github-first@example.test", 102, true},
+	} {
+		const password = "local-fixture-password"
+		var local, github *SessionResult
+		registerLocal := func() {
+			var err error
+			local, err = svc.Register(ctx, RegisterInput{Email: fixture.email, Password: password})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !fixture.githubFirst {
+			registerLocal()
+		}
+		github, err := svc.githubRegister(ctx, fixture.githubID, fixture.email, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fixture.githubFirst {
+			if _, err := svc.Login(ctx, LoginInput{Email: fixture.email, Password: githubOnlyPasswordHash}); !errors.Is(err, ErrInvalidCredentials) {
+				t.Fatalf("GitHub-only password login: %v", err)
+			}
+			registerLocal()
+		}
+		if local.User.ID == github.User.ID {
+			t.Fatal("same email shared an account")
+		}
+		again, err := svc.Login(ctx, LoginInput{Email: fixture.email, Password: password})
+		if err != nil || again.User.ID != local.User.ID {
+			t.Fatalf("password login did not select the local account: %v", err)
+		}
+		principal, err := svc.Authenticate(ctx, github.Token)
+		if err != nil || principal.UserID != github.User.ID {
+			t.Fatalf("GitHub session owner=%d, err=%v", principal.UserID, err)
+		}
+		if _, err := svc.Register(ctx, RegisterInput{Email: fixture.email, Password: password}); !errors.Is(err, ErrEmailTaken) {
+			t.Fatalf("duplicate password signup: %v", err)
+		}
+	}
+	var count int64
+	if err := db.Model(&User{}).Count(&count).Error; err != nil || count != 4 {
+		t.Fatalf("users=%d, err=%v", count, err)
 	}
 }
 

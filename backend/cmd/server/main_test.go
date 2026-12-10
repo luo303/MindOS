@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,37 +52,34 @@ func TestAgentSchemaRejectsMissingRetirementGuard(t *testing.T) {
 	}
 }
 
-func TestServerRequiresModelContextWindowSchema(t *testing.T) {
+func TestServerRequiresAuthAndModelMigrations(t *testing.T) {
 	ctx := t.Context()
 	db := testsupport.NewDatabase(t, "oauth_startup")
 	runner := migrate.New(db, migrations.FS)
 	if err := runner.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for {
-		status, err := runner.Version(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status.Version == 37 {
-			break
-		}
-		if status.Version < 37 {
-			t.Fatalf("expected migration 0037 to be available, reached %d", status.Version)
-		}
-		if err := runner.Down(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
 	gormDB := testsupport.NewGorm(t, db)
-	if _, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), false); err == nil || !strings.Contains(err.Error(), "0038") {
-		t.Fatalf("expected context window migration upgrade message: %v", err)
-	}
-	if err := runner.Down(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), true); err == nil || !strings.Contains(err.Error(), "0037") {
-		t.Fatalf("expected OAuth migration upgrade message: %v", err)
+	for _, version := range []int{39, 37, 36} {
+		for {
+			status, err := runner.Version(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status.Version == version {
+				break
+			}
+			if status.Version < version {
+				t.Fatalf("expected migration %04d, reached %d", version, status.Version)
+			}
+			if err := runner.Down(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := checkDatabaseSchema(ctx, gormDB, zap.NewNop(), version == 36)
+		if want := fmt.Sprintf("%04d", version+1); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("expected migration %s upgrade message: %v", want, err)
+		}
 	}
 }
 
