@@ -131,10 +131,33 @@ func run() error {
 
 	authRepo := auth.NewRepository(db)
 	authSvc := auth.NewService(authRepo, cfg.Auth.SessionTTL, cfg.Auth.RegistrationOpen(), log.Named("auth"))
-	authHandler := auth.NewHandler(authSvc, !cfg.IsDev())
+
+	rateLimiters := auth.NewMemoryLimiters()
+	if cfg.Auth.RateLimitBackend == "redis" {
+		redisClient := platform.NewRedis(cfg.Redis)
+		defer func() {
+			if err := platform.CloseRedis(redisClient); err != nil {
+				log.Warn("close redis", zap.Error(err))
+			}
+		}()
+		// 启动探测失败只告警：认证限流会由熔断器切到进程内兜底，
+		// 不能因为一个可降级组件让登录入口整体启动失败。
+		if err := platform.PingRedis(ctx, redisClient); err != nil {
+			log.Warn("redis unavailable; auth rate limiting will use in-memory fallback",
+				zap.Error(err))
+		} else {
+			log.Info("redis auth rate limiter ready",
+				zap.String("addr", cfg.Redis.Addr),
+				zap.Int("db", cfg.Redis.DB))
+		}
+		rateLimiters = auth.NewRedisLimiters(redisClient, log.Named("auth.rate_limit"))
+	}
+
+	authHandler := auth.NewHandlerWithLimiters(authSvc, !cfg.IsDev(), rateLimiters)
 	log.Info("auth ready",
 		zap.Duration("session_ttl", cfg.Auth.SessionTTL),
-		zap.Bool("registration_open", cfg.Auth.RegistrationOpen()))
+		zap.Bool("registration_open", cfg.Auth.RegistrationOpen()),
+		zap.String("rate_limit_backend", cfg.Auth.RateLimitBackend))
 
 	masterKey, err := chatmodel.LoadMasterKey(cfg.Crypto.MasterKey, cfg.App.DataDir)
 	if err != nil {
@@ -170,7 +193,7 @@ func run() error {
 	stopWorkers := startWorkers(ctx, cfg, db, rabbit, authRepo, taskRepo, knowledgeSvc, chats, indexes, log)
 	defer stopWorkers()
 
-	return serveHTTP(ctx, cfg.App, router.Deps{
+	return serveHTTP(ctx, cfg.App, cfg.Auth.TrustedProxies, router.Deps{
 		Health:         health,
 		System:         system,
 		Settings:       settings,

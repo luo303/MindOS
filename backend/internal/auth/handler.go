@@ -7,6 +7,7 @@ package auth
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,23 +19,47 @@ import (
 type Handler struct {
 	svc    *Service
 	secure bool
-	// 两个限流器按客户端 IP 计数。登录 10 次/分钟、注册 5 次/分钟：
-	// 正常用户不可能点到这个量级，脚本一定超。
-	loginLimiter    *Limiter
-	registerLimiter *Limiter
-	githubLimiter   *Limiter
+	// 三个限流器按客户端 IP 计数，默认进程内实现，可换成 Redis 共享实现。
+	loginLimiter    Limiter
+	registerLimiter Limiter
+	githubLimiter   Limiter
 	github          *githubFlow
 }
 
 // NewHandler 创建 handler。secure 决定 Cookie 是否带 Secure（prod 为 true）。
 func NewHandler(svc *Service, secure bool) *Handler {
+	return NewHandlerWithLimiters(svc, secure, NewMemoryLimiters())
+}
+
+// NewHandlerWithLimiters 注入限流后端。未提供的项回退到进程内实现。
+func NewHandlerWithLimiters(svc *Service, secure bool, limiters Limiters) *Handler {
+	defaults := NewMemoryLimiters()
+	if limiters.Login == nil {
+		limiters.Login = defaults.Login
+	}
+	if limiters.Register == nil {
+		limiters.Register = defaults.Register
+	}
+	if limiters.GitHub == nil {
+		limiters.GitHub = defaults.GitHub
+	}
 	return &Handler{
 		svc:             svc,
 		secure:          secure,
-		loginLimiter:    NewLimiter(10, time.Minute),
-		registerLimiter: NewLimiter(5, time.Minute),
-		githubLimiter:   NewLimiter(10, time.Minute),
+		loginLimiter:    limiters.Login,
+		registerLimiter: limiters.Register,
+		githubLimiter:   limiters.GitHub,
 	}
+}
+
+// rejectRateLimited 返回标准 429，并带上建议等待时间（秒，向上取整）。
+func rejectRateLimited(c *gin.Context, retryAfter time.Duration, message string) {
+	seconds := int((retryAfter + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	c.Header("Retry-After", strconv.Itoa(seconds))
+	httpx.Fail(c, httpx.ErrRateLimited.WithMessage("%s", message))
 }
 
 type registerRequest struct {
@@ -73,8 +98,8 @@ type sessionView struct {
 
 // Register 处理 POST /auth/register。
 func (h *Handler) Register(c *gin.Context) {
-	if !h.registerLimiter.Allow(c.ClientIP()) {
-		httpx.Fail(c, httpx.ErrAccountLocked.WithMessage("注册请求过于频繁，请稍后再试"))
+	if allowed, retryAfter := h.registerLimiter.Allow(c.Request.Context(), c.ClientIP()); !allowed {
+		rejectRateLimited(c, retryAfter, "注册请求过于频繁，请稍后再试")
 		return
 	}
 	var req registerRequest
@@ -97,8 +122,8 @@ func (h *Handler) Register(c *gin.Context) {
 
 // Login 处理 POST /auth/login。
 func (h *Handler) Login(c *gin.Context) {
-	if !h.loginLimiter.Allow(c.ClientIP()) {
-		httpx.Fail(c, httpx.ErrAccountLocked.WithMessage("登录尝试过于频繁，请稍后再试"))
+	if allowed, retryAfter := h.loginLimiter.Allow(c.Request.Context(), c.ClientIP()); !allowed {
+		rejectRateLimited(c, retryAfter, "登录尝试过于频繁，请稍后再试")
 		return
 	}
 	var req loginRequest

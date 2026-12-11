@@ -1,69 +1,69 @@
 package auth
 
 import (
-	"sync"
+	"context"
 	"time"
+
+	"go.uber.org/zap"
 )
 
-// Limiter 是进程内的固定窗口限流器，按 key（客户端 IP）计数。
+const (
+	// 登录、注册和 GitHub 登录的默认额度。正常用户不可能点到这个量级。
+	loginRateLimit    = 10
+	registerRateLimit = 5
+	githubRateLimit   = 10
+	authRateWindow    = time.Minute
+
+	// rateLimitKeyPrefix 是 Redis 中认证限流 key 的公共前缀。
+	rateLimitKeyPrefix = "mindos:auth:rate:"
+
+	// rateLimitRedisTimeout 限制单次 Redis 限流调用的等待时间。Redis
+	// 网络异常时登录不能跟着卡住，超过这个时间就按失败处理并降级。
+	rateLimitRedisTimeout = 500 * time.Millisecond
+
+	// breakerFailureThreshold 和 breakerCooldown 控制 Redis 故障后的熔断：
+	// 连续失败达到阈值就停止访问 Redis，冷却后只放一个请求探测。
+	breakerFailureThreshold = 3
+	breakerCooldown         = 10 * time.Second
+)
+
+// Limiter 按 key（当前是客户端 IP）判断是否允许本次尝试。
 //
-// 为什么不做成分布式：本项目是单进程部署，登录本来就要查库（会话），
-// 多一个 Redis 只为一个计数器不值。多实例时每个实例各自计数，
-// 属于"降低噪声"而不是硬防线——真正的账号锁定靠 users.failed_logins，
-// 那份状态在数据库里，跨实例有效。
-type Limiter struct {
-	mu      sync.Mutex
-	limit   int
-	window  time.Duration
-	buckets map[string]bucket
-	// lastSweep 控制清理频率：没人来的时候不该一直扫 map。
-	lastSweep time.Time
+// 第二个返回值是建议的重试等待时间：拒绝时用于 Retry-After，允许时为 0。
+// 内存实现忽略 ctx；Redis 实现会把 ctx 传给网络调用。
+type Limiter interface {
+	Allow(ctx context.Context, key string) (bool, time.Duration)
 }
 
-type bucket struct {
-	start time.Time
-	count int
+// Limiters 是认证入口使用的三个限流器。分开实例是为了让登录、注册和
+// GitHub 登录拥有独立额度，互不挤占。
+type Limiters struct {
+	Login    Limiter
+	Register Limiter
+	GitHub   Limiter
 }
 
-// NewLimiter 创建限流器。limit <= 0 时恒放行（测试与"关掉限流"用）。
-func NewLimiter(limit int, window time.Duration) *Limiter {
-	return &Limiter{
-		limit:   limit,
-		window:  window,
-		buckets: make(map[string]bucket),
+// NewMemoryLimiters 返回进程内限流器，适用于单实例部署或测试。
+func NewMemoryLimiters() Limiters {
+	return Limiters{
+		Login:    NewMemoryLimiter(loginRateLimit, authRateWindow),
+		Register: NewMemoryLimiter(registerRateLimit, authRateWindow),
+		GitHub:   NewMemoryLimiter(githubRateLimit, authRateWindow),
 	}
 }
 
-// Allow 记一次访问并返回是否放行。
-func (l *Limiter) Allow(key string) bool {
-	if l.limit <= 0 {
-		return true
+// NewRedisLimiters 返回共享的 Redis 滑动窗口限流器。
+//
+// 三个入口共用同一个熔断状态：Redis 连接出问题时，没有必要让每个 scope
+// 分别累计失败次数。每个限流器仍保留独立的进程内计数作为冷备。
+func NewRedisLimiters(client redisEvaler, log *zap.Logger) Limiters {
+	if log == nil {
+		log = zap.NewNop()
 	}
-	now := time.Now()
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-
-	// 每分钟顺手清一次过期桶。清理是 O(窗口内活跃 IP 数)，很小；
-	// 不做的话，长期运行会把每个扫过的 IP 永久留在内存里。
-	if now.Sub(l.lastSweep) > time.Minute {
-		for k, b := range l.buckets {
-			if now.Sub(b.start) >= l.window {
-				delete(l.buckets, k)
-			}
-		}
-		l.lastSweep = now
+	breaker := newRedisBreaker(log.Named("breaker"))
+	return Limiters{
+		Login:    NewRedisLimiter(client, "login", loginRateLimit, authRateWindow, breaker, log),
+		Register: NewRedisLimiter(client, "register", registerRateLimit, authRateWindow, breaker, log),
+		GitHub:   NewRedisLimiter(client, "github", githubRateLimit, authRateWindow, breaker, log),
 	}
-
-	b, ok := l.buckets[key]
-	if !ok || now.Sub(b.start) >= l.window {
-		l.buckets[key] = bucket{start: now, count: 1}
-		return true
-	}
-	if b.count >= l.limit {
-		return false
-	}
-	b.count++
-	l.buckets[key] = b
-	return true
 }

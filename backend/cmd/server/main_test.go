@@ -94,7 +94,10 @@ func TestPanicRequestStillWritesAccessLog(t *testing.T) {
 
 	core, recorded := observer.New(zapcore.DebugLevel)
 	log := zap.New(core)
-	engine := newEngine(log)
+	engine, err := newEngine(log, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	engine.GET("/panic", func(*gin.Context) {
 		panic("test panic")
 	})
@@ -153,5 +156,40 @@ func TestPanicRequestStillWritesAccessLog(t *testing.T) {
 	}
 	if strings.Contains(recorder.Body.String(), "test panic") {
 		t.Fatal("non-dev response must not expose panic details")
+	}
+}
+
+func TestClientIPOnlyTrustsConfiguredProxies(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	serve := func(t *testing.T, trustedProxies []string, remoteAddr, forwardedFor string) string {
+		t.Helper()
+		engine, err := newEngine(zap.NewNop(), trustedProxies)
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine.GET("/ip", func(c *gin.Context) { c.String(http.StatusOK, c.ClientIP()) })
+
+		request := httptest.NewRequest(http.MethodGet, "/ip", nil)
+		request.RemoteAddr = remoteAddr
+		request.Header.Set("X-Forwarded-For", forwardedFor)
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		return recorder.Body.String()
+	}
+
+	// 未配置可信代理时，客户端自带的 X-Forwarded-For 必须被忽略。
+	if got := serve(t, nil, "203.0.113.10:4567", "198.51.100.7"); got != "203.0.113.10" {
+		t.Fatalf("untrusted ClientIP = %q, want direct peer address", got)
+	}
+
+	// 只信任 127.0.0.1；来自其它地址的转发头仍然无效。
+	if got := serve(t, []string{"127.0.0.1"}, "203.0.113.10:4567", "198.51.100.7"); got != "203.0.113.10" {
+		t.Fatalf("non-proxy ClientIP = %q, want direct peer address", got)
+	}
+
+	// 请求确实来自可信代理时，才采信它写入的客户端地址。
+	if got := serve(t, []string{"127.0.0.1"}, "127.0.0.1:4567", "198.51.100.7"); got != "198.51.100.7" {
+		t.Fatalf("trusted proxy ClientIP = %q, want forwarded address", got)
 	}
 }

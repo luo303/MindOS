@@ -192,6 +192,9 @@ var (
 	// ErrAccountLocked 表示连续失败触发了临时锁定。用 429 而不是 401：
 	// 凭据可能是对的，是"现在不许试"，客户端应看 Retry-After 而不是清空表单。
 	ErrAccountLocked = &Error{Code: "AUTH_ACCOUNT_LOCKED", Message: "尝试次数过多，请稍后重试", HTTPStatus: http.StatusTooManyRequests}
+	// ErrRateLimited 表示同一客户端在时间窗口内的请求次数超限。
+	// 与 ErrAccountLocked 分开：前者是 IP 级限流，后者是具体账号被临时锁定。
+	ErrRateLimited = &Error{Code: "RATE_LIMITED", Message: "请求过于频繁，请稍后重试", HTTPStatus: http.StatusTooManyRequests}
 	// ErrAccountDisabled 表示账号被管理员停用。
 	ErrAccountDisabled = &Error{Code: "AUTH_ACCOUNT_DISABLED", Message: "账号已停用，请联系管理员", HTTPStatus: http.StatusForbidden}
 	// ErrEmailTaken 表示注册的邮箱已存在。

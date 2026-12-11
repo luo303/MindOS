@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"time"
@@ -43,6 +44,32 @@ func (c *Config) validate() error {
 			(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
 			errs = append(errs, fmt.Errorf(
 				"AUTH_ALLOWED_ORIGINS entry %q must look like http://localhost:5173", origin))
+		}
+	}
+	switch c.Auth.RateLimitBackend {
+	case "memory", "redis":
+	default:
+		errs = append(errs, fmt.Errorf(
+			"AUTH_RATE_LIMIT_BACKEND must be memory or redis, got %q", c.Auth.RateLimitBackend))
+	}
+	if c.Auth.RateLimitBackend == "redis" {
+		if strings.TrimSpace(c.Redis.Addr) == "" {
+			errs = append(errs, errors.New("REDIS_ADDR is required when AUTH_RATE_LIMIT_BACKEND=redis"))
+		}
+		if c.Redis.DB < 0 {
+			errs = append(errs, fmt.Errorf("REDIS_DB must not be negative, got %d", c.Redis.DB))
+		}
+		if c.Redis.PoolSize < 1 {
+			errs = append(errs, fmt.Errorf("REDIS_POOL_SIZE must be greater than 0, got %d", c.Redis.PoolSize))
+		}
+	}
+	for _, proxy := range c.Auth.TrustedProxies {
+		if net.ParseIP(proxy) != nil {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(proxy); err != nil {
+			errs = append(errs, fmt.Errorf(
+				"AUTH_TRUSTED_PROXIES entry %q must be an IP or CIDR", proxy))
 		}
 	}
 	if err := c.OAuth.validate(c.IsDev()); err != nil {

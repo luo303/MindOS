@@ -3,12 +3,11 @@ package auth
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestNormalizeEmail(t *testing.T) {
 	valid := map[string]string{
-		" Alice@Example.COM ": "alice@example.com",
+		" Alice@Example.COM ":    "alice@example.com",
 		"bob+tag@sub.example.cn": "bob+tag@sub.example.cn",
 	}
 	for in, want := range valid {
@@ -61,27 +60,6 @@ func TestNewTokenIsRandomAndHashed(t *testing.T) {
 	}
 	if string(hashToken(token)) != string(hash) {
 		t.Fatal("hashToken does not match newToken's hash")
-	}
-}
-
-func TestLimiterAllowsUpToLimitWindow(t *testing.T) {
-	l := NewLimiter(2, time.Minute)
-	if !l.Allow("1.2.3.4") || !l.Allow("1.2.3.4") {
-		t.Fatal("first two attempts should pass")
-	}
-	if l.Allow("1.2.3.4") {
-		t.Fatal("third attempt within the window should be rejected")
-	}
-	// 另一个 IP 不受影响。
-	if !l.Allow("5.6.7.8") {
-		t.Fatal("a different key should have its own bucket")
-	}
-	// limit <= 0 表示关闭限流（测试与排障用）。
-	off := NewLimiter(0, time.Minute)
-	for i := 0; i < 100; i++ {
-		if !off.Allow("x") {
-			t.Fatal("limit 0 should never block")
-		}
 	}
 }
 

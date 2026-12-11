@@ -204,6 +204,14 @@ go run ./cmd/memory-index-reconcile            # 再次核对；可加 --owner-i
 
 从 `OAUTH_PUBLIC_ORIGIN` 对应的地址发起登录。配置为 `http://localhost:5173` 时，浏览器也从该地址打开 MindOS，GitHub 回调地址填写 `http://localhost:5173/api/v1/auth/github/callback`。回调失败可在后端按响应头 `X-Request-ID` 查找 `github oauth callback failed` 日志中的 `stage`。
 
+## 登录限流与可信代理
+
+登录、注册和 GitHub 登录按客户端 IP 限流：登录 10 次/分钟、注册 5 次/分钟、GitHub 登录 10 次/分钟。超限返回 HTTP 429、错误码 `RATE_LIMITED` 和 `Retry-After`；账号连续失败触发的临时锁定仍返回 `AUTH_ACCOUNT_LOCKED`，两者含义不同。
+
+- 默认 `AUTH_RATE_LIMIT_BACKEND=memory`，计数只在当前进程内，适合单实例部署。
+- 多实例部署设为 `redis`。三个入口共享 Redis ZSET 滑动窗口，任意 60 秒内最多对应额度。Redis 连接失败达到阈值后熔断，冷却期间退回进程内限流；恢复后自动探测并清空降级期间的计数。Redis 暂时不可用不会阻止服务启动。
+- 部署在 nginx、Caddy 等反向代理后，必须把代理地址（IP 或 CIDR，逗号分隔）写入 `AUTH_TRUSTED_PROXIES`。留空表示不信任 `X-Forwarded-For` / `X-Real-IP`；此时所有用户会共享代理地址的额度，审计里的客户端 IP 也会变成代理地址。
+
 ## 外接 MCP
 
 1. 部署者先按下文升级数据库，再在后端配置 `MCP_ENABLED=true` 并重启；默认关闭。单轮 `/ask` 不加载 MCP。

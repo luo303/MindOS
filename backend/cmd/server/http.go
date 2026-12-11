@@ -20,14 +20,21 @@ import (
 )
 
 // newEngine 装配全局中间件。Logger 放在 Recovery 外层，让 panic 转成 500 后仍能记录访问日志。
-func newEngine(log *zap.Logger) *gin.Engine {
+//
+// trustedProxies 为空表示不信任任何代理头，ClientIP 直接使用连接地址。
+// Gin 默认信任所有代理，若不显式设置，客户端可以伪造 X-Forwarded-For
+// 绕过登录限流，审计里的 client_ip 也会失真。
+func newEngine(log *zap.Logger, trustedProxies []string) (*gin.Engine, error) {
 	engine := gin.New()
+	if err := engine.SetTrustedProxies(trustedProxies); err != nil {
+		return nil, fmt.Errorf("set trusted proxies: %w", err)
+	}
 	engine.Use(
 		middleware.RequestID(),
 		middleware.Logger(log),
 		middleware.Recovery(log),
 	)
-	return engine
+	return engine, nil
 }
 
 func newSystemHandler(db *gorm.DB, pingTimeout time.Duration, runner *migrate.Runner, store *platform.MinIOStore) *handler.SystemHandler {
@@ -78,8 +85,11 @@ func embeddingProbe(e *platform.Embedder) handler.EmbeddingProbeFunc {
 	}
 }
 
-func serveHTTP(ctx context.Context, cfg config.AppConfig, deps router.Deps, log *zap.Logger) error {
-	engine := newEngine(log)
+func serveHTTP(ctx context.Context, cfg config.AppConfig, trustedProxies []string, deps router.Deps, log *zap.Logger) error {
+	engine, err := newEngine(log, trustedProxies)
+	if err != nil {
+		return err
+	}
 	router.Register(engine, deps)
 
 	srv := &http.Server{

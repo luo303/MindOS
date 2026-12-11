@@ -44,6 +44,12 @@ type AuthConfig struct {
 	RegistrationMode string
 	// AllowedOrigins 信任代理改写 Host 时的额外前端来源，允许协议、主机和端口。
 	AllowedOrigins []string
+	// RateLimitBackend 是登录、注册和 GitHub 登录的限流后端：memory | redis。
+	// 默认 memory；多实例部署用 redis，Redis 不可用时运行时退回进程内限流。
+	RateLimitBackend string
+	// TrustedProxies 是可信反向代理的 IP/CIDR。只有来自这些地址的
+	// X-Forwarded-For / X-Real-IP 会被采信；留空时直接使用连接地址。
+	TrustedProxies []string
 }
 
 func (c AuthConfig) RegistrationOpen() bool { return c.RegistrationMode == "open" }
@@ -205,6 +211,8 @@ func Load() (*Config, error) {
 			SessionTTL:       reader.duration("AUTH_SESSION_TTL", 720*time.Hour),
 			RegistrationMode: strings.ToLower(strings.TrimSpace(reader.text("AUTH_REGISTRATION", "closed"))),
 			AllowedOrigins:   splitList(reader.text("AUTH_ALLOWED_ORIGINS", "")),
+			RateLimitBackend: strings.ToLower(strings.TrimSpace(reader.text("AUTH_RATE_LIMIT_BACKEND", "memory"))),
+			TrustedProxies:   splitList(reader.text("AUTH_TRUSTED_PROXIES", "")),
 		},
 		Log: LogConfig{
 			Level:  strings.ToLower(reader.text("LOG_LEVEL", "debug")),

@@ -653,6 +653,14 @@ ReAct 循环，为后续挂记忆、任务、统计等工具留出扩展点。�
 - 原消费循环只在旧连接上重开通道，Broker 重启后不能恢复；首次拨号失败也不会再试。现在由独立管理器持有可替换连接，统一重建发布通道和消费者订阅。
 - 确认超时的结果未知，退出旧连接后由 Outbox 用原消息 ID 重发；迟到的旧连接错误不能关闭新连接。保留现有消息级退避和 ACK/NACK，无迁移。设计见 [RabbitMQ 自动恢复归档](../specs/archive/rabbitmq-reconnect/design.md)。
 
+### 登录限流 Redis 滑动窗口与可信代理（2026-12-11）
+
+- 登录、注册和 GitHub 登录改为滑动窗口：默认使用进程内计数；设置 `AUTH_RATE_LIMIT_BACKEND=redis` 时使用 ZSET + Lua 共享窗口，任意 60 秒内最多对应额度。Redis 只记录放行尝试，拒绝不延长窗口；member 使用 UUID，score 取 Redis `TIME`，避免多实例时钟偏差。
+- Redis 连续失败 3 次后熔断，冷却 10 秒，half-open 只放一个探测请求；降级使用各 scope 的冷备内存计数，恢复后清空。`context.Canceled` 不计入 Redis 失败。Redis 启动探测失败只告警，不阻止服务启动。
+- 限流拒绝改为 HTTP 429、错误码 `RATE_LIMITED` 和向上取整的 `Retry-After`；账号锁定继续使用 `AUTH_ACCOUNT_LOCKED`。新增 `AUTH_TRUSTED_PROXIES`，默认不采信 `X-Forwarded-For` / `X-Real-IP`，代理后部署必须显式配置。
+- 验证：在 `MINDOS_TEST_DSN` 与 `MINDOS_TEST_REDIS_ADDR` 下执行 `go test -race -count=1 ./...` 全绿；miniredis 覆盖窗口、TTL、降级、恢复和熔断状态机，真实 Redis 覆盖 Lua 原子性与并发上限。前端 `npm run lint && npm run test && npm run build` 通过（21 个测试文件、129 个用例）。本机分别以 `memory`、Redis 可用和 Redis 不可达三种配置启动：前两者正常监听，后者记录降级告警后继续启动。实际 HTTP 登录验证中，未配置可信代理时伪造 `X-Forwarded-For` 无法绕过限流；配置可信代理并启用 Redis 后，第 11 次登录返回 429，Redis key 落在转发后的客户端 IP 上，ZSET 为 10 条成员、TTL 约 59 秒。
+- 设计见 [归档规格](../specs/archive/redis-auth-rate-limit/design.md)。
+
 ## 4. 未做的事与结论
 
 暂不实现、但已经有判断的能力。写清触发条件，避免"想起来就做"或"重新调研一遍"。
@@ -672,7 +680,7 @@ ReAct 循环，为后续挂记忆、任务、统计等工具留出扩展点。�
 
 **结论**：真要做得先用真实样本实测再定，不要按 README 选型。
 
-**Redis 仍非必选**：只有真实瓶颈出现时单独评审，不因技术栈列表提前引入。
+**Redis 仍非必选**：只有认证限流在 `AUTH_RATE_LIMIT_BACKEND=redis` 时使用，默认 `memory`；其余模块不因技术栈列表提前引入 Redis。
 
 ---
 

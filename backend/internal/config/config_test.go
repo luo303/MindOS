@@ -210,6 +210,39 @@ func TestLoadAllowedOrigins(t *testing.T) {
 	}
 }
 
+func TestLoadReadsRateLimitBackendAndTrustedProxies(t *testing.T) {
+	t.Chdir(t.TempDir())
+	setRequiredEnv(t)
+	t.Setenv("AUTH_RATE_LIMIT_BACKEND", "REDIS")
+	t.Setenv("AUTH_TRUSTED_PROXIES", "127.0.0.1, 10.0.0.0/8")
+	t.Setenv("REDIS_ADDR", "redis:6379")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Auth.RateLimitBackend != "redis" {
+		t.Fatalf("RateLimitBackend = %q, want redis", cfg.Auth.RateLimitBackend)
+	}
+	if len(cfg.Auth.TrustedProxies) != 2 ||
+		cfg.Auth.TrustedProxies[0] != "127.0.0.1" || cfg.Auth.TrustedProxies[1] != "10.0.0.0/8" {
+		t.Fatalf("TrustedProxies = %v", cfg.Auth.TrustedProxies)
+	}
+
+	// 空白表示默认内存限流，不是错误。
+	t.Setenv("AUTH_RATE_LIMIT_BACKEND", "")
+	cfg, err = Load()
+	if err != nil || cfg.Auth.RateLimitBackend != "memory" {
+		t.Fatalf("default backend = %q, err = %v", cfg.Auth.RateLimitBackend, err)
+	}
+
+	// 非法代理地址必须阻止启动，错误信息要能直接定位配置项。
+	t.Setenv("AUTH_TRUSTED_PROXIES", "127.0.0.1,not-a-proxy")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AUTH_TRUSTED_PROXIES") {
+		t.Fatalf("err = %v, want AUTH_TRUSTED_PROXIES validation error", err)
+	}
+}
+
 func TestLoadRejectsPartialEmbeddingConfig(t *testing.T) {
 	t.Chdir(t.TempDir())
 	setRequiredEnv(t)
@@ -230,8 +263,9 @@ func TestLoadRejectsPartialEmbeddingConfig(t *testing.T) {
 func TestValidate(t *testing.T) {
 	valid := func() *Config {
 		return &Config{
-			App: AppConfig{Env: "dev", ShutdownTimeout: 10 * time.Second},
-			Log: LogConfig{Level: "debug", Format: "console"},
+			App:  AppConfig{Env: "dev", ShutdownTimeout: 10 * time.Second},
+			Auth: AuthConfig{RateLimitBackend: "memory"},
+			Log:  LogConfig{Level: "debug", Format: "console"},
 			DB: DBConfig{
 				Host:         "localhost",
 				Port:         5432,
@@ -262,6 +296,22 @@ func TestValidate(t *testing.T) {
 		{name: "app env", mutate: func(c *Config) { c.App.Env = "staging" }, want: "APP_ENV"},
 		{name: "log level", mutate: func(c *Config) { c.Log.Level = "verbose" }, want: "LOG_LEVEL"},
 		{name: "log format", mutate: func(c *Config) { c.Log.Format = "text" }, want: "LOG_FORMAT"},
+		{name: "rate limit backend", mutate: func(c *Config) { c.Auth.RateLimitBackend = "memcached" }, want: "AUTH_RATE_LIMIT_BACKEND"},
+		{name: "trusted proxy", mutate: func(c *Config) { c.Auth.TrustedProxies = []string{"not-an-ip"} }, want: "AUTH_TRUSTED_PROXIES"},
+		{name: "redis address", mutate: func(c *Config) {
+			c.Auth.RateLimitBackend = "redis"
+			c.Redis.Addr = " "
+		}, want: "REDIS_ADDR"},
+		{name: "redis db", mutate: func(c *Config) {
+			c.Auth.RateLimitBackend = "redis"
+			c.Redis.Addr = "localhost:6379"
+			c.Redis.DB = -1
+		}, want: "REDIS_DB"},
+		{name: "redis pool size", mutate: func(c *Config) {
+			c.Auth.RateLimitBackend = "redis"
+			c.Redis.Addr = "localhost:6379"
+			c.Redis.PoolSize = 0
+		}, want: "REDIS_POOL_SIZE"},
 		{name: "memory ES recall with native backend", mutate: func(c *Config) { c.Elastic.MemoryRecall = true }, want: "MEMORY_ES_RECALL_ENABLED requires SEARCH_BACKEND=es"},
 		{name: "shutdown timeout", mutate: func(c *Config) { c.App.ShutdownTimeout = 0 }, want: "SHUTDOWN_TIMEOUT"},
 		{name: "db host", mutate: func(c *Config) { c.DB.Host = "" }, want: "DB_HOST"},

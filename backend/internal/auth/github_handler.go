@@ -114,8 +114,8 @@ func (h *Handler) GitHubStart(c *gin.Context) {
 			return
 		}
 	}
-	if !h.githubLimiter.Allow(c.ClientIP()) {
-		httpx.Fail(c, httpx.ErrAccountLocked.WithMessage("GitHub 登录请求过于频繁，请稍后再试"))
+	if allowed, retryAfter := h.githubLimiter.Allow(c.Request.Context(), c.ClientIP()); !allowed {
+		rejectRateLimited(c, retryAfter, "GitHub 登录请求过于频繁，请稍后再试")
 		return
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), githubTimeout)
