@@ -3,8 +3,10 @@ import { Loader2, Pencil, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
 import { deleteDocument, documentKeys, updateDocument } from '@/api/documents'
+import { describeError } from '@/api/errors'
 import type { ChunkView, DocumentPatch, DocumentView, EmbedStatus } from '@/api/types'
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
+import { useToast } from '@/lib/toast'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { StatusPill } from '@/components/status-pill'
@@ -53,21 +55,26 @@ export function DocumentDetail({
   onDeleted,
 }: DetailProps) {
   const queryClient = useQueryClient()
+  const notify = useToast()
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null)
   const updateMutation = useMutation({
     mutationFn: (patch: DocumentPatch) => updateDocument(doc.id, patch),
     onSuccess: (updated) => {
       queryClient.setQueryData(documentKeys.detail(updated.id), updated)
       setDialog(null)
+      notify('文档信息已更新')
       void queryClient.invalidateQueries({ queryKey: documentKeys.all })
     },
+    onError: (error) => notify(`保存文档信息失败：${describeError(error)}`, 'error'),
   })
   const deleteMutation = useMutation({
     mutationFn: deleteDocument,
     onSuccess: (_result, id) => {
       setDialog(null)
+      notify('文档已删除')
       onDeleted(id)
     },
+    onError: (error) => notify(`删除文档失败：${describeError(error)}`, 'error'),
   })
   const embed = doc.embedding
   const embedLabel = embedMeta[embed.status]
@@ -159,7 +166,6 @@ export function DocumentDetail({
         <DocumentMetadataDialog
           doc={doc}
           saving={updateMutation.isPending}
-          error={updateMutation.error}
           onCancel={() => setDialog(null)}
           onSubmit={updateMutation.mutate}
         />
@@ -170,7 +176,6 @@ export function DocumentDetail({
           targetName={doc.title}
           consequence={`文档、${doc.chunk_count} 个分块与原始文件会一并移除，无法恢复。`}
           pending={deleteMutation.isPending}
-          error={deleteMutation.error}
           onCancel={() => setDialog(null)}
           onConfirm={() => deleteMutation.mutate(doc.id)}
         />

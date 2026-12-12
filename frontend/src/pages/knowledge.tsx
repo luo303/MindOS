@@ -16,7 +16,6 @@ import { fetchSettings, queryKeys } from '@/api/system'
 import { describeError } from '@/api/errors'
 import type { DocumentFilters, DocumentList as DocumentListData, DocumentQuery, ImportedDocumentView } from '@/api/types'
 import { ErrorState } from '@/components/error-state'
-import { Alert } from '@/components/ui/alert'
 import { Drawer } from '@/components/ui/drawer'
 import { Modal } from '@/components/ui/modal'
 import { useToast } from '@/lib/toast'
@@ -92,11 +91,13 @@ export function KnowledgePage() {
     mutationFn: (draft: UploadDraft & { file: File }) =>
       uploadDocument(draft.file, { collection: draft.collection, tags: draft.tags }),
     onSuccess: afterImport,
+    onError: (error) => notify(`文件导入失败：${describeError(error)}`, 'error'),
   })
   const noteMutation = useMutation({
     mutationFn: (draft: NoteDraft) =>
       createNote({ content: draft.content, title: draft.title, collection: draft.collection, tags: draft.tags }),
     onSuccess: afterImport,
+    onError: (error) => notify(`笔记保存失败：${describeError(error)}`, 'error'),
   })
   const afterDelete = (id: number) => {
     queryClient.setQueryData<DocumentListData>(documentKeys.list(query), (current) => {
@@ -230,7 +231,6 @@ export function KnowledgePage() {
         title="导入文件"
         onClose={closeUpload}
       >
-        {uploadMutation.error ? <Alert title="文件导入失败" className="mb-3">{describeError(uploadMutation.error)}</Alert> : null}
         <UploadComposer
           file={pendingFile}
           saving={uploadMutation.isPending}
@@ -245,7 +245,6 @@ export function KnowledgePage() {
       </Modal>
 
       <Drawer open={composerOpen} title="新建笔记" onClose={() => setComposerOpen(false)}>
-        {noteMutation.error ? <Alert title="笔记保存失败" className="mb-3">{describeError(noteMutation.error)}</Alert> : null}
         <NoteComposer
           saving={noteMutation.isPending}
           onCancel={() => setComposerOpen(false)}

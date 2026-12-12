@@ -1,7 +1,6 @@
 import { Loader2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 
-import { describeError } from '@/api/errors'
 import type { DocumentPatch, DocumentView } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -12,13 +11,11 @@ import { splitTags } from './format'
 export function DocumentMetadataDialog({
   doc,
   saving,
-  error,
   onSubmit,
   onCancel,
 }: {
   doc: DocumentView
   saving: boolean
-  error: Error | null
   onSubmit: (patch: DocumentPatch) => void
   onCancel: () => void
 }) {
@@ -67,7 +64,6 @@ export function DocumentMetadataDialog({
             <Input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="用逗号分隔，留空表示清空" />
           </label>
         </fieldset>
-        {error ? <p role="alert" className="text-destructive text-sm break-words">{describeError(error)}</p> : null}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={saving}>取消</Button>
           <Button type="submit" size="sm" disabled={saving}>

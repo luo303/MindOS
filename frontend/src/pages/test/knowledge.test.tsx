@@ -321,7 +321,7 @@ describe('知识库页面的文档管理', () => {
     await user.type(tagInput, 'go, 检索')
     const save = dialog.getByRole('button', { name: '保存' })
     await user.click(save)
-    expect(await dialog.findByRole('alert')).toHaveTextContent('暂时无法保存')
+    expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法保存')
     expect(tagInput).toHaveValue('go, 检索')
     await user.click(save)
 
