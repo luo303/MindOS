@@ -1,9 +1,12 @@
-import { screen, within } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { authUserFixture, envelope, jsonResponse } from '@/test/fixtures'
 import { renderApp } from '@/test/render-app'
+
+// 登录成功后跳到工作台会挂载 ECharts；jsdom 没有 canvas，替换为占位组件。
+vi.mock('@/components/chart', () => ({ Chart: () => null }))
 
 const fetchMock = vi.fn()
 
@@ -75,7 +78,7 @@ describe('登录、注册与路由守卫', () => {
   it('未登录访问受保护页面时跳到登录页', async () => {
     renderApp('/memory', { user: null })
 
-    expect(await screen.findByRole('heading', { name: '登录' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '欢迎回来' })).toBeInTheDocument()
     expect(screen.getByLabelText('邮箱')).toBeInTheDocument()
     expect(screen.getByLabelText('密码')).toBeInTheDocument()
   })
@@ -157,24 +160,25 @@ describe('登录、注册与路由守卫', () => {
     fetchMock.mockResolvedValue(jsonResponse(envelope({ logged_out: true })))
 
     renderApp('/')
-    await user.click(screen.getByLabelText('账号'))
     await user.click(screen.getByRole('button', { name: '退出登录' }))
 
-    expect(await screen.findByRole('heading', { name: '登录' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '欢迎回来' })).toBeInTheDocument()
   })
 
-  it('账号可展开查看邮箱并用 Escape 关闭', async () => {
+  it('侧栏展示当前账号，并可在深浅色之间切换', async () => {
     const user = userEvent.setup()
+    fetchMock.mockResolvedValue(jsonResponse(envelope({})))
     renderApp('/')
 
-    const trigger = screen.getByLabelText('账号')
-    const details = trigger.closest('details')!
-    expect(details).not.toHaveAttribute('open')
-    await user.click(trigger)
-    expect(details).toHaveAttribute('open')
-    expect(within(details).getByText('alice@example.com')).toBeInTheDocument()
-    await user.keyboard('{Escape}')
-    expect(details).not.toHaveAttribute('open')
-    expect(trigger).toHaveFocus()
+    expect(screen.getByText('Alice')).toBeInTheDocument()
+
+    // ThemeProvider 默认深色，按钮提示的是"切到亮色"
+    await user.click(await screen.findByRole('button', { name: '切换到亮色' }))
+    expect(localStorage.getItem('mindos.theme')).toBe('light')
+    expect(document.documentElement).toHaveClass('light')
+    expect(screen.getByRole('button', { name: '切换到深色' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '切换到深色' }))
+    expect(document.documentElement).not.toHaveClass('light')
   })
 })

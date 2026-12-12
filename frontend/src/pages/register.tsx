@@ -3,6 +3,7 @@ import { Link, Navigate, useSearchParams } from 'react-router'
 
 import { describeError } from '@/api/errors'
 import { safeNext, useMe, useRegister } from '@/app/auth'
+import { useToast } from '@/lib/toast'
 import { AuthShell } from '@/pages/auth-shell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,12 +20,12 @@ export function RegisterPage() {
   const next = safeNext(params.get('next'))
   const me = useMe()
   const registerMutation = useRegister()
+  const notify = useToast()
 
   const [email, setEmail] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
-  const [localError, setLocalError] = useState('')
 
   if (me.data) {
     return <Navigate to={next} replace />
@@ -32,25 +33,28 @@ export function RegisterPage() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    setLocalError('')
     if (password !== confirm) {
-      setLocalError('两次输入的密码不一致')
+      notify('两次输入的密码不一致', 'error')
       return
     }
-    registerMutation.mutate({
-      email,
-      password,
-      ...(displayName.trim() ? { display_name: displayName.trim() } : {}),
-    })
+    registerMutation.mutate(
+      {
+        email,
+        password,
+        ...(displayName.trim() ? { display_name: displayName.trim() } : {}),
+      },
+      { onError: (error) => notify(`注册失败：${describeError(error)}`, 'error') },
+    )
   }
 
   return (
     <AuthShell
-      title="注册"
+      title="创建账号"
+      subtitle="开始建立你的个人知识工作空间"
       footer={
         <>
-          已有账号？
-          <Link className="text-foreground underline-offset-4 hover:underline" to={'/login?next=' + encodeURIComponent(next)}>
+          已有账号？{' '}
+          <Link className="text-accent underline-offset-4 hover:underline" to={'/login?next=' + encodeURIComponent(next)}>
             登录
           </Link>
         </>
@@ -58,7 +62,7 @@ export function RegisterPage() {
     >
       <form className="space-y-4" onSubmit={submit}>
         <div className="space-y-1.5">
-          <label className="text-sm font-medium" htmlFor="email">
+          <label className="text-xs font-medium text-secondary" htmlFor="email">
             邮箱
           </label>
           <Input
@@ -66,12 +70,13 @@ export function RegisterPage() {
             type="email"
             autoComplete="email"
             required
+            placeholder="you@example.com"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
           />
         </div>
         <div className="space-y-1.5">
-          <label className="text-sm font-medium" htmlFor="display-name">
+          <label className="text-xs font-medium text-secondary" htmlFor="display-name">
             昵称（可选）
           </label>
           <Input
@@ -82,7 +87,7 @@ export function RegisterPage() {
           />
         </div>
         <div className="space-y-1.5">
-          <label className="text-sm font-medium" htmlFor="password">
+          <label className="text-xs font-medium text-secondary" htmlFor="password">
             密码
           </label>
           <Input
@@ -94,10 +99,10 @@ export function RegisterPage() {
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
-          <p className="text-muted-foreground text-xs">至少 8 个字符。</p>
+          <p className="text-[11px] text-tertiary">至少 8 个字符。</p>
         </div>
         <div className="space-y-1.5">
-          <label className="text-sm font-medium" htmlFor="confirm-password">
+          <label className="text-xs font-medium text-secondary" htmlFor="confirm-password">
             确认密码
           </label>
           <Input
@@ -109,17 +114,6 @@ export function RegisterPage() {
             onChange={(event) => setConfirm(event.target.value)}
           />
         </div>
-
-        {localError ? (
-          <p className="text-destructive text-sm" role="alert">
-            {localError}
-          </p>
-        ) : null}
-        {registerMutation.error ? (
-          <p className="text-destructive text-sm" role="alert">
-            {describeError(registerMutation.error)}
-          </p>
-        ) : null}
 
         <Button className="w-full" type="submit" disabled={registerMutation.isPending}>
           {registerMutation.isPending ? '创建中…' : '创建账号'}
