@@ -15,6 +15,7 @@ import {
 import { describeError } from '@/api/errors'
 import { memoryKeys } from '@/api/memory'
 import { useMe } from '@/app/auth'
+import { useToast } from '@/lib/toast'
 
 import { ChatWorkspace, type ConversationMenu } from './chat/chat-workspace'
 import {
@@ -43,6 +44,7 @@ export function ChatPage() {
 
 function AccountChatPage({ ownerId }: { ownerId: number }) {
   const queryClient = useQueryClient()
+  const notify = useToast()
   const [searchParams] = useSearchParams()
   const modelsQuery = useQuery({
     queryKey: chatModelKeys.all,
@@ -89,10 +91,7 @@ function AccountChatPage({ ownerId }: { ownerId: number }) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [contextMenu, setContextMenu] = useState<ConversationMenu | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null)
-  const [decisionError, setDecisionError] = useState<{ conversationId: number; message: string } | null>(null)
-  const [createError, setCreateError] = useState('')
   const creatingRef = useRef(false)
-  const activeIdRef = useRef(activeId)
   const deleteMutation = useMutation({
     mutationFn: (conversationId: number) => deleteConversation(conversationId),
     onSuccess: (_result, conversationId) => {
@@ -111,8 +110,10 @@ function AccountChatPage({ ownerId }: { ownerId: number }) {
       }
       setDeleteTarget(null)
       setContextMenu(null)
+      notify('会话已删除')
       void queryClient.invalidateQueries({ queryKey: conversationKeys.list(ownerId) })
     },
+    onError: (error) => notify(`删除会话失败：${describeError(error)}`, 'error'),
   })
 
   // 点击任意位置/按 Esc 关闭右键菜单。
@@ -176,23 +177,17 @@ function AccountChatPage({ ownerId }: { ownerId: number }) {
     const conversationId = pendingApproval.conversation_id ?? activeId
     if (conversationId === null || liveTurnOf(conversationId)?.phase === 'streaming') return
 
-    setDecisionError(null)
     void streamApprovalTurn({ queryClient, ownerId, conversationId }, {
       approval: pendingApproval,
       batchId,
       decisions,
       turns,
       messages: messagesQuery.data,
-      onError: (message) => {
-        if (activeIdRef.current === conversationId) {
-          setDecisionError({ conversationId, message })
-        }
-      },
+      onError: (message) => notify(`提交审批失败：${message}`, 'error'),
     })
   }
 
   useEffect(() => {
-    activeIdRef.current = activeId
     if (conversationsQuery.isSuccess) {
       rememberConversationId(ownerId, activeId)
     }
@@ -233,7 +228,6 @@ function AccountChatPage({ ownerId }: { ownerId: number }) {
     }
     setIsDraft(true)
     setSelectedConversationId(null)
-    setCreateError('')
     setSidebarOpen(false)
   }
 
@@ -254,10 +248,9 @@ function AccountChatPage({ ownerId }: { ownerId: number }) {
           [conv, ...(old ?? []).filter((item) => item.id !== conv.id)],
         )
         setIsDraft(false)
-        setCreateError('')
         setSelectedConversationId(conv.id)
       } catch (error) {
-        setCreateError(describeError(error))
+        notify(`新建会话失败：${describeError(error)}`, 'error')
         setCreating(false)
         creatingRef.current = false
         return
@@ -293,7 +286,6 @@ function AccountChatPage({ ownerId }: { ownerId: number }) {
   const showEmpty =
     turns.length === 0 &&
     !generating &&
-    !createError &&
     !pendingApproval &&
     modelsQuery.isSuccess &&
     (activeId === null || (messagesQuery.isSuccess && !messagesQuery.isError))
@@ -313,12 +305,10 @@ function AccountChatPage({ ownerId }: { ownerId: number }) {
       generating={generating}
       showEmpty={showEmpty}
       noModel={noModel}
-      createError={createError}
       pendingApproval={pendingApproval}
       pendingBatch={pendingBatch}
       mcpReceipts={approvals.filter((item) => item.mcp_target && item.batch_id !== pendingApproval?.batch_id)}
       awaitingApproval={liveTurn?.done?.awaiting_approval === true}
-      decisionError={decisionError?.conversationId === activeId ? decisionError.message : ''}
       decide={decide}
       submit={submit}
       stop={stop}

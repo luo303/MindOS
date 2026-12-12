@@ -1,4 +1,4 @@
-import { ArrowUp, Loader2, Plus } from 'lucide-react'
+import { ArrowUp, Loader2, Paperclip } from 'lucide-react'
 import { useRef } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -32,7 +32,7 @@ export function ChatComposer({ onSubmit, pending, disabled }: ChatComposerProps)
   return (
     <form
       aria-label="发送消息"
-      className="glass-surface space-y-2 rounded-3xl border p-3 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20"
+      className="space-y-2 rounded-xl border border-border bg-surface p-2.5 transition-colors focus-within:border-accent/60"
       onSubmit={(event) => {
         event.preventDefault()
         send()
@@ -40,7 +40,7 @@ export function ChatComposer({ onSubmit, pending, disabled }: ChatComposerProps)
     >
       <Textarea
         ref={ref}
-        placeholder="给 MindOS 发送消息"
+        placeholder="给 Lore 发送消息…"
         rows={1}
         maxLength={MAX_QUESTION_LENGTH}
         disabled={disabled}
@@ -62,36 +62,36 @@ export function ChatComposer({ onSubmit, pending, disabled }: ChatComposerProps)
             send()
           }
         }}
-        className="placeholder:text-muted-foreground max-h-40 min-h-10 resize-none overflow-y-auto border-0 bg-transparent px-1 py-2 text-sm leading-6 shadow-none outline-none focus-visible:border-transparent focus-visible:ring-0 [field-sizing:content] disabled:cursor-not-allowed disabled:opacity-50"
+        className="max-h-40 min-h-9 resize-none overflow-y-auto border-0 bg-transparent px-1 py-1.5 text-sm leading-6 text-primary shadow-none outline-none focus-visible:border-transparent focus-visible:ring-0 [field-sizing:content] disabled:cursor-not-allowed disabled:opacity-50"
       />
 
       <div className="flex items-center justify-between">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          className="rounded-full"
-          aria-label="添加附件，暂未开放"
-          title="暂未开放"
-        >
-          <Plus aria-hidden="true" />
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="添加附件，暂未开放"
+            title="暂未开放"
+          >
+            <Paperclip aria-hidden="true" />
+          </Button>
+          <span className="hidden text-[11px] text-tertiary sm:inline">
+            <kbd className="kbd">⌘</kbd>
+            <kbd className="kbd ml-0.5">↵</kbd> 发送
+          </span>
+        </div>
 
         <Button
           type="button"
           size="icon"
-          className="rounded-full"
           disabled={disabled || pending}
           aria-label={pending ? '生成中' : '发送'}
           onClick={send}
         >
-          {pending ? <Loader2 className="animate-spin" aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
+          {pending ? <Loader2 className="spinner" aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
         </Button>
       </div>
     </form>
   )
 }
-
-/**
- * 把后端裁决翻成界面阶段。
- */

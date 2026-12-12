@@ -14,7 +14,7 @@ it('支持切换和回改，所有决定齐全后才一次提交', async () => {
   const onSubmit = vi.fn()
   const user = userEvent.setup()
   render(<ApprovalBatchPanel items={[item, { ...item, id: 12, batch_position: 2, summary: '创建第二项' }]}
-    deciding={false} error="" onSubmit={onSubmit} />)
+    deciding={false} onSubmit={onSubmit} />)
 
   const submit = screen.getByRole('button', { name: '提交审批并继续' })
   expect(submit).toBeDisabled()
