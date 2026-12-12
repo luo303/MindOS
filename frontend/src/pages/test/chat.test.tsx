@@ -577,7 +577,8 @@ describe('问答页', () => {
     }
     // 依据面板与引用列表都展示文档标题
     expect(screen.getAllByText('集成测试笔记').length).toBeGreaterThan(0)
-    await user.click(screen.getByText('运行信息'))
+    // 质量徽章与耗时直接可见，不再折叠在"运行信息"里
+    expect(screen.getByText('已回答 · 1 处引用')).toBeVisible()
     expect(screen.getByText(/1\.2s · 输入 10 \/ 输出 5 tokens · #7/)).toBeVisible()
   })
 
