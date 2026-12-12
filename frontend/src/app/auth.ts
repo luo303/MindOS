@@ -12,6 +12,7 @@ import {
   type RegisterInput,
 } from '@/api/auth'
 import { ApiError } from '@/api/errors'
+import { useToast } from '@/lib/toast'
 
 /**
  * 登录态的读写都收在这里：当前用户、登录、注册、登出。
@@ -57,22 +58,26 @@ function clearUserScopedQueries(queryClient: QueryClient) {
 /** 登录成功后把用户写进缓存，守卫与侧栏立即生效，不用再请求一次 /auth/me。 */
 export function useLogin() {
   const queryClient = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (input: LoginInput) => login(input),
     onSuccess: (result) => {
       clearUserScopedQueries(queryClient)
       queryClient.setQueryData(authQueryKeys.me, result.user)
+      notify('登录成功')
     },
   })
 }
 
 export function useRegister() {
   const queryClient = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: (input: RegisterInput) => register(input),
     onSuccess: (result) => {
       clearUserScopedQueries(queryClient)
       queryClient.setQueryData(authQueryKeys.me, result.user)
+      notify('账号已创建')
     },
   })
 }
@@ -86,11 +91,13 @@ export function useRegister() {
  */
 export function useLogout() {
   const queryClient = useQueryClient()
+  const notify = useToast()
   return useMutation({
     mutationFn: logout,
     onSettled: () => {
       clearUserScopedQueries(queryClient)
       queryClient.setQueryData(authQueryKeys.me, null)
+      notify('已退出登录', 'info')
     },
   })
 }

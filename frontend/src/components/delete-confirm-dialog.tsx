@@ -1,8 +1,6 @@
 import { Loader2 } from 'lucide-react'
 import { useId } from 'react'
 
-import { describeError } from '@/api/errors'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
 
@@ -11,12 +9,11 @@ type Props = {
   targetName: string
   consequence?: string
   pending: boolean
-  error: Error | null
   onCancel: () => void
   onConfirm: () => void
 }
 
-export function DeleteConfirmDialog({ title, targetName, consequence, pending, error, onCancel, onConfirm }: Props) {
+export function DeleteConfirmDialog({ title, targetName, consequence, pending, onCancel, onConfirm }: Props) {
   const descriptionId = useId()
 
   return (
@@ -25,9 +22,6 @@ export function DeleteConfirmDialog({ title, targetName, consequence, pending, e
         <p>确定删除「<span className="text-foreground font-medium">{targetName}</span>」？</p>
         <p>{consequence ?? '此操作无法撤销。'}</p>
       </div>
-      {error ? (
-        <Alert className="mt-3">{describeError(error)}</Alert>
-      ) : null}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" size="sm" data-initial-focus onClick={onCancel} disabled={pending}>取消</Button>
         <Button variant="destructive" size="sm" onClick={onConfirm} disabled={pending}>

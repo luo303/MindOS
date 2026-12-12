@@ -4,6 +4,8 @@ import { createMemoryRouter, RouterProvider } from 'react-router'
 
 import { authQueryKeys, type AuthUser } from '@/api/auth'
 import { routes } from '@/app/router'
+import { ThemeProvider } from '@/app/theme'
+import { ToastProvider } from '@/components/ui/toast'
 import { authUserFixture } from '@/test/fixtures'
 
 export type RenderAppOptions = {
@@ -36,9 +38,13 @@ export function renderApp(initialPath = '/', options: RenderAppOptions = {}) {
   const router = createMemoryRouter(routes, { initialEntries: [initialPath] })
 
   const utils = render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <RouterProvider router={router} />
+        </ToastProvider>
+      </QueryClientProvider>
+    </ThemeProvider>,
   )
 
   return { ...utils, queryClient, router }

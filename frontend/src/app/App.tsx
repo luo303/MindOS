@@ -5,6 +5,7 @@ import { RouterProvider } from 'react-router'
 import { createQueryClient } from '@/app/query-client'
 import { router } from '@/app/router'
 import { ThemeProvider } from '@/app/theme'
+import { ToastProvider } from '@/components/ui/toast'
 
 export function App() {
   // 用 useState 的惰性初始化而不是模块级常量：StrictMode 下组件会挂载两次，
@@ -14,7 +15,9 @@ export function App() {
   return (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <RouterProvider router={router} />
+        <ToastProvider>
+          <RouterProvider router={router} />
+        </ToastProvider>
       </QueryClientProvider>
     </ThemeProvider>
   )
