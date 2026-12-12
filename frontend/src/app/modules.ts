@@ -10,59 +10,59 @@ import {
 
 export type ModuleKey = 'dashboard' | 'chat' | 'knowledge' | 'memory' | 'tasks' | 'settings'
 
-type ModuleDef = {
+export type ModuleDef = {
   key: ModuleKey
   path: string
   label: string
   icon: LucideIcon
+  shortcut: string
 }
 
+/**
+ * 图标栏、模块侧栏标题和快捷键提示的唯一来源。
+ * 新增页面时先在这里加一条，再建页面并挂到 router.tsx。
+ */
 export const modules: readonly ModuleDef[] = [
   {
     key: 'dashboard',
     path: '/',
     label: '工作台',
     icon: LayoutDashboard,
+    shortcut: 'g d',
   },
   {
     key: 'chat',
     path: '/chat',
     label: '对话',
     icon: MessageSquare,
+    shortcut: 'g c',
   },
   {
     key: 'knowledge',
     path: '/knowledge',
-    label: '知识',
+    label: '知识库',
     icon: BookOpen,
+    shortcut: 'g k',
   },
   {
     key: 'memory',
     path: '/memory',
     label: '记忆',
     icon: Brain,
+    shortcut: 'g m',
   },
   {
     key: 'tasks',
     path: '/tasks',
-    label: '任务',
+    label: '待办',
     icon: ListChecks,
+    shortcut: 'g t',
   },
   {
     key: 'settings',
     path: '/settings',
     label: '设置',
     icon: Settings,
+    shortcut: 'g s',
   },
 ]
-
-export function getModule(key: ModuleKey): ModuleDef {
-  const found = modules.find((item) => item.key === key)
-
-  // modules 是常量表，取不到只可能是 key 写错，属于开发期错误，
-  // 早抛比渲染出一个空白页面更容易发现。
-  if (!found) {
-    throw new Error(`unknown module key: ${key}`)
-  }
-  return found
-}
