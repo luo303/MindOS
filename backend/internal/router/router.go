@@ -19,6 +19,7 @@ import (
 	"github.com/luo303/mindos/backend/internal/knowledge"
 	"github.com/luo303/mindos/backend/internal/mcp"
 	"github.com/luo303/mindos/backend/internal/memory"
+	"github.com/luo303/mindos/backend/internal/stats"
 	"github.com/luo303/mindos/backend/internal/todo"
 )
 
@@ -51,6 +52,9 @@ type Deps struct {
 	Todos *todo.Handler
 	// Memories 管理按账号隔离的长期偏好。
 	Memories *memory.Handler
+
+	// Stats 提供跨模块聚合统计。
+	Stats *stats.Handler
 
 	// 后续模块在这里扩展，例如：
 	//   Chat *chat.Handler
@@ -174,4 +178,13 @@ func Register(e *gin.Engine, deps Deps) {
 	authed.PATCH("/memory-settings", deps.Memories.SetSettings)
 	authed.GET("/memory-candidates", deps.Memories.Candidates)
 	authed.POST("/memory-candidates/:id/decision", deps.Memories.Decide)
+
+	// 跨模块聚合统计：只读，按 owner_id 隔离。
+	if deps.Stats != nil {
+		authed.GET("/stats/overview", deps.Stats.Overview)
+		authed.GET("/stats/qa", deps.Stats.QASeries)
+		authed.GET("/stats/knowledge", deps.Stats.Knowledge)
+		authed.GET("/stats/memory", deps.Stats.Memory)
+		authed.GET("/activity", deps.Stats.Activity)
+	}
 }

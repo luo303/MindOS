@@ -9,6 +9,27 @@ import { defineConfig } from 'vite'
 // 这样浏览器里不存在跨域，也不需要后端放宽 CORS。
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rolldownOptions: {
+      output: {
+        // 按依赖职责拆包：Markdown 渲染链只在对话页需要，独立成块后能和其他
+        // vendor 并行加载，也避免首屏主包逼近 1 MB。
+        codeSplitting: {
+          groups: [
+            // zrender 先于 echarts 匹配，避免两块都落进 500 kB 以上的单块。
+            { name: 'zrender', test: /node_modules[\\/]zrender[\\/]/, priority: 31 },
+            { name: 'echarts', test: /node_modules[\\/]echarts[\\/]/, priority: 30 },
+            {
+              name: 'markdown',
+              test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-|hast-|micromark|property-information|space-separated-tokens|comma-separated-tokens|html-url-attributes|vfile)/,
+              priority: 20,
+            },
+            { name: 'vendor', test: /node_modules/, priority: 10 },
+          ],
+        },
+      },
+    },
+  },
   resolve: {
     // 路径别名必须三处一致：这里、tsconfig.json 的 paths、components.json 的 aliases。
     // 只改一处会出现"编辑器能跳转、构建报模块找不到"的不对称错误。

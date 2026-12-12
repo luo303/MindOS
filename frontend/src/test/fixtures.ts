@@ -1,4 +1,5 @@
 import type { AuthUser } from '@/api/auth'
+import type { ActivityItem, OverviewStats, QASeriesPoint } from '@/api/stats'
 import type {
   ChatModel,
   ChunkView,
@@ -108,6 +109,32 @@ export function chunkFixture(overrides: Partial<ChunkView> = {}): ChunkView {
 
 export function documentListFixture(docs: DocumentView[]): DocumentList {
   return { items: docs, total: docs.length, limit: 20, offset: 0 }
+}
+
+/** 工作台概览：数值刻意互不相同，避免断言时张冠李戴。 */
+export function overviewStatsFixture(overrides: Partial<OverviewStats> = {}): OverviewStats {
+  return {
+    documents: { total: 12, ready: 9, pending: 2, failed: 1, trend_14d: [0, 1, 2, 1, 3, 2, 1] },
+    todos: { open: 4, in_progress: 2, done_today: 3, total: 18 },
+    memories: { total: 7, pending_candidates: 2, auto_ratio: 0.6 },
+    conversations: { total: 5, today: 1 },
+    qa: { total_14d: 42, answered_ratio: 0.86, avg_latency_ms: 1200 },
+    ...overrides,
+  }
+}
+
+export function qaSeriesFixture(): QASeriesPoint[] {
+  return [
+    { date: '2026-12-10', answered: 3, refused: 1, ungrounded: 0, avg_latency_ms: 900, tokens: 400 },
+    { date: '2026-12-11', answered: 2, refused: 0, ungrounded: 1, avg_latency_ms: 1100, tokens: 350 },
+  ]
+}
+
+export function activityFixture(): ActivityItem[] {
+  return [
+    { type: 'document_imported', title: '导入了《设计笔记》', at: '2026-12-12T08:00:00Z', link: '/knowledge?doc=7' },
+    { type: 'todo_completed', title: '完成了「整理笔记」', at: '2026-12-12T07:00:00Z', link: '/tasks' },
+  ]
 }
 
 /** 一条对话模型配置。api_key 只给 hint，与后端"永不返回完整 Key"一致。 */

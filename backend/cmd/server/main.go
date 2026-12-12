@@ -24,6 +24,7 @@ import (
 	platformmcp "github.com/luo303/mindos/backend/internal/platform/mcp"
 	"github.com/luo303/mindos/backend/internal/platform/oauth"
 	"github.com/luo303/mindos/backend/internal/router"
+	"github.com/luo303/mindos/backend/internal/stats"
 	"github.com/luo303/mindos/backend/internal/task"
 	"github.com/luo303/mindos/backend/internal/todo"
 )
@@ -208,5 +209,6 @@ func run() error {
 		Ask:         chat.NewHandler(chats.chat),
 		Todos:       todo.NewHandler(chats.todos),
 		Memories:    memory.NewHandler(chats.memories),
+		Stats:       stats.NewHandler(stats.NewRepository(db)),
 	}, log)
 }
