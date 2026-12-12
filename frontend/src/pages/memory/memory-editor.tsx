@@ -3,7 +3,6 @@ import { useState } from 'react'
 
 import { describeError } from '@/api/errors'
 import { createMemory, memoryKeys, updatePreference, type Preference } from '@/api/memory'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Drawer } from '@/components/ui/drawer'
 import { Input } from '@/components/ui/input'
@@ -35,6 +34,7 @@ export function MemoryEditor({ item, onClose }: { item?: Preference; onClose: ()
       await client.invalidateQueries({ queryKey: memoryKeys.preferences })
       onClose()
     },
+    onError: (error) => notify(`保存记忆失败：${describeError(error)}`, 'error'),
   })
   return (
     <Drawer open title={title} onClose={onClose}>
@@ -55,7 +55,6 @@ export function MemoryEditor({ item, onClose }: { item?: Preference; onClose: ()
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pinned && !scope.trim()} disabled={!!scope.trim()} onChange={(event) => setPinned(event.target.checked)} /> 优先使用此全局记忆</label>
         </fieldset>
         <div className="mt-auto shrink-0 space-y-3 border-t pt-3">
-          {save.error ? <Alert>{describeError(save.error)}</Alert> : null}
           <div className="flex justify-end gap-2"><Button type="button" variant="outline" onClick={onClose}>取消</Button><Button type="submit" disabled={save.isPending || !value.trim()}>保存记忆</Button></div>
         </div>
       </form>

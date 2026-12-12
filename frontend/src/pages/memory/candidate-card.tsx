@@ -4,7 +4,6 @@ import { Link } from 'react-router'
 
 import { describeError } from '@/api/errors'
 import { decideMemoryCandidate, memoryKeys, type MemoryCandidate } from '@/api/memory'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useToast } from '@/lib/toast'
@@ -30,6 +29,7 @@ export function MemoryCandidateCard({ item, currentValue, inChat = false }: {
         queryClient.invalidateQueries({ queryKey: memoryKeys.preferences }),
       ])
     },
+    onError: (error) => notify(`处理记忆建议失败：${describeError(error)}`, 'error'),
   })
 
   return (
@@ -53,7 +53,6 @@ export function MemoryCandidateCard({ item, currentValue, inChat = false }: {
       {editing ? (
         <Textarea aria-label="建议值" value={value} maxLength={500} onChange={(event) => setValue(event.target.value)} disabled={decision.isPending} />
       ) : null}
-      {decision.error ? <Alert>{describeError(decision.error)}</Alert> : null}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={decision.isPending || (editing && !value.trim())} onClick={() => decision.mutate({ action: 'accept', value: editing ? value : undefined })}>
           {editing ? '保存修改' : '保存为记忆'}
