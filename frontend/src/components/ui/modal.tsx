@@ -15,7 +15,7 @@ type Props = {
   descriptionId?: string
 }
 
-/** 居中弹框；用于导入文件、筛选等短流程。 */
+/** 居中弹框；用于导入文件、筛选、确认等短流程。 */
 export function Modal({ open, title, onClose, children, className, dismissible = true, descriptionId }: Props) {
   const panelRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -68,7 +68,7 @@ export function Modal({ open, title, onClose, children, className, dismissible =
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/40 p-4 pt-[10vh]"
+      className="fixed inset-0 z-[80] flex items-start justify-center bg-black/60 p-4 pt-[12vh] backdrop-blur-sm"
       role="presentation"
       onMouseDown={(event) => {
         if (dismissible && event.target === event.currentTarget) {
@@ -83,10 +83,14 @@ export function Modal({ open, title, onClose, children, className, dismissible =
         aria-modal="true"
         aria-label={title}
         aria-describedby={descriptionId}
-        className={cn('bg-background max-h-full w-full max-w-lg overflow-y-auto rounded-2xl border p-4 shadow-2xl outline-none', className)}
+        className={cn(
+          'max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-border-hover bg-surface p-4 shadow-2xl outline-none',
+          'motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95',
+          className,
+        )}
       >
         <header className="mb-3 flex items-center justify-between gap-3">
-          <h2 className="text-base font-semibold">{title}</h2>
+          <h2 className="text-sm font-semibold text-primary">{title}</h2>
           <Button variant="ghost" size="icon" data-modal-close aria-label="关闭弹框" onClick={onClose} disabled={!dismissible}>
             <X aria-hidden="true" />
           </Button>

@@ -1,36 +1,26 @@
 import { cva, type VariantProps } from 'class-variance-authority'
 import type { ButtonHTMLAttributes } from 'react'
 
-import { clearGlassPointer, followGlassPointer } from '@/lib/glass-pointer'
 import { cn } from '@/lib/utils'
 
-/**
- * 按钮样式表（shadcn/ui 结构）：变体用 cva 声明，默认值集中在 defaultVariants。
- *
- * 没有实现 shadcn 的 `asChild`：那需要引入 @radix-ui/react-slot，
- * 而项目里"按钮样式的链接"用 `buttonVariants()` 直接给 Link 加类就够了，
- * 不值得为语法糖多一个运行时依赖。
- */
-// 只在文件内使用，不导出：组件目录的 .tsx 若同时导出函数与组件，
-// react-refresh 无法判断该热更新组件还是模块，ESLint 会直接报错。
+/** Linear 风格按钮：紧凑、低对比、单一强调色。 */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-sm font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-accent/50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0",
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90',
-        destructive: 'bg-destructive text-white shadow-xs hover:bg-destructive/90',
-        outline: 'border bg-card/65 shadow-xs hover:bg-accent hover:text-accent-foreground',
-        spotlight: 'glass-spotlight justify-start border border-border bg-white leading-none text-foreground shadow-xs dark:bg-card [&>svg]:-translate-y-[0.5px] [&>svg]:shrink-0',
-        secondary: 'bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80',
-        ghost: 'hover:bg-accent hover:text-accent-foreground',
-        link: 'text-primary underline-offset-4 hover:underline',
+        default: 'bg-accent text-white hover:bg-accent-hover',
+        destructive: 'bg-danger/90 text-white hover:bg-danger',
+        outline: 'border border-border bg-transparent text-primary hover:bg-surface-hover',
+        secondary: 'bg-surface-hover text-primary hover:bg-surface-active',
+        ghost: 'text-secondary hover:bg-surface-hover hover:text-primary',
+        link: 'text-accent underline-offset-4 hover:underline',
       },
       size: {
-        default: 'h-9 px-4 py-2 has-[>svg]:px-3',
-        sm: 'h-9 gap-1.5 px-3 has-[>svg]:px-2.5',
-        lg: 'h-10 px-6 has-[>svg]:px-4',
-        icon: 'size-9',
+        default: 'h-8 px-3',
+        sm: 'h-7 gap-1 px-2 text-xs',
+        lg: 'h-9 px-4',
+        icon: 'size-8',
       },
     },
     defaultVariants: {
@@ -42,28 +32,13 @@ const buttonVariants = cva(
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & VariantProps<typeof buttonVariants>
 
-export function Button({ className, variant, size, type = 'button', disabled, onPointerMove, onPointerLeave, onPointerCancel, ...props }: ButtonProps) {
-  const spotlight = variant === 'spotlight'
-  // type 默认 button：不写的话 <button> 落在 form 里默认 submit，
-  // 这是个只有触发时才发现的坑，所以组件层统一兜底。
+export function Button({ className, variant, size, type = 'button', ...props }: ButtonProps) {
+  // type 默认 button：不写的话 <button> 落在 form 里默认 submit。
   return (
     <button
       data-slot="button"
       type={type}
-      disabled={disabled}
       className={cn(buttonVariants({ variant, size, className }))}
-      onPointerMove={spotlight && !disabled ? (event) => {
-        onPointerMove?.(event)
-        if (!event.defaultPrevented) followGlassPointer(event)
-      } : onPointerMove}
-      onPointerLeave={spotlight ? (event) => {
-        clearGlassPointer(event)
-        onPointerLeave?.(event)
-      } : onPointerLeave}
-      onPointerCancel={spotlight ? (event) => {
-        clearGlassPointer(event)
-        onPointerCancel?.(event)
-      } : onPointerCancel}
       {...props}
     />
   )

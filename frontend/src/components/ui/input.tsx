@@ -27,8 +27,8 @@ export function Input({ className, type = 'text', onClick, ...props }: InputHTML
       type={type}
       onClick={isPicker ? handlePickerClick : onClick}
       className={cn(
-        'border-input bg-background flex h-9 w-full min-w-0 rounded-md border px-3 py-1 text-sm shadow-xs transition-[color,box-shadow] outline-none',
-        'placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-[3px]',
+        'flex h-8 w-full min-w-0 rounded-md border border-border bg-transparent px-2.5 py-1 text-sm text-primary transition-colors outline-none',
+        'placeholder:text-tertiary hover:border-border-hover focus-visible:border-accent focus-visible:ring-1 focus-visible:ring-accent/40',
         'disabled:cursor-not-allowed disabled:opacity-50',
         isPicker && 'cursor-pointer read-only:cursor-default',
         className,

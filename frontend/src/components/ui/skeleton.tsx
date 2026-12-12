@@ -7,7 +7,7 @@ export function Skeleton({ className, ...props }: HTMLAttributes<HTMLDivElement>
     <div
       data-slot="skeleton"
       aria-hidden="true"
-      className={cn('skeleton-breathe rounded-md', className)}
+      className={cn('skeleton rounded-md', className)}
       {...props}
     />
   )
