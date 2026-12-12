@@ -1,28 +1,35 @@
+import { Loader2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 
-import { describeError } from '@/api/errors'
 import type { MCPConfiguration } from '@/api/mcp'
 import type { MCPAuthMode, MCPConnection } from '@/api/types'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
+import { cn } from '@/lib/utils'
+
+import { CheckboxRow, FormField } from './form-controls'
 
 type Props = {
   connection?: MCPConnection
   oauthAvailable: boolean
   working: boolean
-  error: Error | null
   onClose: () => void
   onSave: (input: MCPConfiguration) => void
 }
 
-export function MCPConnectionDialog({ connection, oauthAvailable, working, error, onClose, onSave }: Props) {
+const authChoices: ReadonlyArray<{ value: MCPAuthMode; label: string; hint: string }> = [
+  { value: 'bearer', label: 'Bearer / 无认证', hint: '请求头携带固定令牌，适合自建或内网服务。' },
+  { value: 'oauth', label: 'OAuth', hint: '跳转到授权服务登录，适合支持 OAuth 的公网服务。' },
+]
+
+export function MCPConnectionDialog({ connection, oauthAvailable, working, onClose, onSave }: Props) {
   const [mode, setMode] = useState<MCPAuthMode>(connection?.auth_mode ?? 'bearer')
   const [clearCredential, setClearCredential] = useState(false)
   const [enteringSecret, setEnteringSecret] = useState(false)
   const hasBearer = connection?.auth_mode !== 'oauth' && connection?.has_bearer_token
   const hasClientSecret = connection?.oauth_has_client_secret === true
+  const canChooseAuth = oauthAvailable || connection?.auth_mode === 'oauth'
 
   function changeMode(next: MCPAuthMode) {
     if (next === mode) return
@@ -54,54 +61,94 @@ export function MCPConnectionDialog({ connection, oauthAvailable, working, error
     })
   }
 
+  const currentHint = authChoices.find((choice) => choice.value === mode)?.hint
+
   return (
     <Modal open title={connection ? '编辑 MCP 连接' : '添加 MCP 连接'} onClose={onClose} dismissible={!working} className="max-w-lg">
-      <form onSubmit={handleSubmit} className="grid gap-4" aria-busy={working}>
-        <fieldset disabled={working} className="grid gap-3">
-          <label className="grid gap-1 text-sm">连接名称<Input name="name" data-initial-focus required maxLength={100} defaultValue={connection?.name} /></label>
-          <label className="grid gap-1 text-sm">公网 HTTPS MCP 端点<Input name="endpoint" type="url" placeholder="https://example.com/mcp" required defaultValue={connection?.endpoint} /></label>
-          {oauthAvailable || connection?.auth_mode === 'oauth' ? (
-            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="认证方式">
-              <span className="text-sm">认证方式</span>
-              <Button type="button" size="sm" variant={mode === 'bearer' ? 'secondary' : 'outline'}
-                aria-pressed={mode === 'bearer'} onClick={() => changeMode('bearer')}>Bearer / 无认证</Button>
-              <Button type="button" size="sm" variant={mode === 'oauth' ? 'secondary' : 'outline'}
-                aria-pressed={mode === 'oauth'} onClick={() => changeMode('oauth')}>OAuth</Button>
+      <form onSubmit={handleSubmit} className="space-y-6" aria-busy={working}>
+        <fieldset disabled={working} className="space-y-4">
+          <FormField label="连接名称">
+            {(id) => <Input id={id} name="name" data-initial-focus required maxLength={100} defaultValue={connection?.name} placeholder="例如：团队文档库" />}
+          </FormField>
+          <FormField label="公网 HTTPS MCP 端点" hint="只接受公网 HTTPS 地址，不能指向内网。">
+            {(id) => <Input id={id} name="endpoint" type="url" placeholder="https://example.com/mcp" required defaultValue={connection?.endpoint} />}
+          </FormField>
+        </fieldset>
+
+        {canChooseAuth ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-primary">认证方式</p>
+            <div role="group" aria-label="认证方式" className="inline-flex rounded-lg border border-border bg-surface-hover p-0.5">
+              {authChoices.map((choice) => {
+                const active = mode === choice.value
+                return (
+                  <button
+                    key={choice.value}
+                    type="button"
+                    aria-pressed={active}
+                    disabled={working}
+                    onClick={() => changeMode(choice.value)}
+                    className={cn(
+                      'rounded-md px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                      active ? 'bg-surface text-primary shadow-sm' : 'text-secondary hover:text-primary',
+                    )}
+                  >
+                    {choice.label}
+                  </button>
+                )
+              })}
             </div>
-          ) : null}
+            <p className="text-[11px] leading-4 text-tertiary">{currentHint}</p>
+          </div>
+        ) : null}
+
+        <fieldset disabled={working} className="space-y-4">
           {mode === 'oauth' ? (
             <>
-              <label className="grid gap-1 text-sm">客户端 ID<Input name="clientId" required defaultValue={connection?.oauth_client_id} /></label>
-              <label className="grid gap-1 text-sm">客户端秘密（可选）
-                <Input name="clientSecret" type="password" autoComplete="new-password" disabled={clearCredential}
-                  placeholder={hasClientSecret ? '留空保留已保存秘密' : undefined}
-                  onChange={(event) => setEnteringSecret(event.target.value !== '')} />
-              </label>
-              {hasClientSecret ? (
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={clearCredential} onChange={(event) => setClearCredential(event.target.checked)} />
-                  清除已有客户端秘密
-                </label>
-              ) : null}
-              <label className="grid gap-1 text-sm">授权服务 Issuer
-                <Input name="issuer" type="url" defaultValue={connection?.oauth_issuer}
-                  required={!clearCredential && (enteringSecret || hasClientSecret)} />
-              </label>
+              <FormField label="客户端 ID">
+                {(id) => <Input id={id} name="clientId" required defaultValue={connection?.oauth_client_id} />}
+              </FormField>
+              <FormField
+                label="客户端秘密（可选）"
+                hint={hasClientSecret ? '已保存一个秘密。留空保留，勾选下方选项可清除。' : '公开客户端可以不填。'}
+              >
+                {(id) => (
+                  <div className="space-y-2">
+                    <Input id={id} name="clientSecret" type="password" autoComplete="new-password" disabled={clearCredential}
+                      onChange={(event) => setEnteringSecret(event.target.value !== '')} />
+                    {hasClientSecret ? (
+                      <CheckboxRow label="清除已有客户端秘密" checked={clearCredential} onChange={(event) => setClearCredential(event.target.checked)} />
+                    ) : null}
+                  </div>
+                )}
+              </FormField>
+              <FormField label="授权服务 Issuer" hint="填写了客户端秘密时必须提供。">
+                {(id) => (
+                  <Input id={id} name="issuer" type="url" defaultValue={connection?.oauth_issuer}
+                    required={!clearCredential && (enteringSecret || hasClientSecret)} />
+                )}
+              </FormField>
             </>
           ) : (
-            <>
-              <label className="grid gap-1 text-sm">Bearer 令牌（可选）<Input name="token" type="password" autoComplete="new-password" disabled={clearCredential}
-                placeholder={hasBearer ? '留空保留已保存令牌' : undefined} /></label>
-              {hasBearer ? (
-                <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={clearCredential} onChange={(event) => setClearCredential(event.target.checked)} />清除已有令牌</label>
-              ) : null}
-            </>
+            <FormField label="Bearer 令牌（可选）" hint={hasBearer ? '已保存一个令牌。留空保留，勾选下方选项可清除。' : '端点不需要认证时留空。'}>
+              {(id) => (
+                <div className="space-y-2">
+                  <Input id={id} name="token" type="password" autoComplete="new-password" disabled={clearCredential} />
+                  {hasBearer ? (
+                    <CheckboxRow label="清除已有令牌" checked={clearCredential} onChange={(event) => setClearCredential(event.target.checked)} />
+                  ) : null}
+                </div>
+              )}
+            </FormField>
           )}
         </fieldset>
-        {error ? <Alert>{describeError(error)}</Alert> : null}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" disabled={working} onClick={onClose}>取消</Button>
-          <Button type="submit" disabled={working}>{working ? '保存中…' : '保存连接'}</Button>
+
+        <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
+          <Button type="button" variant="ghost" size="sm" disabled={working} onClick={onClose}>取消</Button>
+          <Button type="submit" size="sm" disabled={working}>
+            {working ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
+            {working ? '保存中…' : '保存连接'}
+          </Button>
         </div>
       </form>
     </Modal>

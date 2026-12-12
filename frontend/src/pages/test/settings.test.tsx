@@ -32,6 +32,59 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
 }
 
 describe('设置页', () => {
+  it('侧栏分类导航跟随滚动：滚动到哪个区块，高亮就落在哪里', async () => {
+    // jsdom 的 getBoundingClientRect 恒为 0，导航正是靠它判断"哪个区块顶部
+    // 已越过判定线"。这里按区块 id 提供一套自上而下的 top，模拟真实视口：
+    // 当前滚动位置下（判定线约在容器顶+24px）最多只有一个区块算是"当前"。
+    const makeRect = (top: number): DOMRect => ({
+      top, bottom: top + 200, left: 0, right: 1200, width: 1200, height: 200, x: 0, y: top, toJSON: () => {},
+    })
+    const mockRect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const top =
+        this.id === 'settings-models' ? 80 :
+        this.id === 'settings-mcp' ? 320 :
+        this.id === 'settings-status' ? 620 :
+        this.id === 'settings-runtime' ? 940 : 0
+      return makeRect(top)
+    })
+    stubSuccessFetch()
+    renderApp('/settings')
+    await screen.findByText('PostgreSQL')
+
+    const sidebar = document.querySelector('.module-sidebar')
+    expect(sidebar).not.toBeNull()
+    const active = () => sidebar!.querySelector('button[aria-current="location"]')?.textContent?.trim()
+
+    // 顶部：只有第一个区块在判定线之上
+    expect(active()).toBe('对话模型')
+
+    // 滚动到 MCP：判定线是 scroller.top+24=24，MCP 顶压在 20（≤24），
+    // 系统状态以下仍 >24，所以最后一个越过判定线的是 MCP。
+    mockRect.mockImplementation(function (this: HTMLElement) {
+      const top =
+        this.id === 'settings-models' ? -200 :
+        this.id === 'settings-mcp' ? 20 :
+        this.id === 'settings-status' ? 300 :
+        this.id === 'settings-runtime' ? 600 : 0
+      return makeRect(top)
+    })
+    document.querySelector('[data-settings-scroll]')?.dispatchEvent(new Event('scroll'))
+    // setState 后渲染是异步的，等 React commit 再断言。
+    await waitFor(() => expect(active()).toBe('MCP 连接'))
+
+    // 继续滚到运行配置：四个区块顶全部 ≤24，最后一个（运行配置）胜出。
+    mockRect.mockImplementation(function (this: HTMLElement) {
+      const top =
+        this.id === 'settings-models' ? -500 :
+        this.id === 'settings-mcp' ? -280 :
+        this.id === 'settings-status' ? -60 :
+        this.id === 'settings-runtime' ? 20 : 0
+      return makeRect(top)
+    })
+    document.querySelector('[data-settings-scroll]')?.dispatchEvent(new Event('scroll'))
+    await waitFor(() => expect(active()).toBe('运行配置'))
+  })
+
   it('设置页不再提供 GitHub 账号绑定', async () => {
     const fetchMock = stubSuccessFetch()
     renderApp('/settings')
@@ -121,11 +174,11 @@ describe('设置页', () => {
 
     const first = renderApp('/settings?mcp_oauth=failed')
     let mcp = within(screen.getByRole('region', { name: 'MCP 连接' }))
-    expect(mcp.getByRole('alert')).toHaveTextContent('MCP 授权失败')
+    expect(await screen.findByRole('alert')).toHaveTextContent('MCP 授权失败')
     const authorize = await mcp.findByRole('button', { name: '授权' })
     expect(mcp.getByText('待授权')).toBeInTheDocument()
     expect(mcp.getByRole('button', { name: '删除' })).toBeEnabled()
-    expect(mcp.queryByRole('checkbox', { name: '启用 团队服务' })).not.toBeInTheDocument()
+    expect(mcp.queryByRole('switch', { name: '启用 团队服务' })).not.toBeInTheDocument()
     expect(mcp.queryByRole('button', { name: '测试并刷新' })).not.toBeInTheDocument()
     await user.click(authorize)
     expect(assign).toHaveBeenCalledExactlyOnceWith(authorizationUrl)
@@ -133,17 +186,19 @@ describe('设置页', () => {
 
     renderApp('/settings?mcp_oauth=authorized')
     mcp = within(screen.getByRole('region', { name: 'MCP 连接' }))
-    expect(mcp.getByText('MCP 授权成功')).toBeInTheDocument()
+    expect(await screen.findByText('MCP 授权成功')).toBeInTheDocument()
     expect(await mcp.findByRole('button', { name: '重新授权' })).toBeEnabled()
     expect(mcp.getByRole('button', { name: '测试并刷新' })).toBeEnabled()
-    expect(mcp.getByRole('checkbox', { name: '启用 团队服务' })).toBeEnabled()
-    expect(mcp.getByRole('combobox', { name: 'search 的授权方式' })).toHaveValue('approval_required')
+    expect(mcp.getByRole('switch', { name: '启用 团队服务' })).toBeEnabled()
+    // 授权后拿到了工具，但列表仍默认折叠，要点「1 个工具」才展开。
+    await user.click(await mcp.findByRole('button', { name: /1 个工具/ }))
+    expect(mcp.getByRole('combobox', { name: 'search 的授权方式' })).toHaveTextContent('每次审批')
     await user.click(mcp.getByRole('button', { name: '解除授权' }))
     const confirm = within(screen.getByRole('dialog', { name: '解除 MCP 授权' }))
     await user.click(confirm.getByRole('button', { name: '确认解除' }))
     expect(revoke).toHaveBeenCalledTimes(1)
     expect(await mcp.findByRole('button', { name: '授权' })).toBeEnabled()
-    expect(mcp.queryByRole('combobox', { name: 'search 的授权方式' })).not.toBeInTheDocument()
+    expect(mcp.queryByRole('button', { name: /1 个工具/ })).not.toBeInTheDocument()
   })
 
   it('公开 OAuth 客户端可省略秘密和 Issuer', async () => {
@@ -192,25 +247,68 @@ describe('设置页', () => {
     vi.stubGlobal('fetch', fetchMock)
     renderApp('/settings')
 
-    const toggle = await screen.findByRole('checkbox', { name: '启用 文档服务' })
+    const toggle = await screen.findByRole('switch', { name: '启用 文档服务' })
     expect(toggle).not.toBeChecked()
     await user.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
     await user.click(toggle)
     await waitFor(() => expect(toggle).not.toBeChecked())
 
+    // 工具列表默认折叠：先确认看不到工具，再点「1 个工具」展开。
+    expect(screen.queryByRole('combobox', { name: 'search 的授权方式' })).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /1 个工具/ }))
+    expect(await screen.findByRole('combobox', { name: 'search 的授权方式' })).toBeInTheDocument()
+
     const description = screen.getByText('搜索已发布的文档')
     expect(description).not.toBeVisible()
     await user.click(screen.getByText('search', { exact: true }))
     expect(description).toBeVisible()
 
+    // 自绘下拉：打开列表后选择"信任为只读"，必须先经过确认。
     const policy = screen.getByRole('combobox', { name: 'search 的授权方式' })
-    await user.selectOptions(policy, 'trusted_read')
+    await user.click(policy)
+    await user.click(screen.getByRole('option', { name: /信任为只读/ }))
     const dialog = screen.getByRole('dialog', { name: '信任为只读' })
     expect(dialog).toHaveTextContent('发送模型生成的参数')
     await user.click(within(dialog).getByRole('button', { name: '取消' }))
-    expect(policy).toHaveValue('disabled')
+    // 取消后授权方式保持"禁用"，也没有向服务器提交任何变更。
+    expect(policy).toHaveTextContent('禁用')
     expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/tools/7'))).toBe(false)
+  })
+
+  it('工具较多的连接展开后可按名称或说明过滤', async () => {
+    const user = userEvent.setup()
+    const original = stubSuccessFetch().getMockImplementation()
+    const tool = (id: number, name: string, description: string): MCPConnection['tools'][number] =>
+      ({ id, version: 1, name, description, policy: 'approval_required', trusted_read_allowed: true })
+    const connection: MCPConnection = {
+      id: 5, name: '代码托管', endpoint: 'https://example.net/mcp', enabled: true, version: 1,
+      has_bearer_token: true,
+      tools: [tool(1, 'create_branch', '创建分支'), tool(2, 'delete_file', '删除文件'), tool(3, 'get_me', '读取当前账号'),
+        tool(4, 'list_tags', '列出标签'), tool(5, 'merge_pull_request', '合并请求'), tool(6, 'fork_repository', '复刻仓库'),
+        tool(7, 'search_issues', '搜索议题')],
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/mcp/connections')) return jsonResponse(envelope({ items: [connection] }))
+      return original?.(url)
+    }))
+    renderApp('/settings')
+
+    await user.click(await screen.findByRole('button', { name: '7 个工具' }))
+    const search = screen.getByRole('textbox', { name: '搜索 代码托管 的工具' })
+    expect(screen.getAllByRole('combobox')).toHaveLength(7)
+
+    await user.type(search, 'iss')
+    expect(screen.getAllByRole('combobox')).toHaveLength(1)
+    expect(screen.getByRole('combobox', { name: 'search_issues 的授权方式' })).toBeInTheDocument()
+
+    await user.clear(search)
+    await user.type(search, '删除')
+    expect(screen.getByRole('combobox', { name: 'delete_file 的授权方式' })).toBeInTheDocument()
+
+    await user.type(search, 'zzz')
+    expect(screen.getByText('没有匹配的工具。')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
   })
 
   it('MCP 编辑不回填令牌，未更换时也不会把空令牌提交为清除', async () => {
@@ -274,8 +372,8 @@ describe('设置页', () => {
 
     await user.click(await screen.findByRole('button', { name: '测试' }))
     const notifications = await screen.findByRole('region', { name: '工作区通知' })
-    const navigation = screen.getByRole('navigation', { name: '主导航' })
-    expect(navigation.closest('header')?.nextElementSibling).toBe(notifications)
+    // 通知是覆盖在页面上的浮层：导航仍在，模型列表也不会被提示条挤占。
+    expect(screen.getByRole('navigation', { name: '主导航' })).toBeInTheDocument()
     const toast = within(notifications).getByRole('status')
     expect(toast).toHaveTextContent('操作成功')
     expect(toast).toHaveTextContent('连通 · spark · 23 ms')
@@ -346,7 +444,8 @@ describe('设置页', () => {
 
     renderApp('/settings')
 
-    expect(screen.getAllByText('正在加载')).toHaveLength(2)
+    // 系统状态、运行配置、对话模型三块各自有加载占位
+    expect(screen.getAllByText('正在加载')).toHaveLength(3)
   })
 
   it('成功时展示依赖、迁移与脱敏配置', async () => {
@@ -361,9 +460,9 @@ describe('设置页', () => {
     expect(screen.getByText('已是最新')).toBeInTheDocument()
     expect(screen.getByText(/当前版本 1 \/ 代码最新 1/)).toBeInTheDocument()
     expect(screen.getByText('未配置模型 · 未配置')).toBeInTheDocument()
-    expect(screen.getByText('128,000')).toBeInTheDocument()
-    expect(screen.getByText('8,192')).toBeInTheDocument()
-    expect(screen.getByText('6,400')).toBeInTheDocument()
+    expect(screen.getByText('128,000 tokens')).toBeInTheDocument()
+    expect(screen.getByText('8,192 tokens')).toBeInTheDocument()
+    expect(screen.getByText('6,400 tokens')).toBeInTheDocument()
     expect(screen.getByText('24')).toBeInTheDocument()
     // 对话模型卡片独立请求 /chat-models，也要渲染出来
     expect(await screen.findByText('讯飞 Spark')).toBeInTheDocument()

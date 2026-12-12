@@ -13,7 +13,7 @@ it('清除已保存的 OAuth 客户端秘密时可以同时清除 Issuer', async
       auth_mode: 'oauth', oauth_client_id: 'team-app', oauth_has_client_secret: true,
       oauth_issuer: 'https://identity.example.net', oauth_status: 'authorized', has_bearer_token: false, tools: [],
     }}
-    oauthAvailable working={false} error={null} onClose={vi.fn()} onSave={onSave}
+    oauthAvailable working={false} onClose={vi.fn()} onSave={onSave}
   />)
 
   const clear = screen.getByRole('checkbox', { name: '清除已有客户端秘密' })

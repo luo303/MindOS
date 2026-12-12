@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
-import { useState } from 'react'
+import { Cable, ChevronDown, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { describeError } from '@/api/errors'
@@ -10,33 +10,72 @@ import {
 } from '@/api/mcp'
 import type { MCPConnection, MCPPolicy } from '@/api/types'
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
-import { StatusPill } from '@/components/status-pill'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
+import { Select, type SelectOption } from '@/components/ui/select'
 import { useToast } from '@/lib/toast'
 import { useAuthorization } from '@/lib/use-authorization'
+import { cn } from '@/lib/utils'
 
 import { MCPConnectionDialog } from './mcp-connection-dialog'
+import { SettingsPanel, Switch } from './settings-layout'
 
 type MutationAction = () => Promise<unknown>
 type Dialog =
-  | { mode: 'add' }
   | { mode: 'edit' | 'delete' | 'revoke'; connection: MCPConnection }
   | { mode: 'trust'; connection: MCPConnection; tool: MCPConnection['tools'][number] }
 
-export function MCPConnectionsCard() {
+/** 与工具授权下拉一一对应；文案说明每种方式的后果，而不只是名字。 */
+const policyOptions: readonly SelectOption[] = [
+  { value: 'disabled', label: '禁用', description: 'Lore 不能调用' },
+  { value: 'approval_required', label: '每次审批', description: '调用前先问你' },
+  { value: 'trusted_read', label: '信任为只读', description: '自动发送参数' },
+]
+
+function policyOptionsFor(tool: MCPConnection['tools'][number]): readonly SelectOption[] {
+  return tool.trusted_read_allowed
+    ? policyOptions
+    : policyOptions.filter((option) => option.value !== 'trusted_read')
+}
+
+/**
+ * MCP 连接列表：列表、工具授权与各类弹框。
+ * 「添加连接」按钮在区块标题上，由设置页持有开关（dialogOpen）；
+ * 部署未启用 MCP 时卡片忽略这个开关，不会弹出注定保存失败的表单。
+ */
+export function MCPConnectionsCard({
+  dialogOpen,
+  onDialogOpenChange,
+}: {
+  dialogOpen: boolean
+  onDialogOpenChange: (open: boolean) => void
+}) {
   const query = useQuery({ queryKey: mcpKeys.all, queryFn: ({ signal }) => fetchMCPConnections(signal) })
   const queryClient = useQueryClient()
   const notify = useToast()
   const [params, setParams] = useSearchParams()
   const callback = params.get('mcp_oauth')
   const [dialog, setDialog] = useState<Dialog | null>(null)
+  // 工具列表默认折叠：一个连接可能有几十个工具，全部平铺会把下面的区块挤出视野。
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
+  const [toolSearch, setToolSearch] = useState<Record<number, string>>({})
+  const toggleExpanded = (id: number) =>
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      return next
+    })
   const authorization = useAuthorization(startMCPOAuth)
   const mutation = useMutation({
     mutationFn: (action: MutationAction) => action(),
     gcTime: 0,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: mcpKeys.all }),
+    onError: (error) => notify(`MCP 操作失败：${describeError(error)}`, 'error'),
   })
   const working = mutation.isPending || authorization.isPending
   const oauthAvailable = query.data?.oauth_available === true
@@ -48,13 +87,48 @@ export function MCPConnectionsCard() {
     setParams(next, { replace: true })
   }
 
+  // OAuth 回调结果通过查询参数带回：提示一次并清掉参数，刷新不重复弹。
+  // 清参后 callback 变为 null，effect 会再次执行并直接返回。
+  useEffect(() => {
+    if (callback !== 'authorized' && callback !== 'failed') return
+    if (callback === 'authorized') {
+      notify('MCP 授权成功')
+    } else {
+      notify('MCP 授权失败，请重试。', 'error')
+    }
+    const next = new URLSearchParams(params)
+    next.delete('mcp_oauth')
+    setParams(next, { replace: true })
+  }, [callback, notify, params, setParams])
+
+  const authorizationError = authorization.error
+  useEffect(() => {
+    if (authorizationError) {
+      notify(`MCP 授权失败：${describeError(authorizationError)}`, 'error')
+    }
+  }, [authorizationError, notify])
+
+  // 外部打开新增弹框时，清掉上一次操作留下的进行中状态和错误。
+  // 只在"关 → 开"的那一刻执行；reset 是稳定引用，不依赖每次渲染都新建的结果对象。
+  const resetAuthorization = authorization.reset
+  const resetMutation = mutation.reset
+  const wasDialogOpen = useRef(dialogOpen)
+  useEffect(() => {
+    if (dialogOpen && !wasDialogOpen.current) {
+      resetAuthorization()
+      resetMutation()
+    }
+    wasDialogOpen.current = dialogOpen
+  }, [dialogOpen, resetAuthorization, resetMutation])
+
   function openDialog(next: Dialog) {
     authorization.reset()
     mutation.reset()
     setDialog(next)
   }
 
-  function handleAction(action: MutationAction, message: string, closeDialog = false) {
+  /** closeDialog 用于弹框流程：成功后由调用方决定关闭哪个弹框。 */
+  function handleAction(action: MutationAction, message: string, closeDialog = false, onDone?: () => void) {
     authorization.reset()
     mutation.mutate(action, {
       onSuccess: () => {
@@ -63,6 +137,7 @@ export function MCPConnectionsCard() {
           setDialog(null)
         }
         notify(message)
+        onDone?.()
       },
     })
   }
@@ -73,153 +148,223 @@ export function MCPConnectionsCard() {
     authorization.start(id)
   }
 
+  const items = query.data?.items ?? []
+  const mcpEnabled = query.data?.enabled === true
+
   return (
-    <section aria-labelledby="mcp-heading" className="glass-surface flex flex-col gap-4 p-4 sm:p-6">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="mcp-heading" className="font-semibold">MCP 连接</h2>
-        {query.data?.enabled ? (
-          <Button size="sm" variant="secondary" disabled={working} onClick={() => openDialog({ mode: 'add' })}>
-            <Plus aria-hidden="true" /> 添加连接
-          </Button>
-        ) : null}
-      </header>
-      {callback === 'failed' ? <Alert>MCP 授权失败，请重试。</Alert> : null}
-      {callback === 'authorized' ? <p className="text-sm" role="status">MCP 授权成功</p> : null}
-      {query.isPending ? <p role="status" className="text-muted-foreground text-sm">读取中…</p> : null}
-      {query.isError ? <Alert>{describeError(query.error)} <Button size="sm" variant="ghost" disabled={query.isFetching} onClick={() => void query.refetch()}>重试</Button></Alert> : null}
-      {query.data?.enabled === false ? <p className="text-muted-foreground text-sm">此部署未启用 MCP</p> : null}
-      {!dialog && mutation.error ? <Alert>{describeError(mutation.error)}</Alert> : null}
-      {authorization.error ? <Alert>{describeError(authorization.error)}</Alert> : null}
-      {query.data?.items.length ? (
-        <div className="divide-y border-y">
-          {query.data.items.map((connection) => {
+    <SettingsPanel aria-busy={query.isPending}>
+      {query.isPending ? (
+        <p role="status" className="px-4 py-6 text-xs text-tertiary">读取中…</p>
+      ) : query.error ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 px-4 py-5">
+          <p className="min-w-0 text-xs break-words text-danger">{describeError(query.error)}</p>
+          <Button size="sm" variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>重试</Button>
+        </div>
+      ) : query.data?.enabled === false ? (
+        <p className="px-4 py-6 text-xs text-tertiary">此部署未启用 MCP。</p>
+      ) : items.length === 0 ? (
+        <p className="px-4 py-6 text-xs leading-5 text-tertiary">还没有外部连接。添加后，Lore 可以在对话中调用其中的工具。</p>
+      ) : (
+        <ul className="divide-y divide-border">
+          {items.map((connection) => {
             const oauth = connection.auth_mode === 'oauth'
             const authorized = connection.oauth_status === 'authorized'
             const ready = !oauth || authorized
+            const authorizing = authorization.isPending && authorization.variables === connection.id
+            const keyword = (toolSearch[connection.id] ?? '').trim().toLowerCase()
+            const visibleTools = keyword
+              ? connection.tools.filter(
+                  (tool) =>
+                    tool.name.toLowerCase().includes(keyword) ||
+                    tool.description?.toLowerCase().includes(keyword),
+                )
+              : connection.tools
             return (
-              <article key={connection.id} className="min-w-0 space-y-2 py-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
+              <li key={connection.id} className="px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-hover text-secondary">
+                    <Cable size={15} />
+                  </span>
+                  <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="min-w-0 font-medium wrap-anywhere">{connection.name}</h3>
-                      {oauth ? <StatusPill tone={authorized ? 'ok' : 'warn'}>{authorized ? '已授权' : '待授权'}</StatusPill> : null}
+                      <span className="text-[13px] font-medium break-words text-primary">{connection.name}</span>
+                      {oauth ? (
+                        <span className={authorized ? 'text-[11px] text-success' : 'text-[11px] text-warning'}>
+                          {authorized ? '已授权' : '待授权'}
+                        </span>
+                      ) : null}
+                      {ready && connection.tools.length > 0 ? (
+                        <button
+                          type="button"
+                          aria-expanded={expanded.has(connection.id)}
+                          onClick={() => toggleExpanded(connection.id)}
+                          className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-px text-[11px] text-tertiary transition-colors hover:border-border-hover hover:text-primary"
+                        >
+                          <ChevronDown className={cn('size-3 transition-transform', expanded.has(connection.id) && 'rotate-180')} aria-hidden="true" />
+                          {connection.tools.length} 个工具
+                        </button>
+                      ) : null}
                     </div>
-                    <p className="text-muted-foreground text-xs wrap-anywhere">{connection.endpoint}</p>
+                    <p className="truncate text-xs text-tertiary" title={connection.endpoint}>{connection.endpoint}</p>
                     {oauth && connection.oauth_issuer ? (
-                      <dl className="text-muted-foreground flex flex-wrap gap-x-2 text-xs">
-                        <dt>授权服务 Issuer</dt>
-                        <dd className="min-w-0 wrap-anywhere">{connection.oauth_issuer}</dd>
-                      </dl>
+                      <p className="truncate text-xs text-tertiary" title={connection.oauth_issuer}>{connection.oauth_issuer}</p>
                     ) : null}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-1 gap-y-2">
+                  <div className="flex shrink-0 items-center gap-1">
+                    {/* 一行里操作很多：授权相关的两个降为弱化样式，让「测试并刷新」和开关保持突出。 */}
                     {oauth && oauthAvailable ? (
-                      <Button size="sm" variant="outline" disabled={working} onClick={() => authorize(connection.id)}>
-                        {authorization.isPending && authorization.variables === connection.id ? '正在打开授权页面…' : authorized ? '重新授权' : '授权'}
+                      <Button size="sm" variant="ghost" className="text-tertiary hover:text-primary" disabled={working} onClick={() => authorize(connection.id)}>
+                        {authorizing ? '正在打开授权页面…' : authorized ? '重新授权' : '授权'}
                       </Button>
                     ) : null}
                     {ready ? (
-                      <Button size="sm" variant="outline" disabled={working} onClick={() => handleAction(() => refreshMCPConnection(connection.id), 'MCP 工具目录已刷新')}>
+                      <Button size="sm" variant="ghost" disabled={working} onClick={() => handleAction(() => refreshMCPConnection(connection.id), 'MCP 工具目录已刷新')}>
+                        <RefreshCw aria-hidden="true" />
                         测试并刷新
                       </Button>
                     ) : null}
                     {oauth && authorized ? (
-                      <Button size="sm" variant="ghost" disabled={working} onClick={() => openDialog({ mode: 'revoke', connection })}>解除授权</Button>
+                      <Button size="sm" variant="ghost" className="text-tertiary hover:text-primary" disabled={working} onClick={() => openDialog({ mode: 'revoke', connection })}>解除授权</Button>
                     ) : null}
                     <Button size="sm" variant="ghost" disabled={working} onClick={() => openDialog({ mode: 'edit', connection })}>编辑</Button>
-                    <Button size="sm" variant="ghost" disabled={working} onClick={() => openDialog({ mode: 'delete', connection })}>删除</Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-tertiary hover:text-danger"
+                      disabled={working}
+                      onClick={() => openDialog({ mode: 'delete', connection })}
+                    >
+                      <Trash2 aria-hidden="true" />
+                      删除
+                    </Button>
+                    {/* 未就绪（OAuth 尚未授权）时没有"启用"可言：不渲染，而不是渲染一个禁用的开关 */}
                     {ready ? (
-                      <label className="flex min-h-9 cursor-pointer items-center gap-1.5 px-2 text-sm has-disabled:cursor-default has-disabled:opacity-50"
-                        title="Lore 可在对话中向此服务发送已授权的工具参数">
-                        <input type="checkbox" className="size-4 accent-primary" aria-label={`启用 ${connection.name}`} checked={connection.enabled} disabled={working}
-                          onChange={(event) => {
-                            const enabled = event.target.checked
-                            handleAction(() => saveMCPConnection({ enabled }, connection.id), enabled ? 'MCP 连接已启用' : 'MCP 连接已停用')
-                          }} />
-                        用于对话
-                      </label>
+                      <Switch
+                        ariaLabel={`启用 ${connection.name}`}
+                        checked={connection.enabled}
+                        disabled={working}
+                        onChange={(enabled) =>
+                          handleAction(() => saveMCPConnection({ enabled }, connection.id), enabled ? 'MCP 连接已启用' : 'MCP 连接已停用')
+                        }
+                      />
                     ) : null}
                   </div>
                 </div>
-                {ready && connection.tools.length > 0 ? (
-                  <ul aria-label={`${connection.name}的工具`} className="divide-y rounded-lg border px-3">
-                    {connection.tools.map((tool) => (
-                      <li key={tool.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 py-2">
-                        {tool.description ? (
-                          <details className="pt-1.5 text-sm wrap-anywhere">
-                            <summary className="cursor-pointer font-medium">{tool.name}</summary>
-                            <p className="text-muted-foreground mt-1 text-xs">{tool.description}</p>
-                          </details>
-                        ) : <p className="pt-1.5 text-sm font-medium wrap-anywhere">{tool.name}</p>}
+
+                {ready && connection.tools.length > 0 && expanded.has(connection.id) ? (
+                  <div className="mt-3">
+                    {connection.tools.length > 6 ? (
+                      <div className="relative mb-2">
+                        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-tertiary" aria-hidden="true" />
+                        <Input
+                          aria-label={`搜索 ${connection.name} 的工具`}
+                          placeholder="搜索工具…"
+                          value={toolSearch[connection.id] ?? ''}
+                          onChange={(event) =>
+                            setToolSearch((current) => ({ ...current, [connection.id]: event.target.value }))
+                          }
+                          className="h-7 pl-7 text-xs"
+                        />
+                      </div>
+                    ) : null}
+                    {visibleTools.length === 0 ? (
+                      <p className="px-1 py-3 text-xs text-tertiary">没有匹配的工具。</p>
+                    ) : (
+                    <ul aria-label={`${connection.name}的工具`} className="divide-y divide-border rounded-lg border border-border">
+                    {visibleTools.map((tool) => (
+                      <li key={tool.id} className="flex items-start gap-3 py-2 pe-2 ps-3">
+                        <div className="min-w-0 flex-1 pt-0.5">
+                          {tool.description ? (
+                            <details className="text-xs">
+                              <summary className="cursor-pointer font-medium break-words text-primary">{tool.name}</summary>
+                              <p className="mt-1 break-words text-tertiary">{tool.description}</p>
+                            </details>
+                          ) : (
+                            <p className="font-medium break-words text-primary">{tool.name}</p>
+                          )}
+                        </div>
                         {tool.unsupported_reason ? (
-                          <span className="text-muted-foreground py-1.5 text-xs">参数格式不受支持</span>
+                          <span className="pt-1 text-[11px] text-tertiary">参数格式不受支持</span>
                         ) : (
-                          <select aria-label={`${tool.name} 的授权方式`} value={tool.policy} disabled={working}
-                            className="bg-background min-h-8 rounded-md border px-2 text-sm disabled:opacity-50"
-                            onChange={(event) => {
-                              const policy = event.target.value as MCPPolicy
+                          <Select
+                            ariaLabel={`${tool.name} 的授权方式`}
+                            value={tool.policy}
+                            options={policyOptionsFor(tool)}
+                            disabled={working}
+                            align="right"
+                            onChange={(value) => {
+                              const policy = value as MCPPolicy
                               if (policy === 'trusted_read') {
                                 openDialog({ mode: 'trust', connection, tool })
                                 return
                               }
                               handleAction(() => setMCPPolicy(connection.id, tool, policy), '工具授权已更新')
-                            }}>
-                            <option value="disabled">禁用</option>
-                            <option value="approval_required">每次审批</option>
-                            {tool.trusted_read_allowed ? <option value="trusted_read">信任为只读</option> : null}
-                          </select>
+                            }}
+                          />
                         )}
                       </li>
                     ))}
-                  </ul>
+                    </ul>
+                    )}
+                  </div>
                 ) : null}
-              </article>
+              </li>
             )
           })}
-        </div>
-      ) : null}
+        </ul>
+      )}
+
       {dialog?.mode === 'delete' ? (
         <DeleteConfirmDialog title="删除 MCP 连接" targetName={dialog.connection.name}
           consequence="已发出的外部操作不会撤销，历史审批仍保留。"
-          pending={working} error={mutation.error} onCancel={() => setDialog(null)}
+          pending={working} onCancel={() => setDialog(null)}
           onConfirm={() => handleAction(() => deleteMCPConnection(dialog.connection.id), 'MCP 连接已删除', true)} />
       ) : null}
-      {dialog?.mode === 'add' || dialog?.mode === 'edit' ? (
+      {dialogOpen && mcpEnabled ? (
         <MCPConnectionDialog
-          connection={dialog.mode === 'edit' ? dialog.connection : undefined} oauthAvailable={oauthAvailable}
-          working={working} error={mutation.error} onClose={() => setDialog(null)}
-          onSave={(input) => handleAction(() => saveMCPConnection(input, dialog.mode === 'edit' ? dialog.connection.id : undefined), 'MCP 连接已保存', true)} />
+          oauthAvailable={oauthAvailable}
+          working={working} onClose={() => onDialogOpenChange(false)}
+          onSave={(input) => handleAction(() => saveMCPConnection(input), 'MCP 连接已保存', false, () => onDialogOpenChange(false))} />
+      ) : null}
+      {dialog?.mode === 'edit' ? (
+        <MCPConnectionDialog
+          connection={dialog.connection} oauthAvailable={oauthAvailable}
+          working={working} onClose={() => setDialog(null)}
+          onSave={(input) => handleAction(() => saveMCPConnection(input, dialog.connection.id), 'MCP 连接已保存')} />
       ) : null}
       {dialog?.mode === 'revoke' ? (
         <Modal open title="解除 MCP 授权" dismissible={!working} onClose={() => setDialog(null)} className="max-w-sm">
-          <div className="grid gap-3">
-            <p className="text-muted-foreground text-sm wrap-anywhere">解除后，「{dialog.connection.name}」将停用，工具权限将清除。</p>
-            {mutation.error ? <Alert>{describeError(mutation.error)}</Alert> : null}
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="ghost" data-initial-focus disabled={working} onClick={() => setDialog(null)}>取消</Button>
-              <Button size="sm" variant="destructive" disabled={working} onClick={() => {
-                clearCallback()
-                handleAction(() => revokeMCPOAuth(dialog.connection.id), 'MCP 授权已解除', true)
-              }}>{working ? '解除中…' : '确认解除'}</Button>
-            </div>
+          <p className="text-sm leading-6 text-secondary">
+            解除后，「<span className="text-primary">{dialog.connection.name}</span>」将停用，工具权限将清除。
+          </p>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" data-initial-focus disabled={working} onClick={() => setDialog(null)}>取消</Button>
+            <Button size="sm" variant="destructive" disabled={working} onClick={() => {
+              clearCallback()
+              handleAction(() => revokeMCPOAuth(dialog.connection.id), 'MCP 授权已解除', true)
+            }}>{working ? '解除中…' : '确认解除'}</Button>
           </div>
         </Modal>
       ) : null}
       {dialog?.mode === 'trust' ? (
         <Modal open title="信任为只读" dismissible={!working} onClose={() => setDialog(null)} className="max-w-sm">
-          <div className="grid gap-3">
-            <p className="text-sm break-words">{dialog.connection.name} / {dialog.tool.name}</p>
-            <p className="text-muted-foreground text-sm">确认工具无外部副作用后再信任。连接启用期间，Lore 可在对话中自动发送模型生成的参数。</p>
-            {mutation.error ? <Alert>{describeError(mutation.error)}</Alert> : null}
-            <div className="flex justify-end gap-2">
-              <Button size="sm" variant="ghost" data-initial-focus disabled={working} onClick={() => setDialog(null)}>取消</Button>
-              <Button size="sm" disabled={working} onClick={() => handleAction(
-                () => setMCPPolicy(dialog.connection.id, dialog.tool, 'trusted_read'), '工具授权已更新', true,
-              )}>确认信任</Button>
+          <div className="flex items-start gap-3">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-warning/10 text-warning">
+              <ShieldCheck className="size-4" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 space-y-2 text-sm leading-6 text-secondary">
+              <p className="break-words text-primary">{dialog.connection.name} / {dialog.tool.name}</p>
+              <p>确认工具无外部副作用后再信任。连接启用期间，Lore 可在对话中自动发送模型生成的参数。</p>
             </div>
+          </div>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" data-initial-focus disabled={working} onClick={() => setDialog(null)}>取消</Button>
+            <Button size="sm" disabled={working} onClick={() => handleAction(
+              () => setMCPPolicy(dialog.connection.id, dialog.tool, 'trusted_read'), '工具授权已更新', true,
+            )}>确认信任</Button>
           </div>
         </Modal>
       ) : null}
-    </section>
+    </SettingsPanel>
   )
 }
