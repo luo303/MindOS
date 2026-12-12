@@ -64,6 +64,7 @@ describe('待办操作', () => {
     await user.click(drawer.getByRole('button', { name: '创建' }))
 
     expect(await screen.findByText(created.title)).toBeVisible()
+    expect(await screen.findByText('待办已创建')).toBeVisible()
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(write).toHaveBeenCalledExactlyOnceWith('POST', '/api/v1/todos', expect.objectContaining({
       body: JSON.stringify({ title: created.title, description: '', priority: 2, due_at: null }),
@@ -95,7 +96,7 @@ describe('待办操作', () => {
     await user.type(title, updated.title)
     await user.click(save)
 
-    expect(await editor.findByRole('alert')).toHaveTextContent('保存失败，请重试')
+    expect(await screen.findByRole('alert')).toHaveTextContent('保存失败，请重试')
     expect(title).toHaveValue(updated.title)
     await user.click(save)
     expect(await screen.findByText(updated.title)).toBeVisible()
@@ -160,7 +161,7 @@ describe('待办操作', () => {
     const confirmation = within(screen.getByRole('dialog', { name: '删除待办' }))
     const confirm = confirmation.getByRole('button', { name: '确认删除' })
     await user.click(confirm)
-    expect(await confirmation.findByRole('alert')).toHaveTextContent('删除失败，请重试')
+    expect(await screen.findByRole('alert')).toHaveTextContent('删除失败，请重试')
     expect(screen.getByRole('button', { name: '删除待办' })).toBeVisible()
     await user.click(confirm)
 

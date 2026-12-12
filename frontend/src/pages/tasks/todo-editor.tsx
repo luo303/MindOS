@@ -1,9 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 
-import { describeError } from '@/api/errors'
 import type { CreateTodoInput, Todo } from '@/api/todos'
-import { Alert } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -34,12 +32,11 @@ function toISO(local: string): string | null {
 type Props = {
   todo: Todo | null
   saving: boolean
-  error: Error | null
   onCancel: () => void
   onSubmit: (input: CreateTodoInput) => void
 }
 
-export function TodoEditor({ todo, saving, error, onCancel, onSubmit }: Props) {
+export function TodoEditor({ todo, saving, onCancel, onSubmit }: Props) {
   const [title, setTitle] = useState(todo?.title ?? '')
   const [description, setDescription] = useState(todo?.description ?? '')
   const [priority, setPriority] = useState(String(todo?.priority ?? 2))
@@ -87,7 +84,6 @@ export function TodoEditor({ todo, saving, error, onCancel, onSubmit }: Props) {
         </div>
       </fieldset>
       <div className="mt-auto shrink-0 space-y-3 pt-2">
-        {error ? <Alert>{describeError(error)}</Alert> : null}
         <div className="flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={saving}>取消</Button>
           <Button type="submit" size="sm" disabled={!canSubmit}>
