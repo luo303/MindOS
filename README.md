@@ -35,7 +35,7 @@ MindOS 是一个多用户、集中部署的 AI 个人工作空间：团队统一
 | Agent | Go 原生 ReAct、PostgreSQL JSON 快照、OpenAI 兼容请求 SDK |
 | 实时 | SSE（流式回答与执行轨迹） |
 | 模型 | OpenAI 兼容 API，LLM 与 Embedding 均可替换 |
-| 前端 | React + TypeScript + Vite + Tailwind CSS + shadcn/ui |
+| 前端 | React + TypeScript + Vite + Tailwind CSS + shadcn/ui + ECharts |
 | 部署 | 服务端集中部署，Docker + Docker Compose；用户通过浏览器访问 |
 
 ## 仓库结构
@@ -282,7 +282,7 @@ GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https
 
 已完成：工程基线（配置、日志、中间件、探针、优雅关闭）、数据库迁移与系统状态、前端骨架、文本文档入库（Markdown / TXT / 笔记）、文档管理（幂等导入、删除、重索引、分类与标签筛选）、异步任务链路（事务写 outbox → RabbitMQ → 消费端更新 tasks，含退避重试、取消、崩溃恢复与兜底对账）、分块向量化（切分后排 `document.embed` 任务，`vector(1024)` + HNSW，支持重建与批量回填）。
 
-多轮会话与待办审批、亮/暗主题、Markdown 正文、会话级流式恢复和失败诊断也已完成。
+多轮会话与待办审批、Linear 风格深色优先界面、命令面板与键盘导航、工作台统计图表与跨模块活动流、Markdown 正文、会话级流式恢复和失败诊断也已完成。
 
 向量模型是可选的：`EMBEDDING_*` 三项全空时导入照常，向量状态显示 `skipped`；配置后点「补齐向量」即可为已有文档补算。设计取舍见 [分块向量化归档](specs/archive/embedding.md)。
 

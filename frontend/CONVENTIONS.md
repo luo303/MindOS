@@ -78,11 +78,13 @@
 
 ## 7. 异步与副作用
 
-- 交互组件先复用 `src/components/ui/`：Button、Input、Textarea、Select、Toast、Drawer、Modal；列表当前项用 `SlidingPill`；正文用 `components/markdown.tsx`。新增基础组件前先确认已有实现无法满足。
-- 侧栏顶部操作用 `Button variant="spotlight"`，复用 `Card interactive` 的光斑和边框高光，不做倾斜。
+- 交互组件先复用 `src/components/ui/`：Button、Input、Textarea、Select、Toast、Drawer、Modal；正文用 `components/markdown.tsx`。新增基础组件前先确认已有实现无法满足。
+- 列表当前项用低对比背景（`bg-surface-active`）标识，并设置 `aria-current="page"`；不要再叠滑动胶囊或光斑。按钮用 `Button` 的 `default` / `outline` / `secondary` / `ghost`，没有 `spotlight` 变体。
 - `Drawer` 用于需要持续编辑的侧栏表单，抽屉和遮罩通过 Portal 挂到 `body`，不继承页面间距或滚动。`Modal` 用于上传、筛选、确认或模型配置等短流程。不要用页面顶部内联表单替代。
-- 删除统一使用 `components/delete-confirm-dialog.tsx`，调用方只提供目标、后果、请求状态和回调。默认聚焦取消，提交期间锁定确认和关闭入口，失败留在弹框内重试。
-- 一次性操作结果走共享 `useToast()`，在主导航下方展示，自动消失且可手动关闭。已完成用 `success`，失败用 `error`，仅受理或说明用 `info`；不要保存一份页面内状态重复渲染。需要纠正表单、继续审批或重试加载的错误用就地 `Alert` / `ErrorState`；后台轮询不弹 Toast。
+- 删除统一使用 `components/delete-confirm-dialog.tsx`，调用方只提供目标、后果、请求状态和回调。默认聚焦取消，提交期间锁定确认和关闭入口；失败时弹框保持打开，原因用 Toast 提示，可直接重试。
+- **一次性操作结果一律走共享 `useToast()`**，在视口底部居中展示，自动消失且可手动关闭。已完成用 `success`，失败用 `error`，仅受理或说明用 `info`；不要在按钮附近再渲染结果文本，也不要保存一份页面内状态重复渲染。`ToastProvider` 只在 `App` 根部挂一次，登录页和业务页共用。成功、失败都要有提示：保存、删除、导入、测试、授权、登录/注册/退出等都适用。
+- 就地展示只保留两类：数据加载失败（`ErrorState` 或带重试的加载错误）和字段级输入校验（格式、长度等即时提示）。它们需要持续可见或紧贴输入项，不改成 Toast；后台轮询不弹 Toast。
+- 图表统一走 `src/components/chart.tsx`，颜色从 `src/components/chart-config.ts` 读取 CSS 变量，不写死十六进制；只有工作台用到 ECharts，保持懒加载和独立分包，不把图表依赖引回首屏。
 
 - 异步结果通过返回值传递，不顺手改外部作用域变量。
 - 请求、上传、定时器、订阅都要考虑清理与竞态；状态更新前确认当前请求仍有效（Query 的 `signal` 已经处理大半，别再叠一层手写逻辑）。

@@ -13,6 +13,7 @@ MindOS 是集中部署的多用户 Web 应用：一套服务端供所有用户�
 | `chat`、`chatmodel` | 会话、消息、历史上下文、SSE、审批恢复；模型配置与密钥管理 |
 | `agent`、`approval`、`todo` | 原生模型循环、工具与预算；审批记录；个人待办 |
 | `memory` | 长期记忆、版本与证据、候选确认、异步提炼和召回 |
+| `stats` | 只读聚合统计：工作台概览、问答时间序列、知识与记忆分布、跨模块活动流 |
 | `outbox`、`dispatch`、`task`、`reaper` | 可靠投递、消费编排、任务状态与对账 |
 | `platform`、`httpx` | 基础设施连接及客户端；统一响应与错误，`httpx` 不引用其他项目包 |
 
@@ -35,6 +36,7 @@ MindOS 是集中部署的多用户 Web 应用：一套服务端供所有用户�
 - `platform/oauth` 提供授权码、PKCE、短期一次性状态及令牌交换。`mcp` 按账号和连接加密保存外部授权，读取有效凭据后走原 MCP 传输。GitHub 登录和 MCP 授权各自使用专用回调和状态绑定。
 - 用户可配对话模型；API Key 加密存储，不在响应或日志中输出。可选 `query_knowledge` 经独立只读角色和 PostgreSQL RLS 查文档元数据，不读正文或执行写操作；普通业务查询仍使用应用层隔离。
 - JSON API 使用 `httpx` 信封；SSE 使用 `type`、`seq`、`payload`。`request_id` 和安全的错误分类用于服务端排查，界面显示可处理的错误说明，不展示底层技术字段。
+- `stats` 提供 `/stats/overview`、`/stats/qa`、`/stats/knowledge`、`/stats/memory` 与 `/activity`，所有查询都是只读聚合，并显式带 `owner_id`。`/stats/qa` 用 `generate_series` 补齐缺失日期，保证图表时间轴连续；`/activity` 在同一 SQL 中合并文档导入、记忆创建、待办完成和会话开始，排序与 limit 在数据库完成。工作台前端只消费这些接口，不在浏览器里扫描列表计算统计。新增能力不引入数据库迁移。
 
 ## 对话、Agent 与记忆
 

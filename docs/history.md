@@ -661,6 +661,23 @@ ReAct 循环，为后续挂记忆、任务、统计等工具留出扩展点。�
 - 验证：在 `MINDOS_TEST_DSN` 与 `MINDOS_TEST_REDIS_ADDR` 下执行 `go test -race -count=1 ./...` 全绿；miniredis 覆盖窗口、TTL、降级、恢复和熔断状态机，真实 Redis 覆盖 Lua 原子性与并发上限。前端 `npm run lint && npm run test && npm run build` 通过（21 个测试文件、129 个用例）。本机分别以 `memory`、Redis 可用和 Redis 不可达三种配置启动：前两者正常监听，后者记录降级告警后继续启动。实际 HTTP 登录验证中，未配置可信代理时伪造 `X-Forwarded-For` 无法绕过限流；配置可信代理并启用 Redis 后，第 11 次登录返回 429，Redis key 落在转发后的客户端 IP 上，ZSET 为 10 条成员、TTL 约 59 秒。
 - 设计见 [归档规格](../specs/archive/redis-auth-rate-limit/design.md)。
 
+### Linear 风格前端完全重构与只读统计（2026-12-12）
+
+- 视图层整体重写，不复用旧页面与样式：深色优先的语义令牌、48px 图标栏 + 232px 模块侧栏、⌘K 命令面板、`g d/c/k/m/t/s` 序列快捷键、CSS 过渡与 `prefers-reduced-motion` 降级。对话和知识库由页面自带列表面板，模块侧栏不再重复渲染；窄屏隐藏模块侧栏、保留图标栏，模块内导航由页内标签/筛选承担。旧 `workspace-nav.tsx`、`sliding-pill.tsx`、`glass-pointer.ts`、`workspace.css` 已删除，导航定义收敛到 `src/app/modules.ts`。
+- 六个业务页与登录/注册/404 全部换为 Linear 密度。锁定的契约保持不变：`src/api/*` 既有实现、`pages/chat/live.ts`、SSE 解析与审批恢复没有改动（diff 为空），只替换视图层。工作台新增 KPI、近 14 天回答质量堆叠柱状图、关键指标与活动流；ECharts 按需加载并通过 rolldown `codeSplitting` 分成 chart/zrender/echarts 三个包，主包约 170 KB。
+- 新增只读 `backend/internal/stats`：所有查询显式按 `owner_id` 过滤，聚合在 SQL 完成。`/stats/qa` 用 `generate_series` 补齐 14 天，`/activity` 用一条 SQL 合并文档导入、记忆创建、待办完成和会话开始，并在数据库完成排序与 limit。没有新增迁移。
+- 真库联调修掉三个会在空账号或真实数据下触发的问题：`Total14d` 被 GORM 映射为 `total14d`，别名写成 `total_14d` 时字段静默为零；聚合的除法和 `FILTER` 会产出 NULL，比例与覆盖率统一用 `COALESCE`；`Scan(&stats)` 会把统计结构里的切片字段当关联关系，分块覆盖率改扫只含标量的临时结构。空数组统一归一化为 `[]`，避免前端拿到 `null`。
+- 验证：前端 `npm run lint` 通过，`npx vitest run` 为 20 个文件 / 125 个用例，`npm run build` 通过；后端 `gofmt -l`、`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...` 均通过。`stats` 集成测试在未配置 `MINDOS_TEST_DSN` 时跳过，空账号零值、账号隔离与连续时间轴目前由真库浏览器检查覆盖，尚未在本轮本地跑集成断言。
+- 浏览器走查（1536×639 与 390×844）：工作台、对话、知识库、记忆、待办、设置、404、命令面板、深/亮主题、Ctrl+K、过滤与 Enter、`g d`、`?` 均通过；真库 `/stats/knowledge` 的 500 修复后复查正常。验收后恢复用户原来的亮色偏好，后端保留在 `/tmp/mindos-server.log` 运行。
+- 设计稿中的高级可视化（待办看板/热力图、记忆来源图、独立质量页、知识图谱）与底部状态栏未实现，已在需求和设计中列明延后；不把未做的部分写成已交付。规格与任务见 [Linear 重构规格](../specs/active/linear-ui-rewrite/requirements.md)。本轮未提交。
+
+### 操作反馈统一 Toast（2026-12-12）
+
+- 用户操作的结果统一改为底部 Toast：登录/注册/退出、文档导入与笔记保存、文档元信息与删除、待办新建/更新/删除/批量删除、记忆保存与候选决策、对话删除、审批提交失败、对话模型保存/测试/删除、MCP 保存/删除/授权/刷新/工具授权。成功和失败都有提示，不再在按钮旁渲染 `Alert` 或结果段落。
+- `ToastProvider` 从 `AppShell` 提到 `App` 根部，覆盖登录页与业务页；路由跳转不会卸载提示。登录页的 GitHub 回调结果与授权失败改为进入页面时提示一次。`DeleteConfirmDialog` 只负责确认交互，删除成功/失败由调用方 Toast。
+- 就地展示只保留两类：数据加载失败（`ErrorState` 或带重试的加载错误）与字段级输入校验（标签格式、密码长度等）。它们需要持续可见或紧贴输入项，不改成一次性的 Toast。
+- 验证：`npm run lint` 通过，`npx vitest run` 20 个文件 / 125 个用例通过，`npm run build` 通过；失败路径用例改为断言根节点的 Toast 文案。
+
 ## 4. 未做的事与结论
 
 暂不实现、但已经有判断的能力。写清触发条件，避免"想起来就做"或"重新调研一遍"。
@@ -670,6 +687,7 @@ ReAct 循环，为后续挂记忆、任务、统计等工具留出扩展点。�
 | PDF 文本层解析 | 未实现，`.pdf` 返回 415 | 出现真实 PDF 导入需求，且样本以可提取文本层为主 |
 | 网页正文抽取 | 未实现，无对应接口 | 需要把外部文章长期沉淀进知识库 |
 | OCR 扫描件识别 | 未规划 | 有扫描件需求，且已独立评估 OCR 服务成本 |
+| 高级可视化（待办看板/热力图、记忆来源图、独立质量页、知识图谱） | 设计稿列出，本次未实现 | 用户确认需要时，基于现有 `/stats/*` 与页面结构迭代 |
 
 **PDF 选型调研结论（2026-11-09，记下来免得重做）**：纯 Go 生态里中文 PDF 提取普遍脆弱。
 

@@ -16,7 +16,7 @@ MindOS 是一个多用户、集中部署的 AI 个人知识与行动工作空间
 | 存储与检索 | PostgreSQL 16 + pgvector 为事实库；可选 Elasticsearch 8.15.3 读模型；MinIO 存导入文件原文 |
 | 异步 | PostgreSQL `outbox` / `tasks` + RabbitMQ 3.13；Redis 7 在 Compose 中，不是问答必需组件 |
 | Agent | Go 原生循环、OpenAI 兼容请求 SDK、PostgreSQL JSON 断点、SSE |
-| 前端 | React 19、TypeScript 6、Vite 8、Tailwind CSS 4、shadcn/ui、React Router 8、TanStack Query 5 |
+| 前端 | React 19、TypeScript 6、Vite 8、Tailwind CSS 4、shadcn/ui、React Router 8、TanStack Query 5、ECharts 6（按需加载） |
 | 前端工具 | Node 24.22.1、npm 11.19.1 为本机验证版本；ESLint 10、Vitest 5 + Testing Library |
 
 依赖版本以 [Go 模块](backend/go.mod)、[前端配置](frontend/package.json)、[npm 锁文件](frontend/package-lock.json) 和 [Compose](deployments/docker-compose.yml) 为准。验证统一用 npm，不混用两个锁文件来推断解析版本。
@@ -26,7 +26,7 @@ MindOS 是一个多用户、集中部署的 AI 个人知识与行动工作空间
 | 路径 | 职责 |
 | --- | --- |
 | `backend/cmd/server/`、`backend/cmd/migrate/` | 服务依赖装配与启停；独立 SQL 迁移入口 |
-| `backend/internal/` | `auth` 账号；`knowledge` 内容与检索；`chat` 会话、批次恢复和 SSE；`agent` 原生循环与工具；`approval` 审批记录读取；`chatmodel` 模型配置；`memory` 长期记忆；`todo` 待办 |
+| `backend/internal/` | `auth` 账号；`knowledge` 内容与检索；`chat` 会话、批次恢复和 SSE；`agent` 原生循环与工具；`approval` 审批记录读取；`chatmodel` 模型配置；`memory` 长期记忆；`todo` 待办；`stats` 只读聚合统计 |
 | `backend/internal/platform/`、`backend/internal/router/`、`backend/internal/httpx/` | 基础设施适配、路由装配、HTTP 响应与错误 |
 | `backend/internal/{outbox,dispatch,task,reaper}/` | 投递、消费编排、任务状态与兜底对账 |
 | `backend/migrations/` | 成对维护的数据库正向与回滚 SQL |
