@@ -17,7 +17,7 @@ Status: Draft
   - 对应需求：`R-03`、`R-09`、`NFR-02`
   - 改动文件：`backend/internal/agent/runtime_tools.go`（执行处发出参数预览、状态、耗时）、`builder.go` 及各工具文件（`search_knowledge`/`query_knowledge`/`search_memory`/待办/MCP 的 summarizer）、对应单测。
   - 验收方式：`go test -race -count=1 ./internal/agent`；逐工具断言摘要、空结果、失败与密钥脱敏。
-- [ ] T-04：SSE、持久化与审批恢复
+- [x] T-04：SSE、持久化与审批恢复
   - 对应需求：`R-01`、`R-04`、`R-05`、`R-06`、`R-07`
   - 改动文件：`backend/internal/chat/handler.go`（`agent_status`/`done` 载荷）、`events.go`、`ask_service.go`、`batch_service.go`（成功、失败、恢复都写 trace）、相关 chat 测试。
   - 验收方式：`go test -race -count=1 ./internal/chat`；SSE 事件契约、done.trace、暂停-恢复连续、失败不影响回答。
