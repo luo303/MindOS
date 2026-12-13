@@ -1,0 +1,76 @@
+# 内置常见 MCP 服务商：需求
+
+Status: Draft
+
+## 背景与目标
+
+当前 MCP 连接要求用户自己填写公网端点、OAuth 客户端 ID、可选的客户端密钥和 Issuer（`frontend/src/pages/settings/mcp-connection-dialog.tsx`；后端校验见 `backend/internal/mcp/service.go` 的 `Create`/`validOAuthConfig`）。这适合自建或冷门服务，但对 GitHub 这类常见服务，普通用户既不知道端点，也拿不到该部署的 OAuth App 凭据，等于不可用。
+
+目标：由部署方（项目所有者）在环境变量里为本部署登记各内置服务商的 OAuth App 凭据；登录用户在设置页看到内置服务商列表，点「连接」并在服务商页面授权后即可使用工具，无需了解端点与 OAuth 细节。冷门服务继续走现有自定义连接。
+
+## 范围与非目标
+
+- 范围：
+  - 后端新增内置服务商注册表（固定 ID、名称、描述、官方文档链接、MCP 端点、固定的 OAuth 端点与 scopes），凭据来自环境变量。
+  - 新增接口：列出内置服务商（含本部署是否已配置）；一键连接（创建或复用连接并返回授权 URL）。
+  - `mcp_connections` 增加 `provider` 列与 `(owner_id, provider)` 部分唯一索引：同一账号每个内置服务商最多一条连接。
+  - OAuth 流程：内置服务商使用固定端点，不再做动态发现；对不返回 `iss` 的服务商按固定元数据豁免 RFC 9207 校验（安全取舍见设计）。
+  - 前端 MCP 设置页新增「内置服务」表格：按服务商分行展示名称、说明与状态；已配置的提供「连接」/「重新授权」，未配置的显示「部署方未配置」与官方文档链接；授权回调后自动刷新工具目录并启用连接。自定义连接仍使用下方现有列表。
+  - 内置连接不允许改端点、鉴权方式或客户端凭据；删除、解除授权、启用/停用、工具授权策略与自定义连接一致。
+  - 文档：`.env.example`、README 环境变量表、架构与开发记录。
+- 非目标：
+  - 不支持动态客户端注册（DCR）。本版只收录允许部署方预注册 OAuth App 的服务商；需要 DCR 的服务商留待后续。
+  - 不为同一服务商支持多个账号连接（每个账号每个服务商一条）；不提供管理员网页配置凭据，凭据只来自环境变量。
+  - 不改变自定义 Bearer/OAuth 连接的创建与编辑流程。
+  - 不在用户未点击的情况下自动创建连接或发起授权。
+
+## 内置服务商清单（v1，2026-12-13 按官方文档核实）
+
+| ID | 名称 | MCP 端点 | 部署方需要提供的凭据 | 备注 |
+| --- | --- | --- | --- | --- |
+| github | GitHub | `https://api.githubcopilot.com/mcp/` | GitHub OAuth App 的 `client_id` / `client_secret` | 必须自备 OAuth App；无 MCP OAuth 元数据，不做发现；scopes 至少 `repo read:org` |
+| notion | Notion | `https://mcp.notion.com/mcp` | Public integration 的 `client_id` / `client_secret` | 官方文档明确支持复用预注册 client ID；令牌端点使用 Basic 认证 |
+| gitlab | GitLab（gitlab.com） | `https://gitlab.com/api/v4/mcp` | OAuth application 的 `client_id` / `client_secret` | 预注册 OAuth app，scope `mcp`；Self-Managed 走自定义连接 |
+| asana | Asana | `https://mcp.asana.com/v2/mcp` | MCP app 的 `client_id` / `client_secret` | 必须创建 MCP app；不要传 scope 参数；需在 Manage distribution 中选择 workspace |
+
+> 核实口径：以官方文档为准；文档没写的一律不收录。DCR（动态客户端注册）是以下服务商的首选接入方式，但 MindOS 当前未实现 DCR，因此 v1 不收录：Linear、Sentry、Cloudflare、Figma、Atlassian、Stripe（官方文档未给出预注册步骤，需实测）。Slack 虽必须预注册 Slack app，但用户令牌位于 `authed_user.access_token` 且要求硬编码 app ID，需要专门的令牌适配，v1 暂不收录。冷门服务与上述服务继续由用户自定义连接。
+>
+> 预注册入口（供部署方获取凭据）：GitHub <https://github.com/settings/applications/new>；Notion <https://www.notion.so/my-integrations>（创建 public integration）；GitLab 群组 `Settings > Applications`（或 <https://gitlab.com/-/user_settings/applications>）；Asana <https://app.asana.com/0/my-apps>。回调地址统一填 MindOS 的 `https://<你的域名>/api/v1/mcp/oauth/callback`。
+
+## 用户场景
+
+| 场景 | 角色与前置条件 | 触发和预期结果 |
+| --- | --- | --- |
+| S-01 | 部署方 | 在环境变量中填入某服务商的 OAuth App 凭据并重启；设置页该服务商显示为可连接 |
+| S-02 | 登录用户 | 在设置 → MCP 连接看到 GitHub，点「连接」，浏览器跳到 GitHub 授权页；同意后回到设置页，提示授权成功，工具目录自动加载且连接已启用 |
+| S-03 | 登录用户 | 某服务商未配置凭据：表格行为不可用状态并说明原因，提供官方文档链接；自定义连接不受影响 |
+| S-04 | 登录用户 | 已连接后重新授权、解除授权、停用或删除；行为与自定义连接一致，重新授权后目录与启用状态自动恢复 |
+| S-05 | 登录用户 | 已有自定义 OAuth/Bearer 连接；升级后列表、编辑、刷新、授权流程均不变 |
+
+## 可验证的验收标准
+
+| 需求编号 | 对应场景 | 给定 / 当 / 则 | 验收方式 |
+| --- | --- | --- | --- |
+| R-01 | S-01、S-03 | 给定已登录用户，当请求 `GET /api/v1/mcp/providers`，则返回内置服务商列表：`id`、`name`、`description`、`docs_url`、`auth_mode`、`configured`；不返回客户端 ID/密钥；MCP 未启用时与现有接口一样返回 `MCP_DISABLED` | Handler 测试断言字段与无敏感值 |
+| R-02 | S-02 | 给定服务商已配置，当请求 `POST /api/v1/mcp/providers/:provider/connect`，则为该账号创建（或复用）连接、返回 `connection` 与 `authorization_url`；重复调用不产生第二条连接 | 服务测试：首次创建、重复复用、唯一索引冲突 |
+| R-03 | S-03 | 给定服务商未配置，当点击连接或调用接口，则返回可读错误（不暴露环境变量键与内部细节），前端不发起跳转 | Handler/前端测试 |
+| R-04 | S-02 | 给定 OAuth 回调成功，当前端回到 MCP 页，则对 provider 连接自动拉取工具目录并启用；目录拉取失败时保留「已授权」状态并提示重试，不把连接误报为可用 | 前端测试 + 服务测试；失败注入 |
+| R-05 | S-04 | 给定 provider 连接，当编辑，则只允许改名称与启用状态；尝试通过接口改端点、鉴权方式或客户端凭据返回参数错误 | 服务测试逐字段拒绝 |
+| R-06 | S-04、S-05 | 给定自定义连接，当列出、创建、编辑、刷新、授权、删除，则行为与升级前一致；`provider` 为空 | 既有 MCP 测试全量回归 |
+| R-07 | S-01 | 给定凭据变更并重启，则新连接使用新凭据；已存在连接仍使用创建时加密保存的旧凭据（重启不破坏已授权连接） | 配置/服务测试；文档注明轮换方式 |
+| R-08 | S-02、S-04 | 给定服务商 OAuth 缺少 `iss` 响应（未实现 RFC 9207），当走内置连接授权，则按固定端点完成授权；自定义连接仍要求 `iss` | OAuth 流程测试（pinned provider 分支） |
+| R-09 | S-02、S-03 | 给定 MCP 设置页，当渲染内置服务区，则使用一张语义表格（列：服务商、状态、操作）；未配置服务商显示「部署方未配置」和官方文档链接且不发起连接；已连接服务商显示授权状态与「重新授权」「管理」，点击「管理」定位到下方对应连接行；窄屏下允许换行且操作不被遮挡；自定义连接列表结构不变 | 前端测试：表格语义、各状态与操作、已连接状态由 `provider` 关联连接得出、无配置时不跳转 |
+
+## 非功能要求
+
+| 需求编号 | 可验证约束 | 验收方式 |
+| --- | --- | --- |
+| NFR-01 | 凭据隔离：OAuth App 客户端密钥随连接加密保存（现有 AEAD 与 AAD 规则）；账号只能看到/操作自己的连接；日志和错误不含密钥 | 现有加密/隔离测试回归；错误路径断言 |
+| NFR-02 | 端点安全：内置端点必须是公网 HTTPS 且通过现有 `NormalizeEndpoint` 策略；固定端点写死在代码中，不可由用户输入覆盖 | 启动/单元测试拒绝非 HTTPS 或内网地址 |
+| NFR-03 | 失败安全：服务商未配置、OAuth 失败、目录拉取失败都不得留下启用但不可用的连接；授权失败不改变已有可用连接 | 失败注入测试 |
+| NFR-04 | 兼容性：`mcp_connections` 旧行 `provider` 默认空字符串；旧客户端忽略新增响应字段；现有 RPC 形状不变 | 迁移测试、旧测试回归 |
+| NFR-05 | 不新增后台任务或外部依赖；授权发现与目录拉取沿用现有超时与并发限制 | 代码审查；现有 MCP 测试 |
+
+## 待确认问题
+
+- TODO：是否需要在设置页展示「本部署未配置任何内置服务商」的部署方提示（当前计划只显示单项不可用）。
