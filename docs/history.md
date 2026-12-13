@@ -669,7 +669,8 @@ ReAct 循环，为后续挂记忆、任务、统计等工具留出扩展点。�
 - 真库联调修掉三个会在空账号或真实数据下触发的问题：`Total14d` 被 GORM 映射为 `total14d`，别名写成 `total_14d` 时字段静默为零；聚合的除法和 `FILTER` 会产出 NULL，比例与覆盖率统一用 `COALESCE`；`Scan(&stats)` 会把统计结构里的切片字段当关联关系，分块覆盖率改扫只含标量的临时结构。空数组统一归一化为 `[]`，避免前端拿到 `null`。
 - 验证：前端 `npm run lint` 通过，`npx vitest run` 为 20 个文件 / 125 个用例，`npm run build` 通过；后端 `gofmt -l`、`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...` 均通过。`stats` 集成测试在未配置 `MINDOS_TEST_DSN` 时跳过，空账号零值、账号隔离与连续时间轴目前由真库浏览器检查覆盖，尚未在本轮本地跑集成断言。
 - 浏览器走查（1536×639 与 390×844）：工作台、对话、知识库、记忆、待办、设置、404、命令面板、深/亮主题、Ctrl+K、过滤与 Enter、`g d`、`?` 均通过；真库 `/stats/knowledge` 的 500 修复后复查正常。验收后恢复用户原来的亮色偏好，后端保留在 `/tmp/mindos-server.log` 运行。
-- 设计稿中的高级可视化（待办看板/热力图、记忆来源图、独立质量页、知识图谱）与底部状态栏未实现，已在需求和设计中列明延后；不把未做的部分写成已交付。规格与任务见 [Linear 重构规格](../specs/active/linear-ui-rewrite/requirements.md)。本轮未提交。
+- 设计稿中的高级可视化（待办看板/热力图、记忆来源图、独立质量页、知识图谱）与底部状态栏未实现，已在需求和设计中列明延后；不把未做的部分写成已交付。规格与任务见 [Linear 重构规格归档](../specs/archive/linear-ui-rewrite/requirements.md)。
+- 验收后修复工作台滚动链（2026-12-13）：页面根节点缺 `h-full min-h-0` 时，内容区的 `flex: 1` 在自然高度父级里失效，超出部分被 `.main-content` 的 `overflow: hidden` 裁剪且没有滚动条，「最近活动」不可见。根节点改为 `flex h-full min-h-0 flex-col`、内容区改为 `min-h-0 flex-1 overflow-y-auto`，删除无使用方的 `.content-body`，并补布局回归断言。
 
 ### 操作反馈统一 Toast（2026-12-12）
 

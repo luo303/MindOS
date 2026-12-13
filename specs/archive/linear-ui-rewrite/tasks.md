@@ -1,6 +1,6 @@
 # Linear 风格前端完全重构：任务
 
-Status: 核心实现完成，待项目所有者验收（2026-12-12）
+Status: Implemented
 
 依据：[需求](requirements.md) · [设计](design.md)。按依赖顺序拆成可单独验证的任务。先获审核，再一次实现一个任务；相关测试通过后勾选。
 
@@ -43,9 +43,9 @@ Status: 核心实现完成，待项目所有者验收（2026-12-12）
   - 对应需求：`R-13`
   - 结果：`ToastProvider` 提到 `App` 根部，登录页与业务页共用；登录/注册/退出、保存、删除、导入、测试、授权、审批提交失败、模型/MCP 操作全部改为成功/失败 Toast；删除确认框和表单不再内联操作错误。仅保留数据加载失败与字段级校验就地展示。
   - 验证：`npm run lint`、`npx vitest run`（20 文件 / 125 用例）、`npm run build` 全过；失败路径用例改为断言根节点 Toast。
-- [ ] T-10：收尾——文档与全量验收
+- [x] T-10：收尾——文档与全量验收（2026-12-13 归档）
   - 对应需求：`R-11`、`R-12`、`NFR-01`～`NFR-05`
-  - 已完成：`frontend/README.md`、`frontend/CONVENTIONS.md`、`docs/architecture.md`、`docs/history.md` 已更新；前端三项门禁全过；后端 `gofmt`/`go build`/`go vet`/`go test -race` 全过（集成测试无 `MINDOS_TEST_DSN` 时跳过）；API/SSE/`live.ts` diff 为空；桌面与 390px 窄屏浏览器走查完成。
-  - 未完成：S-01 的窄屏抽屉改为图标栏 + 页内导航（已在需求中修订）；设计稿中的高级可视化延后（见 [design.md](design.md) 实现差异）；规格归档与 `Status: Implemented` 标记需等项目所有者验收后进行。
+  - 已完成：`frontend/README.md`、`frontend/CONVENTIONS.md`、`docs/architecture.md`、`docs/history.md` 已更新；前端门禁全过（lint、tsc、vitest 20 文件 / 127 用例、build）；后端 `gofmt`/`go build`/`go vet`/`go test -race` 全过（集成测试无 `MINDOS_TEST_DSN` 时跳过）；API/SSE/`live.ts` diff 为空；桌面与 390px 窄屏浏览器走查完成。验收后修复工作台滚动链缺陷并补回归断言。
+  - 收口：S-01 的窄屏抽屉改为图标栏 + 页内导航（已在需求中修订）；设计稿中的高级可视化延后（见 [design.md](design.md) 实现差异）；规格已于 2026-12-13 按约定归档并标记 `Status: Implemented`。
 
 未验证项不勾选，记录阻塞原因和待补验证；所有需求应能追溯到至少一个任务。

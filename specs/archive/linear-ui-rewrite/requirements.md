@@ -1,6 +1,6 @@
 # Linear 风格前端完全重构：需求
 
-Status: 核心实现完成，待项目所有者验收（2026-12-12）
+Status: Implemented
 
 ## 背景与目标
 

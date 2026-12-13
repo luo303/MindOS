@@ -10,4 +10,5 @@
 | 账号与外部授权 | [GitHub 独立账号](third-party-login/requirements.md)、[Lore 外接 MCP 工具](mcp-tools/requirements.md)、[GitHub 登录与 MCP OAuth](oauth/design.md) |
 | 认证防护 | [登录限流 Redis 滑动窗口与可信代理](redis-auth-rate-limit/requirements.md) |
 | 异步链路 | [Outbox 发布确认及索引补偿](outbox-publisher-confirm/design.md)、[RabbitMQ 自动恢复](rabbitmq-reconnect/design.md) |
+| 前端重构 | [Linear 风格界面与 stats 只读统计](linear-ui-rewrite/requirements.md) |
 | 历史评测 | [检索与长会话记忆测评](retrieval-eval-2026-11-19.md)，仅代表当次样本与环境 |

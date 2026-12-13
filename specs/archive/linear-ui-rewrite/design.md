@@ -1,6 +1,6 @@
 # MindOS Linear 重构 + 数据可视化与创意交互：设计
 
-Status: 核心实现完成，待项目所有者验收（2026-12-12；用户已批准方向：Linear 风格 + 数据可视化 + 动画 + 后端扩展）
+Status: Implemented
 
 需求入口：[requirements.md](requirements.md)。覆盖 R-01～R-13、NFR-01～NFR-05，并扩展数据可视化与新增接口。
 
