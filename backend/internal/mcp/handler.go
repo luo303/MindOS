@@ -35,6 +35,21 @@ func (h *Handler) List(c *gin.Context) {
 	httpx.OK(c, gin.H{"items": items, "oauth_available": h.svc.oauth != nil})
 }
 
+// ListProviders serves the built-in provider catalog (GET /mcp/providers).
+// Views are recomputed every read and carry no credential fields; the settings
+// page derives "connected" by correlating provider with mcp_connections.
+func (h *Handler) ListProviders(c *gin.Context) {
+	if _, ok := h.owner(c); !ok {
+		return
+	}
+	items, err := h.svc.ListProviders(c.Request.Context())
+	if err != nil {
+		httpx.Fail(c, httpError(err))
+		return
+	}
+	httpx.OK(c, gin.H{"items": items, "oauth_available": h.svc.oauth != nil})
+}
+
 func (h *Handler) Create(c *gin.Context) {
 	owner, ok := h.owner(c)
 	if !ok {

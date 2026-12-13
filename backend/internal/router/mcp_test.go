@@ -28,6 +28,7 @@ func TestMCPRoutesRequireSessionOriginAndOptIn(t *testing.T) {
 		},
 	})
 	for _, route := range []struct{ method, path string }{
+		{"GET", "/mcp/providers"},
 		{"GET", "/mcp/connections"},
 		{"POST", "/mcp/connections"},
 		{"PATCH", "/mcp/connections/1"},

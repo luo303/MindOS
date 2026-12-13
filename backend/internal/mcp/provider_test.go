@@ -4,7 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/luo303/mindos/backend/internal/auth"
 )
 
 func providerBySlug(t *testing.T, svc *Service, slug string) Provider {
@@ -169,5 +176,115 @@ func TestResolveProviderNotFoundAndErrors(t *testing.T) {
 	}
 	if _, err := svc.LoadProviders(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestListProvidersReflectsCatalogState covers the T-02 list interface:
+// sort order, disabled-state surfacing, and live reflection of deployment
+// changes without a restart.
+func TestListProvidersReflectsCatalogState(t *testing.T) {
+	svc, db, _, _ := setupMCP(t)
+	ctx := t.Context()
+
+	// Disabled MCP surfaces ErrDisabled (handler maps it to MCP_DISABLED),
+	// unlike LoadProviders which treats it as an empty catalog.
+	svc.enabled = false
+	if _, err := svc.ListProviders(ctx); !errors.Is(err, ErrDisabled) {
+		t.Fatalf("disabled MCP ListProviders = %v, want ErrDisabled", err)
+	}
+	svc.enabled = true
+
+	views, err := svc.ListProviders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 4 {
+		t.Fatalf("ListProviders = %d, want 4 seeded", len(views))
+	}
+	// Seed order in 0042 is github, notion, gitlab, asana (sort_order 0..3).
+	wantOrder := []string{"github", "notion", "gitlab", "asana"}
+	for i, v := range views {
+		if v.Slug != wantOrder[i] {
+			t.Fatalf("ListProviders[%d] = %q, want %q", i, v.Slug, wantOrder[i])
+		}
+		if v.Configured || v.Enabled {
+			t.Fatalf("seed provider %q must start unconfigured: %+v", v.Slug, v)
+		}
+	}
+
+	// Configure GitHub like a deployment would, then verify the list
+	// reflects it on the next read (no restart).
+	secret, err := svc.cipher.Encrypt("fixture-provider-secret", providerAAD(views[0].ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&Provider{}).Where("id = ?", views[0].ID).
+		Updates(map[string]any{"client_id": "fixture-client", "client_secret_cipher": secret, "enabled": true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	refresh, err := svc.ListProviders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refresh) != 4 || !refresh[0].Configured || !refresh[0].Enabled {
+		t.Fatalf("list did not reflect configured provider: %+v", refresh)
+	}
+	for _, v := range refresh[1:] {
+		if v.Configured || v.Enabled {
+			t.Fatalf("unconfigured provider %q became configured: %+v", v.Slug, v)
+		}
+	}
+
+	// The view must never leak credentials or the sealed secret.
+	raw, err := json.Marshal(refresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"fixture-client", "fixture-provider-secret", "client_secret"} {
+		if bytes.Contains(raw, []byte(leak)) {
+			t.Fatalf("ListProviders leaked %q in %s", leak, raw)
+		}
+	}
+}
+
+// TestListProvidersHTTPContract validates the GET /mcp/providers response
+// shape ({items, oauth_available}) and that an unconfigured catalog still
+// lists all four seeded providers over HTTP, credentials included.
+func TestListProvidersHTTPContract(t *testing.T) {
+	svc, _, _, _ := setupMCP(t)
+	engine := gin.New()
+	h := NewHandler(svc)
+	engine.GET("/mcp/providers", func(c *gin.Context) {
+		auth.SetPrincipal(c, auth.Principal{UserID: 1})
+		c.Next()
+	}, h.ListProviders)
+
+	res := httptest.NewRecorder()
+	engine.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/mcp/providers", nil))
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /mcp/providers status = %d, body = %s", res.Code, res.Body.String())
+	}
+	var envelope struct {
+		Data struct {
+			Items          []ProviderView `json:"items"`
+			OAuthAvailable bool           `json:"oauth_available"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(envelope.Data.Items) != 4 {
+		t.Fatalf("items = %d, want 4", len(envelope.Data.Items))
+	}
+	for _, v := range envelope.Data.Items {
+		if v.Slug == "" || v.Name == "" {
+			t.Fatalf("HTTP view missing display fields: %+v", v)
+		}
+	}
+	if got := svc.oauth != nil; got != envelope.Data.OAuthAvailable {
+		t.Fatalf("oauth_available = %t, want %t", envelope.Data.OAuthAvailable, got)
+	}
+	if strings.Contains(res.Body.String(), "fixture-client") || strings.Contains(res.Body.String(), "client_secret_cipher") {
+		t.Fatalf("HTTP body leaked credentials: %s", res.Body.String())
 	}
 }

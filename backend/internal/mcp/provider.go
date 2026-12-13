@@ -89,6 +89,26 @@ func (s *Service) LoadProviders(ctx context.Context) ([]Provider, error) {
 	return providers, nil
 }
 
+// ListProviders returns the credential-free provider catalog for the settings
+// page. Configured is recomputed per row, so a deployment-side change is
+// reflected on the next request without a restart. MCP being disabled is
+// surfaced as ErrDisabled (the handler maps it to MCP_DISABLED), unlike
+// LoadProviders which treats it as an empty catalog.
+func (s *Service) ListProviders(ctx context.Context) ([]ProviderView, error) {
+	if !s.enabled {
+		return nil, ErrDisabled
+	}
+	providers, err := s.LoadProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	views := make([]ProviderView, 0, len(providers))
+	for _, p := range providers {
+		views = append(views, p.view())
+	}
+	return views, nil
+}
+
 // resolveProvider loads one provider row by slug for connect and OAuth
 // flows. Callers are expected to run it inside the connection transaction.
 func resolveProvider(db *gorm.DB, slug string) (Provider, error) {

@@ -134,6 +134,7 @@ func Register(e *gin.Engine, deps Deps) {
 	authed.POST("/chat-models/:id/test", deps.ChatModels.Test)
 
 	if deps.MCP != nil {
+		authed.GET("/mcp/providers", deps.MCP.ListProviders)
 		authed.GET("/mcp/connections", deps.MCP.List)
 		authed.POST("/mcp/connections", deps.MCP.Create)
 		authed.PATCH("/mcp/connections/:id", deps.MCP.Update)
