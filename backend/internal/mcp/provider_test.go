@@ -66,7 +66,7 @@ func TestProviderViewNeverExposesCredentials(t *testing.T) {
 	p := providerBySlug(t, svc, "github")
 
 	// Configure the provider so the view would leak if it serialized secrets.
-	secret, err := svc.cipher.Encrypt("super-secret-provider-value", providerAAD(p.ID))
+	secret, err := svc.cipher.Encrypt("super-secret-provider-value", ProviderAAD(p.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestProviderConfigured(t *testing.T) {
 	}
 
 	// Simulate deployment via mcp-provider set: enable + client_id + sealed secret.
-	secret, err := svc.cipher.Encrypt("fixture-provider-secret", providerAAD(unconfigured.ID))
+	secret, err := svc.cipher.Encrypt("fixture-provider-secret", ProviderAAD(unconfigured.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestProviderConfigured(t *testing.T) {
 
 	// A different provider AAD must not decrypt this ciphertext.
 	other := providerBySlug(t, svc, "notion")
-	if _, err := svc.cipher.Decrypt(secret, providerAAD(other.ID)); err == nil {
+	if _, err := svc.cipher.Decrypt(secret, ProviderAAD(other.ID)); err == nil {
 		t.Fatal("provider secret must be bound to its own AAD")
 	}
 	// A missing secret is not connectable even when enabled. Clear the
@@ -144,15 +144,15 @@ func TestProviderCryptographyRoundTripAndIsolation(t *testing.T) {
 	svc, _, _, _ := setupMCP(t)
 	p := providerBySlug(t, svc, "gitlab")
 	secret := "fixture-gitlab-secret"
-	sealed, err := svc.cipher.Encrypt(secret, providerAAD(p.ID))
+	sealed, err := svc.cipher.Encrypt(secret, ProviderAAD(p.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := providerBySlug(t, svc, "asana")
-	if _, err := svc.cipher.Decrypt(sealed, providerAAD(other.ID)); err == nil {
+	if _, err := svc.cipher.Decrypt(sealed, ProviderAAD(other.ID)); err == nil {
 		t.Fatal("cross-provider ciphertext must fail to decrypt")
 	}
-	if got, err := svc.cipher.Decrypt(sealed, providerAAD(p.ID)); got != secret || err != nil {
+	if got, err := svc.cipher.Decrypt(sealed, ProviderAAD(p.ID)); got != secret || err != nil {
 		t.Fatalf("provider secret round-trip = %q, err = %v", got, err)
 	}
 }
@@ -214,7 +214,7 @@ func TestListProvidersReflectsCatalogState(t *testing.T) {
 
 	// Configure GitHub like a deployment would, then verify the list
 	// reflects it on the next read (no restart).
-	secret, err := svc.cipher.Encrypt("fixture-provider-secret", providerAAD(views[0].ID))
+	secret, err := svc.cipher.Encrypt("fixture-provider-secret", ProviderAAD(views[0].ID))
 	if err != nil {
 		t.Fatal(err)
 	}

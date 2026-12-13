@@ -117,13 +117,24 @@ func resolveProvider(db *gorm.DB, slug string) (Provider, error) {
 	return p, storageError("find MCP provider", err)
 }
 
-// providerAAD returns the AEAD context for a provider's client secret. It is
+// ProviderAAD returns the AEAD context for a provider's client secret. It is
 // distinct from oauthAAD so a connection and its provider never share one
 // ciphertext, and a rotated provider secret never affects existing
 // connections (design: 凭据复制与 AAD).
-func providerAAD(providerID int64) []byte {
+//
+// It is exported for the deployment CLI (internal/providercli) so the server
+// and the CLI seal/unseal with the same context: a drifted convention would
+// silently make stored secrets undecipherable at runtime instead of failing
+// to compile.
+func ProviderAAD(providerID int64) []byte {
 	return fmt.Appendf(nil, "mindos:mcp-provider:secret:%d", providerID)
 }
+
+// Configured reports whether the provider is currently connectable: enabled,
+// with full credentials and public HTTPS endpoints. It is exported for the
+// deployment CLI's list output so both surfaces share one definition of
+// "ready".
+func (p Provider) Configured() bool { return p.configured() }
 
 // decryptProviderSecret re-encrypts a provider's client secret under a new
 // connection's AAD. The plaintext appears only in memory, never in a view.
@@ -131,7 +142,7 @@ func (s *Service) decryptProviderSecret(p Provider) (string, error) {
 	if len(p.ClientSecretCipher) == 0 {
 		return "", nil
 	}
-	secret, err := s.cipher.Decrypt(p.ClientSecretCipher, providerAAD(p.ID))
+	secret, err := s.cipher.Decrypt(p.ClientSecretCipher, ProviderAAD(p.ID))
 	if err != nil || secret == "" || validateToken(secret) != nil {
 		return "", ErrCredential
 	}

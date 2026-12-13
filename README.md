@@ -230,6 +230,30 @@ GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https
 
 百炼 WebSearch 使用服务商提供的 SDK 地址和 `DASHSCOPE_API_KEY`。MCP 接入范围为公网 HTTPS Streamable HTTP。
 
+### 内置服务商（部署方配置）
+
+GitHub、Notion、GitLab、Asana 的 MCP 元数据由迁移 `0042` 种入 `mcp_providers` 表，部署方通过 `backend/cmd/mcp-provider` 补齐 OAuth 凭据并开启；目录和凭据都存数据库，新增/修改服务商**无需重新发布或重启**。`client_id` 明文存，`client_secret` 用应用主密钥加密（与服务器同一把密钥和 AAD），命令不回显秘密。命令与服务器读取同一份 `backend/.env`（数据库地址、主密钥），所以工作目录为 `backend/`：
+
+```bash
+# 查看四个内置服务商及配置状态（configured=true 才可连接）
+go run ./cmd/mcp-provider list
+
+# 在服务商处创建 OAuth App，回调地址填 https://你的 MindOS 域名/api/v1/mcp/oauth/callback
+go run ./cmd/mcp-provider set github --client-id=<your-client-id> --client-secret=<your-client-secret>
+go run ./cmd/mcp-provider enable github
+
+# 停止提供某服务商（不影响已经建立的连接与授权；需清凭据时同时传空两个 flag）
+go run ./cmd/mcp-provider disable github
+go run ./cmd/mcp-provider set github --client-id= --client-secret=
+```
+
+要点：
+
+- `set` 只改已有行；新增表中没有的服务商直接用 `psql` 向 `mcp_providers` 插入一行（必填列见迁移 `0042`），随后 `set` 补凭据、`enable` 开启。`enable` / `disable` 只是 `UPDATE enabled` 的封装，不是唯一入口——直接改库里的 `enabled` 列同样立即生效。
+- `--client-id` 与 `--client-secret` 必须同时给出或同时传空（表 CHECK 约束保证两列状态一致）。端点参数只接受公网 HTTPS，`localhost` 和私网地址会被拒绝。
+- `delete <slug>` 只能删除没有连接引用的服务商；仍被连接引用时命令会拒绝并提示先断开。`list` 永远不输出秘密明文或密文。
+- 主密钥必须和服务器保持一致：主密钥丢失后 `mcp_providers` 里的客户端秘密无法解密，需要重新 `set`。用户侧一键连接和固定端点的授权流程见后文对应小节。
+
 验证百炼时优先用设置页的「测试并刷新」，不会调用搜索工具。也可在 `backend/` 下使用 `go test -count=1 -v ./internal/platform/mcp -run '^TestPublicMCPManualSmoke$'`，先在本地环境设置真实端点 `MINDOS_MCP_SMOKE_ENDPOINT` 及轮换后的 `DASHSCOPE_API_KEY`。这只验证发现。若要再验证一次查询，额外提供已核实的只读工具名 `MINDOS_MCP_SMOKE_READ_TOOL` 与 JSON 参数 `MINDOS_MCP_SMOKE_READ_ARGS`；不要传秘密或个人数据作为查询参数。
 
 停用功能后先处理活动 MCP 审批，再回退到不识别 MCP 快照的版本。数据库回滚会清除相应 MCP 配置或执行回执，不能撤销已经发出的外部操作。
