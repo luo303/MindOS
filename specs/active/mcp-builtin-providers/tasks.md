@@ -21,12 +21,12 @@ Status: Draft
   - 改动文件：`backend/cmd/mcp-provider/main.go`、`backend/internal/providercli/`（`list`/`set`/`enable`/`disable`/`delete(rm)`、AAD 加解密、端点 HTTPS 校验、被连接引用时 `RESTRICT` 拒绝）、`providercli_test.go`、`backend/.env.example` + `README.md` 的运维说明。
   - 验收方式：`go build ./... && go test -race -count=1 ./internal/providercli`；字段校验、加密往返、列表不回显明文、FIFO 迁移可用、非 HTTPS 拒绝。
 
-- [ ] T-04：一键连接与固定端点 OAuth（pinned 流程）
-  - 对应需求：`R-02`、`R-03`、`R-08`、`NFR-03`
+- [x] T-04：一键连接与固定端点 OAuth（pinned 流程）
+  - 对应需求：`R-02`、`R-03`、`R-05`（后端校验）、`R-08`、`NFR-03`
   - 改动文件：`backend/internal/mcp/service.go`（create-or-reuse）、`oauth.go`（pinned Provider 构造与 `iss` 策略：`require_issuer=false` 时缺 `iss` 放行、出现则必须匹配）、`oauth_handler.go`（回调重定向）、`handler.go`（connect 接口）、`router.go`、对应测试。
-  - 验收方式：`go test -race -count=1 ./internal/mcp`；首次/复用/并发/停用/iss 缺失与不匹配分支、client secret 按连接 AAD 重新加密、授权后启用与刷新。
+  - 验收方式：`go test -race -count=1 ./internal/mcp`；首次/复用/并发/停用/iss 缺失与不匹配分支、client secret 按连接 AAD 重新加密、重新授权失败保留原连接、禁止修改固定配置、回调只标记本次授权的连接、授权后刷新与启用。
 
-- [ ] T-05：前端内置服务表格与授权收口
+- [x] T-05：前端内置服务表格与授权收口
   - 对应需求：`R-02`、`R-03`、`R-04`、`R-05`、`R-09`
   - 改动文件：`frontend/src/api/mcp.ts`、`frontend/src/api/types.ts`、`frontend/src/pages/settings/mcp-connections.tsx`（内置服务表格、connect、回调自动刷新+启用、provider 连接编辑限制）、`mcp-connection-dialog.tsx`、对应测试。
   - 验收方式：`npm run lint && npx tsc --noEmit && npx vitest run src/pages/test`；覆盖表格语义与三列、已配置/未配置/停用、连接跳转、已连接状态由 `provider` 关联得出、「管理」定位、回调收口成功与失败、编辑限制、自定义连接回归。

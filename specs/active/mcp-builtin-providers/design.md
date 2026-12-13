@@ -33,7 +33,7 @@ Status: Draft
 | R-01 | `GET /api/v1/mcp/providers`（登录态） | 无参数；MCP 未启用时按现有中间件返回 `MCP_DISABLED` | `{items: [{id, slug, name, description, docs_url, auth_mode, enabled, configured}], oauth_available}`；无凭据字段；不含当前账号的连接状态（由前端关联 `/mcp/connections` 得出）。服务端每次读表，`enabled`/`configured` 为实时值 |
 | R-02、R-03 | `POST /api/v1/mcp/providers/:provider/connect`（登录态，要求有效会话，用于 OAuth state 绑定） | 路径参数必须是数据表中已存在的 slug；可选 `{name}`（默认服务商名称，沿用 `connectionName` 限制）；服务商必须 `enabled` 且凭据齐全、且 MCP OAuth 可用 | `201`（新建）或 `200`（复用）返回 `{connection, authorization_url}`；未配置或已停用返回参数错误/`MCP_OAUTH_DISABLED`；并发唯一索引冲突转为复用读取 |
 | R-05 | `PATCH /api/v1/mcp/connections/:id` | 现有 `UpdateInput`；`provider` 非空的连接只接受 `name`、`enabled` | 其他字段返回 `ErrInvalidOAuthConfig`/参数错误；自定义连接行为不变 |
-| R-04、R-08 | `GET /api/v1/mcp/oauth/callback` | 现有回调；流程状态里新增 `pinned` 标记与固定端点 | 成功后重定向到 `/settings/mcp?mcp_oauth=authorized`；失败重定向同理 |
+| R-04、R-08 | `GET /api/v1/mcp/oauth/callback` | 沿用部署的固定回调 URL；一次性 state 记录固定端点及服务商配置摘要 | 内置授权成功重定向到 `/settings/mcp?mcp_oauth=authorized&mcp_connection_id=<id>`；失败不返回连接 ID；自定义连接沿用原跳转 |
 | R-06 | 现有 MCP 接口 | 不变 | `provider` 字段为新增可选输出，旧客户端忽略 |
 
 ### 内置服务商种子数据（v1，2026-12-13 按官方文档核实）
@@ -122,7 +122,7 @@ Status: Draft
   - `connection.Provider *int64`（GORM 列 `provider`）；`ConnectionView.Provider *int64`（`json:"provider,omitempty"`）。
   - `CreateInput`/`UpdateInput` 不暴露 provider；连接只能走 connect 接口创建。
   - `cmd/mcp-provider`：复用 `config.Load()`、`platform.NewPostgres`/`sql.Open("pgx", cfg.DB.DSN())` 与 `chatmodel.LoadMasterKey`，包 `internal/providercli` 负责参数、校验与 SQL，输出行化结果。子命令参数用标准库 `flag`（子命令级 FlagSet）；不引入 seed 子命令——初始服务商元数据由迁移 `0042` 种入，`set` 只补凭据/改字段，`enable` 只置 `enabled`。
-- 唯一性：数据库部分唯一索引兜底；服务层在事务内先 `SELECT ... FOR UPDATE` 按 `(owner_id, provider)` 查重，冲突时复用。
+- 唯一性：事务内先按 `(owner_id, provider)` 锁定并查重；不存在时使用匹配部分唯一索引的 `INSERT ... ON CONFLICT DO NOTHING`。并发插入未命中时下一条语句重读胜出行，不在已中止的 PostgreSQL 事务内继续查询。
 
 ## 核心流程
 
@@ -131,11 +131,11 @@ Status: Draft
 3. 列表：Handler 读表，按 `sort_order,id` 排序，动态计算 `configured = enabled && client_id != '' && client_secret_cipher != NULL && 三端点为公网 HTTPS` 后返回。不访问网络。停用/未配置行照常返回（前端据此展示 S-03）。
 4. 连接（connect）：
    - 校验 slug、服务商已 `enabled` 且凭据齐全、会话；在事务里按 `(owner_id, provider)` 查询；不存在则插入连接（名称默认服务商名、端点固定为 `endpoint`、`auth_mode=oauth`、`provider`=服务商 ID、`oauth_client_id`=行内 client id）。client secret 不直接复制密文，而是按「凭据复制与 AAD」一节解密后按连接 AAD 重新加密写入（连接内已有行安全语义，服务商与连接不得共享同一密文）。
-   - 用行内固定端点构造 `oauth.Provider`（`RequireIssuer`= 行 `require_issuer`，`TokenAuthMethods` 来自行 `token_auth_methods` 逗号拆分），生成 PKCE verifier，把 `{connection_id, version, endpoint, redirect_uri, provider, verifier, pinned}` 存入一次性 state。
+   - 用行内固定端点构造 `oauth.Provider`（`RequireIssuer`= 行 `require_issuer`，`TokenAuthMethods` 来自行 `token_auth_methods` 逗号拆分），生成 PKCE verifier，把连接 ID、版本、原端点、回调地址、固定授权配置，以及服务商 ID 和 OAuth 配置摘要存入绑定账号与会话的一次性 state。摘要包含凭据密文及影响授权的字段，不依赖直接改库时可能不更新的 `updated_at`。
    - `oauth.AuthorizationURL` 会随资源附加 RFC 9728 `resource=<endpoint>` 参数：自定义连接依赖它，pinned provider 需在实现时确认四个服务商是否容忍该参数（容忍则保留，如 GitHub 标准 OAuth 会忽略未知参数则保留；若实现时发现某家拒绝，则对 pinned 流程禁用 `Resource`）。
    - 返回 `authorization_url`。
-5. 回调：现有 `CompleteOAuth` 校验 state 与版本；`pinned` 流程跳过动态发现，`iss` 出现时必须匹配行 issuer，`require_issuer=false` 时缺失 `iss` 允许完成（`errOAuthCallbackIssuer` 分支放行）；交换令牌并保存 grant（`CompleteOAuth` 交换时用 pinned provider，refresh 时读连接内保存的 grant.Provider 照旧）。
-6. 前端收口：回到 `/settings/mcp?mcp_oauth=authorized`，查询 provider 连接；对 `oauth_status=authorized` 且未启用/无目录的连接依次调用 `Refresh` 与 `PATCH {enabled:true}`，成功后提示；失败保留已授权状态并提示「测试并刷新」。
+5. 回调：校验 state、会话、连接版本和服务商配置摘要；内置流程不做动态发现，`iss` 出现时必须匹配行 issuer，`require_issuer=false` 时允许省略。重新授权使用目录中的当前配置，但只有换令牌成功且提交时配置仍匹配，才在同一事务中更新连接快照和 grant、清除旧目录并停用等待刷新。失败保留原凭据和授权状态；已有连接的令牌续期仍使用连接凭据和 grant.Provider。
+6. 前端收口：内置授权成功回到 `/settings/mcp?mcp_oauth=authorized&mcp_connection_id=<id>`。回调 ID 只用于定位，不作为写入授权：前端一次性消费本标签页发起授权时记录的连接 ID 和版本，确认当前账号的内置连接已获得新授权后，才对该连接依次调用 `Refresh` 与 `PATCH {enabled:true}`。刷新失败保留已授权、未启用状态并提示「测试并刷新」；没有匹配发起记录时可手动刷新和启用。自定义连接仍只提示授权结果。
 7. 前端呈现：内置服务区是一张语义表格，三列为「服务商（名称 + 说明 + 文档链接）」「状态」「操作」。
    - 状态：`部署方未配置`（`enabled=false` 或凭据不全）、`可连接`（已配置且本账号无连接）、`待授权`、`已授权`；后两者由 `connection.provider === provider.id` 关联得出。
    - 操作：未配置只显示官方文档链接；可连接显示「连接」（调用 connect 后跳转授权 URL）；待授权显示「授权」；已授权显示「重新授权」与「管理」。
@@ -145,19 +145,19 @@ Status: Draft
 
 ### 凭据复制与 AAD
 
-连接内 `oauth_secret_cipher` 沿用 `oauthAAD(c, "secret") = mindos:mcp-oauth:secret:{ownerID}:{connectionID}`。connect 时把服务商行的 `client_secret_cipher`（AAD = `mindos:mcp-provider:secret:{providerId}`）解密后按连接 AAD 重新加密写入连接。这样索引与原始密文不混淆，且服务商轮换 secret 不影响已创建连接。命令行的 set/read 用服务商 AAD 加解密。
+连接内 `oauth_secret_cipher` 沿用 `oauthAAD(c, "secret") = mindos:mcp-oauth:secret:{ownerID}:{connectionID}`。connect 时把服务商行的 `client_secret_cipher`（AAD = `mindos:mcp-provider:secret:{providerId}`）解密后按连接 AAD 重新加密写入连接。服务商轮换 secret 不会直接改动已创建连接；重新授权成功时才按连接 AAD 保存新凭据。命令行的 set/read 用服务商 AAD 加解密。
 
 ## 异常路径
 
 | 场景 | 预期状态和保护 | 恢复或终止策略 | 验证方式 |
 | --- | --- | --- | --- |
 | 服务商停用 / 凭据不全 / MCP OAuth 未启用 | 不创建连接；返回可读错误 | 部署方 `mcp-provider set|enable` 后重试；自定义连接不受影响 | Handler/服务测试 |
-| 并发 connect | 唯一索引冲突 | 捕获冲突后重新读取并复用已有连接，继续授权 | 并发测试 |
+| 并发 connect | 部分唯一索引只允许一条连接 | 插入使用 `ON CONFLICT DO NOTHING`，失败竞争方重新读取并复用胜出行 | 并发测试 |
 | OAuth 授权被拒 / 令牌交换失败 | 连接保留但未授权、未启用 | 用户点「重新授权」 | 回调分支测试 |
 | 回调 `require_issuer=true` 且缺 `iss` / `iss` 不匹配 | 拒绝，连接保持未授权 | 重新授权 | 流程测试 |
 | 回调 `require_issuer=false` 缺 `iss` | 允许完成（pinned 豁免，GitHub 场景） | — | 流程测试 |
 | 授权后刷新目录失败 | 连接已授权但 `enabled=false`，不进入对话装配 | 前端提示重试；用户可手动「测试并刷新」 | 前端测试、服务失败注入 |
-| 部署方轮换 client secret | 旧连接继续用已存凭据；新连接用新值 | 需要换凭据时用户重新授权/删除重连 | 服务测试；CLI 文档说明 |
+| 部署方轮换 client secret | 旧连接继续用已存凭据；新连接用新值。若授权开始后配置变更，拒绝提交该次回调 | 用户重新授权成功后切换为新凭据，或删除重连 | 服务测试；CLI 文档说明 |
 | 删除服务商 / 停用 | 被连接引用的服务商删除被 `RESTRICT` 拒绝（提示先停用/清理连接）；停用后不可 connect，已有连接可继续用直到删除 | 部署方先停用并通知用户清理 | CLI/服务测试 |
 | 命令误写非 HTTPS 或内网端点 | `set` 拒绝（复用 `NormalizeEndpoint`/`httpsURL` 语义） | 部署方改参数重试 | CLI 测试 |
 | secret 解密失败（主密钥轮换） | connect/OAuth 报凭据不可用，不崩 | 部署方重新 `set` | 命令诊断输出；错误路径 |
