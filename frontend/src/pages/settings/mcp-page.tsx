@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 
 import { MCPConnectionsCard } from './mcp-connections'
+import { MCPProvidersCard } from './mcp-providers'
 import { SettingsLayout, SettingsSection } from './settings-layout'
 
 /** MCP 连接子页：连接列表、工具授权与新增弹框。 */
@@ -24,6 +25,7 @@ export function MCPPage() {
           </Button>
         }
       >
+        <MCPProvidersCard />
         <MCPConnectionsCard dialogOpen={dialogOpen} onDialogOpenChange={setDialogOpen} />
       </SettingsSection>
     </SettingsLayout>

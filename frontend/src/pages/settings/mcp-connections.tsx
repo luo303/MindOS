@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router'
 import { describeError } from '@/api/errors'
 import {
   deleteMCPConnection, fetchMCPConnections, mcpKeys, refreshMCPConnection, revokeMCPOAuth,
-  saveMCPConnection, setMCPPolicy, startMCPOAuth,
+  saveMCPConnection, setMCPPolicy, startMCPOAuth, type MCPConfiguration,
 } from '@/api/mcp'
 import type { MCPConnection, MCPPolicy } from '@/api/types'
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
@@ -56,6 +56,8 @@ export function MCPConnectionsCard({
   const notify = useToast()
   const [params, setParams] = useSearchParams()
   const callback = params.get('mcp_oauth')
+  const callbackId = Number(params.get('mcp_connection_id'))
+  const isProviderCallback = Number.isInteger(callbackId) && callbackId > 0
   const [dialog, setDialog] = useState<Dialog | null>(null)
   // 工具列表默认折叠：一个连接可能有几十个工具，全部平铺会把下面的区块挤出视野。
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
@@ -82,6 +84,7 @@ export function MCPConnectionsCard({
 
   function clearCallback() {
     if (callback !== 'failed' && callback !== 'authorized') return
+    if (isProviderCallback) return
     const next = new URLSearchParams(params)
     next.delete('mcp_oauth')
     setParams(next, { replace: true })
@@ -90,7 +93,7 @@ export function MCPConnectionsCard({
   // OAuth 回调结果通过查询参数带回：提示一次并清掉参数，刷新不重复弹。
   // 清参后 callback 变为 null，effect 会再次执行并直接返回。
   useEffect(() => {
-    if (callback !== 'authorized' && callback !== 'failed') return
+    if ((callback !== 'authorized' && callback !== 'failed') || isProviderCallback) return
     if (callback === 'authorized') {
       notify('MCP 授权成功')
     } else {
@@ -99,7 +102,7 @@ export function MCPConnectionsCard({
     const next = new URLSearchParams(params)
     next.delete('mcp_oauth')
     setParams(next, { replace: true })
-  }, [callback, notify, params, setParams])
+  }, [callback, isProviderCallback, notify, params, setParams])
 
   const authorizationError = authorization.error
   useEffect(() => {
@@ -180,7 +183,7 @@ export function MCPConnectionsCard({
                 )
               : connection.tools
             return (
-              <li key={connection.id} className="px-4 py-3">
+              <li id={`mcp-connection-${connection.id}`} key={connection.id} className="scroll-mt-6 px-4 py-3">
                 <div className="flex items-center gap-3">
                   <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-hover text-secondary">
                     <Cable size={15} />
@@ -324,7 +327,7 @@ export function MCPConnectionsCard({
         <MCPConnectionDialog
           oauthAvailable={oauthAvailable}
           working={working} onClose={() => onDialogOpenChange(false)}
-          onSave={(input) => handleAction(() => saveMCPConnection(input), 'MCP 连接已保存', false, () => onDialogOpenChange(false))} />
+          onSave={(input) => handleAction(() => saveMCPConnection(input as MCPConfiguration), 'MCP 连接已保存', false, () => onDialogOpenChange(false))} />
       ) : null}
       {dialog?.mode === 'edit' ? (
         <MCPConnectionDialog

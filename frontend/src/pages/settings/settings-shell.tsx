@@ -53,7 +53,7 @@ export function SettingsShell() {
 /**
  * 旧入口 `/settings` 默认落到「对话模型」。
  *
- * 后端 MCP OAuth 回调目前仍重定向到 `/settings?mcp_oauth=...`：带这个参数时
+ * 后端自定义 OAuth 回调仍重定向到 `/settings?mcp_oauth=...`，内置服务商回调重定向到 `/settings/mcp?mcp_oauth=...`：带这个参数时
  * 改投 MCP 子页并原样保留查询串，授权结果提示才不会丢。
  */
 export function SettingsIndexRedirect() {

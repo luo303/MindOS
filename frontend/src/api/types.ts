@@ -231,8 +231,22 @@ export type MCPTool = {
   unsupported_reason?: string
 }
 
+/** GET /mcp/providers：部署方维护的内置服务商，字段不含任何客户端凭据。 */
+export type MCPProvider = {
+  id: number
+  slug: string
+  name: string
+  description: string
+  docs_url: string
+  auth_mode: 'oauth'
+  enabled: boolean
+  configured: boolean
+}
+
 export type MCPConnection = {
   id: number
+  /** 非空表示此连接由内置服务商一键创建；为空表示用户自定义连接。 */
+  provider?: number | null
   name: string
   endpoint: string
   enabled: boolean
