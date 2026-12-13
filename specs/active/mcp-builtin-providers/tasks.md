@@ -11,7 +11,7 @@ Status: Draft
     - `backend/internal/mcp/model.go`（`connection.Provider *int64`、`ConnectionView.Provider *int64`）、`backend/internal/mcp/provider.go`（行模型 `Provider`/`ProviderView`、`LoadProviders`、`resolveProvider`）、对应测试、回滚测试。
   - 验收方式：`go test -race -count=1 ./internal/mcp ./internal/migrate`；`TestSchemaCommentsIntegration`；旧自定义连接回归。
 
-- [ ] T-02：内置服务商列表接口
+- [x] T-02：内置服务商列表接口
   - 对应需求：`R-01`、`NFR-01`、`NFR-02`、`NFR-05`
   - 改动文件：`backend/internal/mcp/service.go` + `handler.go`（`GET /mcp/providers`，每次读表、动态计算 `configured`、按 `sort_order,id` 排序）、`backend/internal/router/router.go`（路由）、`provider_test.go`。
   - 验收方式：`go test -race -count=1 ./internal/mcp ./internal/router`；未配置/已配置/已停用、无敏感字段、改库后立即反映、MCP 未启用返回 `MCP_DISABLED`。
