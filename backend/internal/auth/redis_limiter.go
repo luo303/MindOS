@@ -151,11 +151,15 @@ func int64Value(v any) (int64, bool) {
 //
 //  1. 用 Redis 自己的 TIME 计算当前毫秒，避免多实例系统时钟不一致；
 //  2. ZREMRANGEBYSCORE 删除窗口外的成员；
-//  3. 未满则 ZADD 当前时间并刷新 TTL；
+//  3. 未满则 ZADD 当前时间并刷新 Key 的 TTL；
 //  4. 已满则不写入，返回最老成员还需多久过期。
 //
 // 只记录被允许的尝试：拒绝请求不会延长窗口，否则攻击者可以靠持续请求
 // 把自己永远锁住，也会让正常用户恢复时间不可预期。
+//
+// TTL 只用于回收长期不再活跃的 Key，不参与滑动窗口判定。每次成功写入都
+// 刷新为完整窗口：最老成员可能先于最新成员滑出，若按最老成员设置 TTL，
+// 会连带删掉仍在窗口内的新记录，缩短实际限流窗口。
 const slidingWindowScript = `
 local key = KEYS[1]
 local window = tonumber(ARGV[1])
