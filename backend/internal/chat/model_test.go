@@ -38,6 +38,52 @@ func TestRawJSONRejectsInvalid(t *testing.T) {
 	}
 }
 
+func TestNullableJSONWritesNullWhenEmpty(t *testing.T) {
+	value, err := NullableJSON(nil).Value()
+	if err != nil || value != nil {
+		t.Fatalf("empty value = %v, err = %v, want nil", value, err)
+	}
+	value, err = NullableJSON(`{"rounds":1}`).Value()
+	if err != nil || value != `{"rounds":1}` {
+		t.Fatalf("value = %v, err = %v", value, err)
+	}
+}
+
+func TestNullableJSONScan(t *testing.T) {
+	var trace NullableJSON
+	if err := trace.Scan(nil); err != nil || trace != nil {
+		t.Fatalf("scan nil = %q, err = %v", trace, err)
+	}
+	if err := trace.Scan([]byte(`{"rounds":2}`)); err != nil || string(trace) != `{"rounds":2}` {
+		t.Fatalf("scan bytes = %q, err = %v", trace, err)
+	}
+	if err := trace.Scan(`{"rounds":3}`); err != nil || string(trace) != `{"rounds":3}` {
+		t.Fatalf("scan string = %q, err = %v", trace, err)
+	}
+}
+
+func TestMessageTraceOmitsEmptyAndMarshalsJSON(t *testing.T) {
+	empty, err := json.Marshal(Message{ID: 1, Role: RoleAssistant})
+	if err != nil {
+		t.Fatalf("marshal empty: %v", err)
+	}
+	if strings.Contains(string(empty), `"trace"`) {
+		t.Fatalf("empty trace should be omitted: %s", empty)
+	}
+
+	withTrace, err := json.Marshal(Message{ID: 2, Role: RoleAssistant,
+		Trace: NullableJSON(`{"rounds":2,"tool_calls":3,"items":[]}`)})
+	if err != nil {
+		t.Fatalf("marshal trace: %v", err)
+	}
+	if !strings.Contains(string(withTrace), `"trace":{"rounds":2`) {
+		t.Fatalf("trace is not a JSON object: %s", withTrace)
+	}
+	if strings.Contains(string(withTrace), "eyJ") {
+		t.Fatalf("trace looks like base64: %s", withTrace)
+	}
+}
+
 func TestMessageCitationsJSONIsArray(t *testing.T) {
 	msg := Message{
 		ID:        1,

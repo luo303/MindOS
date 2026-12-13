@@ -80,6 +80,10 @@ export function turnsFromMessages(messages: ChatMessage[]): Turn[] {
     // 后端正常返回数组；这里再兜一层，避免旧缓存/旧版本把 base64 字符串
     // 塞进来时整页崩在 citations.map。
     current.citations = Array.isArray(message.citations) ? message.citations : []
+    // 旧消息没有 trace：保持现状，不渲染空的时间线。
+    if (message.trace && Array.isArray(message.trace.items) && message.trace.items.length > 0) {
+      current.trace = message.trace
+    }
     if (message.error_code) {
       current.phase = 'failed'
       current.error = {

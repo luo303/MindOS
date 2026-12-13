@@ -126,7 +126,7 @@ func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation
 				if err := json.Unmarshal(row.State, &state); err != nil {
 					return err
 				}
-				if _, err := conversations.appendMessage(ctx, owner, conversation, RoleAssistant, state.Answer, nil,
+				if _, err := conversations.appendMessage(ctx, owner, conversation, RoleAssistant, state.Answer, nil, traceJSON(&state),
 					new(ReasonCancelled), new("审批续答已中断。已执行的操作不会撤销。"), 0,
 					turnCompletion{userMessageID: row.UserMessageID, eligible: false}); err != nil {
 					return err
@@ -140,7 +140,7 @@ func (repo *batchRepository) prepareAsk(ctx context.Context, owner, conversation
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		userMsg, err = conversations.appendMessage(ctx, owner, conversation, RoleUser, question, RawJSON("[]"), nil, nil, extractModelID)
+		userMsg, err = conversations.appendMessage(ctx, owner, conversation, RoleUser, question, RawJSON("[]"), nil, nil, nil, extractModelID)
 		return err
 	})
 	return userMsg, err
@@ -197,6 +197,7 @@ func (repo *batchRepository) pause(ctx context.Context, meta agent.RunMeta, prio
 		}
 		done = row.done()
 		done.AwaitingApproval, done.ApprovalBatchID = true, row.ID
+		done.Trace = traceFromState(state)
 		if prior != nil {
 			return repo.close(ctx, tx, prior, batchContinued, &done)
 		}

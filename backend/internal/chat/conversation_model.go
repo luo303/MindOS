@@ -51,9 +51,11 @@ type Message struct {
 	EmbeddingModel *string    `gorm:"column:embedding_model" json:"-"`
 	EmbeddedAt     *time.Time `gorm:"column:embedded_at" json:"-"`
 	// ErrorCode/ErrorMessage 只在 assistant 失败时写入，刷新后用来还原失败卡片。
-	ErrorCode    *string   `gorm:"column:error_code" json:"error_code,omitempty"`
-	ErrorMessage *string   `gorm:"column:error_message" json:"error_message,omitempty"`
-	CreatedAt    time.Time `gorm:"column:created_at" json:"created_at"`
+	ErrorCode    *string `gorm:"column:error_code" json:"error_code,omitempty"`
+	ErrorMessage *string `gorm:"column:error_message" json:"error_message,omitempty"`
+	// Trace 是本轮 Agent 思考过程快照；只有 assistant 消息可能有，旧消息为 NULL。
+	Trace     NullableJSON `gorm:"column:trace;type:jsonb" json:"trace,omitempty"`
+	CreatedAt time.Time    `gorm:"column:created_at" json:"created_at"`
 }
 
 // TableName 见 Conversation.TableName 的说明。

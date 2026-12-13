@@ -60,6 +60,85 @@ func TestNativeRuntimeResumesInToolOrder(t *testing.T) {
 	}
 }
 
+func TestNativeRuntimeSplitsThinkingFromAnswer(t *testing.T) {
+	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
+	turns := 0
+	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, emit func(string) error) (ModelTurn, error) {
+		turns++
+		if turns == 1 {
+			if emit != nil {
+				_ = emit("先查资料。")
+			}
+			return ModelTurn{
+				Message: ModelMessage{Role: "assistant", Content: "先查资料。",
+					Calls: []ModelCall{{ID: "1", Name: "read", Arguments: `{"query":"x"}`}}},
+				Reasoning: "我需要先查知识库。",
+			}, nil
+		}
+		if emit != nil {
+			_ = emit("最终回答。")
+		}
+		return ModelTurn{Message: ModelMessage{Role: "assistant", Content: "最终回答。"}, Reasoning: "信息足够了。"}, nil
+	}
+	runtime.tools = []runtimeTool{{definition: ModelTool{Name: "read"}, read: func(context.Context, string) (string, error) {
+		return `{"ok":true}`, nil
+	}, summarize: func(string, ToolResult) (string, string) { return "读取完成", "" }}}
+
+	var events []ToolProgress
+	ctx := WithProgress(t.Context(), func(progress ToolProgress) error {
+		events = append(events, progress)
+		return nil
+	})
+	state, result, err := runtime.Run(ctx, []HistoryMessage{{Role: "user", Content: "问题"}}, Journal{}, nil)
+	if err != nil || result == nil {
+		t.Fatalf("run: result=%+v err=%v", result, err)
+	}
+	if result.Answer != "最终回答。" || state.Answer != "最终回答。" {
+		t.Fatalf("answer leaked tool-round content: result=%q state=%q", result.Answer, state.Answer)
+	}
+	wantSources := []string{TraceSourceReasoning, TraceSourceContent, "", TraceSourceReasoning}
+	if len(state.Trace) != len(wantSources) {
+		t.Fatalf("trace = %+v", state.Trace)
+	}
+	for index, want := range wantSources {
+		if state.Trace[index].Source != want {
+			t.Fatalf("trace[%d] = %+v", index, state.Trace[index])
+		}
+		if index != 2 && state.Trace[index].Kind != TraceKindThinking {
+			t.Fatalf("trace[%d] = %+v", index, state.Trace[index])
+		}
+	}
+	tool := state.Trace[2]
+	if tool.Kind != TraceKindTool || tool.Tool != "read" || tool.Status != "ok" || tool.Summary != "读取完成" {
+		t.Fatalf("tool trace = %+v", tool)
+	}
+	if state.Trace[0].Iteration != 1 || state.Trace[1].Iteration != 1 || state.Trace[3].Iteration != 2 {
+		t.Fatalf("iterations = %+v", state.Trace)
+	}
+
+	var thinking, toolEvents []ToolProgress
+	for _, event := range events {
+		switch event.Kind {
+		case TraceKindThinking:
+			thinking = append(thinking, event)
+		case "tool_started", "tool_ended":
+			toolEvents = append(toolEvents, event)
+		}
+	}
+	if len(thinking) != 3 {
+		t.Fatalf("thinking events = %+v", thinking)
+	}
+	last := thinking[len(thinking)-1]
+	if last.Stats == nil || last.Stats.Rounds != 2 || last.Stats.ToolCalls != 1 {
+		t.Fatalf("last stats = %+v", last.Stats)
+	}
+	if len(toolEvents) != 2 || toolEvents[0].Kind != "tool_started" || toolEvents[0].Arguments != `{"query":"x"}` ||
+		toolEvents[0].Stats == nil || toolEvents[1].Kind != "tool_ended" || toolEvents[1].Summary != "读取完成" ||
+		toolEvents[1].Status != "ok" || toolEvents[1].Stats == nil || toolEvents[1].Stats.ToolCalls != 1 {
+		t.Fatalf("tool events = %+v", toolEvents)
+	}
+}
+
 func TestContextWindowUsesEachRequestAndPreservesTotalUsage(t *testing.T) {
 	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
 	modelCalls := 0

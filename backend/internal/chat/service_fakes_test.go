@@ -113,6 +113,8 @@ type fakeRunner struct {
 	hit      *agent.Hit
 	registry *agent.Registry
 	onHits   func([]agent.Numbered)
+	// state 用来模拟运行中的断点状态；nil 表示没有过程项可收尾。
+	state *agent.State
 	// gotHistory 记录服务层传进来的历史 + 当前问题，用来断言多轮拼接。
 	gotHistory []agent.HistoryMessage
 }
@@ -121,11 +123,11 @@ func (f *fakeRunner) Run(_ context.Context, history []agent.HistoryMessage, _ ag
 	f.gotHistory = history
 	if f.partial != "" {
 		if err := onDelta(f.partial); err != nil {
-			return nil, nil, err
+			return f.state, nil, err
 		}
 	}
 	if f.err != nil {
-		return nil, nil, f.err
+		return f.state, nil, f.err
 	}
 	if f.hit != nil {
 		numbered := f.registry.Register([]agent.Hit{*f.hit})
@@ -145,7 +147,7 @@ func (f *fakeRunner) Run(_ context.Context, history []agent.HistoryMessage, _ ag
 			return nil, nil, err
 		}
 	}
-	return nil, &agent.Result{
+	return f.state, &agent.Result{
 		Answer:           f.answer,
 		PromptTokens:     100,
 		CompletionTokens: 20,

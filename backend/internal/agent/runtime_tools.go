@@ -16,6 +16,16 @@ type runtimeTool struct {
 	write           func(context.Context, json.RawMessage, int64) (string, error)
 	prepareExternal func(context.Context, json.RawMessage) (ExternalCall, func(), error)
 	externalTarget  *ExternalTarget
+	// summarize 把一次执行的结果转成人类可读摘要；参数已由调用方做过限长。
+	summarize toolSummaryFunc
+}
+
+// toolSummaryFunc 只生成展示用摘要，不改变工具结果本身。
+type toolSummaryFunc func(arguments string, result ToolResult) (summary, detail string)
+
+func withSummary(tool runtimeTool, summarize toolSummaryFunc) runtimeTool {
+	tool.summarize = summarize
+	return tool
 }
 
 func toolDefinition(name, description, props string, required []string) ModelTool {
@@ -88,11 +98,10 @@ func writeTool[In any](name, description, props string, required []string, valid
 }
 
 func (runner *Native) execute(ctx context.Context, state *State, step Step, tool runtimeTool, journal Journal) error {
-	progress, _ := ctx.Value(progressKey{}).(func(ToolProgress) error)
-	if progress != nil {
-		if err := progress(ToolProgress{Kind: "tool_started", Tool: step.Call.Name, CallID: step.Call.ID}); err != nil {
-			return err
-		}
+	arguments := previewArguments(step.Call.Arguments)
+	if err := reportProgress(ctx, ToolProgress{Kind: "tool_started", Tool: step.Call.Name, CallID: step.Call.ID,
+		Iteration: state.Iterations, Arguments: arguments, Stats: state.progressStats()}); err != nil {
+		return err
 	}
 	start := time.Now()
 	if step.Proposal != nil && step.Proposal.Target != nil && step.Decision == "approve" {
@@ -105,15 +114,18 @@ func (runner *Native) execute(ctx context.Context, state *State, step Step, tool
 				return tool.prepareExternal(ctx, step.Proposal.Arguments)
 			}
 		}
-		if err := journal.External(ctx, state, step, prepare, func(result ToolResult) {
-			runner.advanceTool(state, step, result)
+		var result ToolResult
+		advanced := false
+		if err := journal.External(ctx, state, step, prepare, func(committed ToolResult) {
+			result, advanced = committed, true
+			runner.advanceTool(state, step, committed)
 		}); err != nil {
 			return err
 		}
-		if progress != nil {
-			return progress(ToolProgress{Kind: "tool_ended", Tool: step.Call.Name, CallID: step.Call.ID})
+		if !advanced {
+			return errors.New("external journal did not commit a result")
 		}
-		return nil
+		return runner.finishTool(ctx, state, step, tool, arguments, result)
 	}
 	result := ToolResult{Outcome: "ok"}
 	if step.Invalid != "" {
@@ -168,10 +180,23 @@ func (runner *Native) execute(ctx context.Context, state *State, step Step, tool
 	} else if _, err := advance(ctx); err != nil {
 		return err
 	}
-	if progress != nil {
-		return progress(ToolProgress{Kind: "tool_ended", Tool: step.Call.Name, CallID: step.Call.ID})
+	return runner.finishTool(ctx, state, step, tool, arguments, result)
+}
+
+// finishTool 记录工具耗时与时间线条目，并发出 tool_ended。
+// 参数和摘要都已限长，事件不会随工具原始结果膨胀。
+func (runner *Native) finishTool(ctx context.Context, state *State, step Step, tool runtimeTool, arguments string, result ToolResult) error {
+	summary, detail := "", ""
+	if tool.summarize != nil {
+		summary, detail = tool.summarize(step.Call.Arguments, result)
 	}
-	return nil
+	state.ElapsedMS += result.LatencyMS
+	item := state.addTrace(TraceItem{Kind: TraceKindTool, Iteration: state.Iterations, Tool: step.Call.Name,
+		CallID: step.Call.ID, Arguments: arguments, Status: result.Outcome, Summary: summary, Detail: detail,
+		DurationMS: result.LatencyMS})
+	return reportProgress(ctx, ToolProgress{Kind: "tool_ended", Tool: step.Call.Name, CallID: step.Call.ID,
+		Iteration: item.Iteration, Status: item.Status, Summary: item.Summary, Detail: item.Detail,
+		DurationMS: item.DurationMS, Stats: state.progressStats()})
 }
 
 func (runner *Native) advanceTool(state *State, step Step, result ToolResult) {

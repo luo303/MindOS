@@ -123,7 +123,7 @@ func (r *ConversationRepository) AppendMessage(
 	ctx context.Context, ownerID, conversationID int64,
 	role, content string, citations RawJSON,
 ) (*Message, error) {
-	return r.appendMessage(ctx, ownerID, conversationID, role, content, citations, nil, nil, 0)
+	return r.appendMessage(ctx, ownerID, conversationID, role, content, citations, nil, nil, nil, 0)
 }
 
 func (r *ConversationRepository) memorySource(ctx context.Context, ownerID, conversationID, messageID, answerID int64) (Message, error) {
@@ -146,7 +146,7 @@ func (r *ConversationRepository) memorySource(ctx context.Context, ownerID, conv
 
 func (r *ConversationRepository) appendMessage(
 	ctx context.Context, ownerID, conversationID int64,
-	role, content string, citations RawJSON, errorCode, errorMessage *string, extractModelID int64, completion ...turnCompletion,
+	role, content string, citations RawJSON, trace NullableJSON, errorCode, errorMessage *string, extractModelID int64, completion ...turnCompletion,
 ) (*Message, error) {
 	var msg Message
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -176,6 +176,7 @@ func (r *ConversationRepository) appendMessage(
 			Role:           role,
 			Content:        content,
 			Citations:      citations,
+			Trace:          trace,
 			Seq:            seq,
 			TokenCount:     estimateTokens(content),
 			ErrorCode:      errorCode,

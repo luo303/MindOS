@@ -63,6 +63,7 @@ func (builder *Builder) addExternalTools(runner *Native, meta RunMeta) {
 		if tool.Policy == ExternalApprovalRequired && builder.externalValidate != nil {
 			runner.tools = append(runner.tools, runtimeTool{
 				definition: definition,
+				summarize:  summarizeExternal(target),
 				propose: func(raw string) (*Proposal, error) {
 					args, err := builder.externalValidate(tool.Schema, json.RawMessage(raw))
 					if err != nil {
@@ -82,6 +83,7 @@ func (builder *Builder) addExternalTools(runner *Native, meta RunMeta) {
 		}
 		runner.tools = append(runner.tools, runtimeTool{
 			definition: definition,
+			summarize:  summarizeExternal(target),
 			read: func(ctx context.Context, raw string) (string, error) {
 				invoke, closeCall, err := builder.externalPrepare(ctx, meta.OwnerID, target, json.RawMessage(raw))
 				if err != nil {

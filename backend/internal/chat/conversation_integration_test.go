@@ -25,6 +25,42 @@ func newConversationDB(t *testing.T) (*ConversationRepository, *gorm.DB, int64) 
 	return NewConversationRepository(gdb), gdb, owner
 }
 
+// TestConversationMessageTraceIntegration 断言 trace 与 assistant 消息一起写入，
+// 并且仍按 owner_id 隔离读取。
+func TestConversationMessageTraceIntegration(t *testing.T) {
+	repo, _, owner := newConversationDB(t)
+	ctx := context.Background()
+
+	conv := &Conversation{OwnerID: owner, Title: "新会话"}
+	if err := repo.Create(ctx, conv); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	trace := NullableJSON(`{"rounds":2,"tool_calls":1,"elapsed_ms":1200,"items":[{"kind":"thinking","iteration":1,"source":"reasoning","text":"先查资料"}]}`)
+	saved, err := repo.appendMessage(ctx, owner, conv.ID, RoleAssistant, "回答", RawJSON("[]"), trace, nil, nil, 0)
+	if err != nil {
+		t.Fatalf("append assistant: %v", err)
+	}
+	if string(saved.Trace) != string(trace) {
+		t.Errorf("saved trace = %s", saved.Trace)
+	}
+
+	msgs, err := repo.ListMessages(ctx, owner, conv.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(msgs) != 1 || string(msgs[0].Trace) != string(trace) {
+		t.Fatalf("history trace = %+v", msgs)
+	}
+
+	other, err := repo.ListMessages(ctx, owner+1, conv.ID, 10, 0)
+	if err != nil {
+		t.Fatalf("list other owner: %v", err)
+	}
+	if len(other) != 0 {
+		t.Fatalf("trace visible to other owner: %+v", other)
+	}
+}
+
 func TestConversationRepositoryIntegration(t *testing.T) {
 	repo, gdb, owner := newConversationDB(t)
 	ctx := context.Background()

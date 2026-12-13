@@ -177,7 +177,7 @@ func (s *Service) execute(
 		runErr = err
 	}
 	if runErr != nil {
-		return s.finishFailed(ctx, ownerID, emit, start, question, resolved, answer.String(), runErr, conversationID, userMessageID)
+		return s.finishFailed(ctx, ownerID, emit, start, question, resolved, answer.String(), state, runErr, conversationID, userMessageID)
 	}
 	citations := citationsFromAnswer(result.Answer, registry)
 	finalAnswer := result.Answer
@@ -197,7 +197,7 @@ func (s *Service) execute(
 	var assistantMessageID int64
 	if conversationID != nil {
 		saved, saveErr := s.convs.appendMessage(
-			persistCtx, ownerID, *conversationID, RoleAssistant, finalAnswer, marshalJSON(citations), nil, nil, 0,
+			persistCtx, ownerID, *conversationID, RoleAssistant, finalAnswer, marshalJSON(citations), traceJSON(state), nil, nil, 0,
 			turnCompletion{userMessageID: userMessageID, eligible: true})
 		if saveErr != nil {
 			s.log.Warn("save assistant message failed",
@@ -235,6 +235,7 @@ func (s *Service) execute(
 		LatencyMS:          int64(run.LatencyMS),
 		UserMessageID:      userMessageID,
 		AssistantMessageID: assistantMessageID,
+		Trace:              traceFromState(state),
 	}
 	if conversationID != nil {
 		done.ConversationID = *conversationID

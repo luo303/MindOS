@@ -68,6 +68,10 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 	if !initial.done.AwaitingApproval || initial.done.ApprovalBatchID <= 0 || initial.deltas.String() != "先处理。" || calls.Load() != 1 {
 		t.Fatalf("initial pause: %+v, deltas=%q errors=%v", initial.done, initial.deltas.String(), initial.errors)
 	}
+	if initial.done.Trace == nil || initial.done.Trace.Rounds != 1 || initial.done.Trace.ToolCalls == 0 ||
+		!traceHasThinking(initial.done.Trace, "先处理。") {
+		t.Fatalf("initial trace: %+v", initial.done.Trace)
+	}
 	members, err := service.ListApprovals(ctx, owner, conversation.ID, "all")
 	if err != nil || len(members) != 2 || members[0].BatchSize != 2 || members[0].BatchStatus != "pending" || members[0].PartialAnswer != "先处理。" {
 		t.Fatalf("batch projection: %+v, err=%v", members, err)
@@ -122,6 +126,21 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 	if !second.done.AwaitingApproval || second.done.ApprovalBatchID == row.ID || second.deltas.String() != "还有一项。" {
 		t.Fatalf("second pause: %+v deltas=%q errors=%v", second.done, second.deltas.String(), second.errors)
 	}
+	// 暂停-恢复期间 trace 必须连续：前一段思考保留，后一段追加在后面。
+	trace := second.done.Trace
+	if trace == nil || trace.Rounds != 2 || len(trace.Items) <= len(initial.done.Trace.Items) ||
+		trace.Items[0] != initial.done.Trace.Items[0] || !traceHasThinking(trace, "还有一项。") {
+		t.Fatalf("trace did not carry across pause: initial=%+v second=%+v", initial.done.Trace, trace)
+	}
+	toolSeen := false
+	for _, item := range trace.Items {
+		if item.Kind == agent.TraceKindTool && item.Tool == "list_todos" && item.Status == "ok" && item.Summary != "" {
+			toolSeen = true
+		}
+	}
+	if !toolSeen {
+		t.Fatalf("resumed read tool missing from trace: %+v", trace.Items)
+	}
 	items, err := service.ListApprovals(ctx, owner, conversation.ID, "all")
 	if err != nil || len(items) != 3 || items[0].PartialAnswer != "先处理。还有一项。" {
 		t.Fatalf("second batch: %+v err=%v", items, err)
@@ -136,11 +155,26 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 		t.Fatalf("finish: %+v err=%v", final.done, err)
 	}
 	same := &fakeEmitter{}
-	if err := service.DecideApprovalBatch(ctx, owner, second.done.ApprovalBatchID, lastDecision, same); err != nil || same.done != final.done || calls.Load() != 3 {
+	if err := service.DecideApprovalBatch(ctx, owner, second.done.ApprovalBatchID, lastDecision, same); err != nil ||
+		string(marshalJSON(same.done)) != string(marshalJSON(final.done)) || calls.Load() != 3 {
 		t.Fatalf("terminal replay: %+v err=%v", same.done, err)
 	}
-	if messages, err := conversations.ListMessages(ctx, owner, conversation.ID, 10, 0); err != nil || len(messages) != 2 || messages[1].Content != "先处理。还有一项。处理完成。" {
+	if final.done.Trace == nil || final.done.Trace.Rounds != 3 || !traceHasThinking(final.done.Trace, "还有一项。") {
+		t.Fatalf("final trace: %+v", final.done.Trace)
+	}
+	messages, err := conversations.ListMessages(ctx, owner, conversation.ID, 10, 0)
+	if err != nil || len(messages) != 2 || messages[1].Content != "先处理。还有一项。处理完成。" {
 		t.Fatalf("one final assistant message expected: %+v err=%v", messages, err)
+	}
+	if messages[1].Trace == nil {
+		t.Fatal("assistant message lost its trace")
+	}
+	var persisted TracePayload
+	if err := json.Unmarshal(messages[1].Trace, &persisted); err != nil {
+		t.Fatalf("persisted trace: %v", err)
+	}
+	if string(marshalJSON(persisted)) != string(marshalJSON(*final.done.Trace)) {
+		t.Fatalf("persisted trace differs from done: %+v vs %+v", persisted, *final.done.Trace)
 	}
 	if created, err := todos.List(ctx, owner, todo.Filter{}); err != nil || len(created) != 2 {
 		t.Fatalf("approved writes must run exactly once: %+v err=%v", created, err)

@@ -45,7 +45,9 @@ type ModelUsage struct {
 
 // ModelTurn 保存单次模型生成的结果，不包含 Agent 状态。
 type ModelTurn struct {
-	Message      ModelMessage
+	Message ModelMessage
+	// Reasoning 是推理型模型返回的 reasoning_content；只用于展示，不进入后续请求。
+	Reasoning    string
 	Usage        *ModelUsage
 	FinishReason string
 }
@@ -106,8 +108,9 @@ func GenerateText(ctx context.Context, config ChatModelConfig, messages []ModelM
 	for _, choice := range response.Choices {
 		if choice.Index == 0 {
 			return ModelTurn{
-				Message: ModelMessage{Role: choice.Message.Role, Content: choice.Message.Content},
-				Usage:   modelUsage(&response.Usage), FinishReason: string(choice.FinishReason),
+				Message:   ModelMessage{Role: choice.Message.Role, Content: choice.Message.Content},
+				Reasoning: choice.Message.ReasoningContent,
+				Usage:     modelUsage(&response.Usage), FinishReason: string(choice.FinishReason),
 			}, nil
 		}
 	}
@@ -131,6 +134,7 @@ func (client *modelClient) stream(ctx context.Context, messages []ModelMessage, 
 
 	result := ModelTurn{Message: ModelMessage{Role: "assistant"}}
 	var content strings.Builder
+	var reasoning strings.Builder
 	var totalBytes int
 	parts := make(map[int]*openAIStreamCall)
 	for {
@@ -163,6 +167,9 @@ func (client *modelClient) stream(ctx context.Context, messages []ModelMessage, 
 						return ModelTurn{}, err
 					}
 				}
+			}
+			if delta.ReasoningContent != "" {
+				reasoning.WriteString(delta.ReasoningContent)
 			}
 			for _, fragment := range delta.ToolCalls {
 				index := 0
@@ -214,6 +221,7 @@ func (client *modelClient) stream(ctx context.Context, messages []ModelMessage, 
 		result.Message.Calls = append(result.Message.Calls, ModelCall{ID: id, Name: name, Arguments: part.arguments.String()})
 	}
 	result.Message.Content = content.String()
+	result.Reasoning = reasoning.String()
 	return result, nil
 }
 

@@ -282,12 +282,63 @@ export type AskDonePayload = {
   approval_batch_id?: number
   conversation_id?: number
   user_message_id?: number
+  /** 本轮思考过程快照；旧后端或普通直答可能不带。 */
+  trace?: AgentTrace
+}
+
+/** 思考过程的实时计数；流式事件随时可缺省。 */
+export type AgentProgressStats = {
+  rounds: number
+  tool_calls: number
+  elapsed_ms: number
+}
+
+export type AgentTraceStatus =
+  | 'running'
+  | 'ok'
+  | 'failed'
+  | 'rejected'
+  | 'invalid'
+  | 'unavailable'
+  | 'paused'
+
+/** 时间线上的一项：思考段落或一次工具调用。 */
+export type AgentTraceItem = {
+  kind: 'thinking' | 'tool'
+  iteration?: number
+  /** content = 工具调用前的正文；reasoning = reasoning_content。 */
+  source?: 'content' | 'reasoning'
+  text?: string
+  tool?: string
+  call_id?: string
+  arguments?: string
+  status?: AgentTraceStatus
+  summary?: string
+  detail?: string
+  duration_ms?: number
+}
+
+/** done.trace 与 messages.trace 共用的收尾快照。 */
+export type AgentTrace = {
+  rounds: number
+  tool_calls: number
+  elapsed_ms: number
+  items: AgentTraceItem[]
 }
 
 export type AgentStatus = {
-  kind: 'tool_started' | 'tool_ended'
-  tool: string
-  call_id: string
+  kind: 'tool_started' | 'tool_ended' | 'thinking'
+  tool?: string
+  call_id?: string
+  iteration?: number
+  source?: 'content' | 'reasoning'
+  text?: string
+  arguments?: string
+  status?: AgentTraceStatus
+  summary?: string
+  detail?: string
+  duration_ms?: number
+  stats?: AgentProgressStats
 }
 
 export type AskEvent =

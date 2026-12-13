@@ -1,6 +1,6 @@
 import { streamSSE, type AskHandlers } from '@/api/ask'
 import { apiRequest } from '@/api/client'
-import type { AskCitationItem } from '@/api/types'
+import type { AgentTrace, AskCitationItem } from '@/api/types'
 
 /** Conversation 是后端 conversations 表的一行（列表/创建接口的返回）。 */
 export type Conversation = {
@@ -21,6 +21,8 @@ export type ChatMessage = {
   // 失败时后端会持久化一条 assistant 消息，刷新后靠这两个字段还原失败卡片。
   error_code?: string | null
   error_message?: string | null
+  // 只有 assistant 消息可能带思考过程；旧消息与 user 消息为 null/缺省。
+  trace?: AgentTrace | null
   seq: number
   created_at: string
 }
