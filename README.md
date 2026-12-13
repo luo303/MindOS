@@ -92,7 +92,7 @@ docker compose --env-file backend/.env -f deployments/docker-compose.yml up -d
 # 3. 执行迁移并启动服务
 cd backend
 go run ./cmd/migrate up          # 执行迁移（0012/0013 会清空旧的单用户业务数据）
-go run ./cmd/server
+RES_OPTIONS='timeout:1 attempts:1' go run ./cmd/server  #参数是避免dns解析过久，超时直接换下一个
 
 # 4. 创建第一个账号
 #    注册默认关闭。临时把 backend/.env 里的 AUTH_REGISTRATION 改成 open，
