@@ -16,7 +16,7 @@ Status: Draft
   - 改动文件：`backend/internal/mcp/service.go` + `handler.go`（`GET /mcp/providers`，每次读表、动态计算 `configured`、按 `sort_order,id` 排序）、`backend/internal/router/router.go`（路由）、`provider_test.go`。
   - 验收方式：`go test -race -count=1 ./internal/mcp ./internal/router`；未配置/已配置/已停用、无敏感字段、改库后立即反映、MCP 未启用返回 `MCP_DISABLED`。
 
-- [ ] T-03：运维命令 `cmd/mcp-provider`
+- [x] T-03：运维命令 `cmd/mcp-provider`
   - 对应需求：`R-07`、`R-10`、`NFR-01`、`NFR-02`
   - 改动文件：`backend/cmd/mcp-provider/main.go`、`backend/internal/providercli/`（`list`/`set`/`enable`/`disable`/`delete(rm)`、AAD 加解密、端点 HTTPS 校验、被连接引用时 `RESTRICT` 拒绝）、`providercli_test.go`、`backend/.env.example` + `README.md` 的运维说明。
   - 验收方式：`go build ./... && go test -race -count=1 ./internal/providercli`；字段校验、加密往返、列表不回显明文、FIFO 迁移可用、非 HTTPS 拒绝。
