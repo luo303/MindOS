@@ -210,12 +210,6 @@
   background: var(--background);
 }
 
-.content-body {
-  flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-}
-
 /* ========== 图标栏 ========== */
 
 .rail-item {

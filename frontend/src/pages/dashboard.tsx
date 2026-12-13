@@ -100,7 +100,7 @@ export function DashboardPage() {
   }
 
   return (
-    <div className="page-enter">
+    <div className="page-enter flex h-full min-h-0 flex-col">
       {/* 头部 */}
       <div className="content-header">
         <h1 className="text-lg font-semibold">工作台</h1>
@@ -110,7 +110,7 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <div className="content-body p-6 space-y-6">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 space-y-6">
         {isLoading ? (
           <DashboardSkeleton />
         ) : error ? (

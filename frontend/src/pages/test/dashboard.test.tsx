@@ -30,6 +30,12 @@ describe('工作台', () => {
 
     expect(screen.getByRole('heading', { name: '工作台' })).toBeInTheDocument()
 
+    // 回归：根节点必须撑满主内容区，内容区才是滚动容器；
+    // 否则 .main-content 的 overflow: hidden 会裁掉底部「最近活动」。
+    const root = screen.getByRole('heading', { name: '工作台' }).closest('.page-enter') as HTMLElement
+    expect(root).toHaveClass('h-full', 'min-h-0', 'flex', 'flex-col')
+    expect(root.querySelector('.overflow-y-auto')).toHaveClass('min-h-0', 'flex-1')
+
     // KPI 数值来自 /stats/overview；待办卡片展示 open + in_progress。
     const documentsCard = (await screen.findByText('知识库文档')).closest('a') as HTMLElement
     expect(within(documentsCard).getByText('12')).toBeInTheDocument()
