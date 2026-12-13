@@ -9,7 +9,11 @@ import { LoginPage } from '@/pages/login'
 import { MemoryPage } from '@/pages/memory'
 import { NotFoundPage } from '@/pages/not-found'
 import { RegisterPage } from '@/pages/register'
-import { SettingsPage } from '@/pages/settings'
+import { MCPPage } from '@/pages/settings/mcp-page'
+import { ModelsPage } from '@/pages/settings/models-page'
+import { RuntimePage } from '@/pages/settings/runtime-page'
+import { SettingsIndexRedirect, SettingsShell } from '@/pages/settings/settings-shell'
+import { StatusPage } from '@/pages/settings/status-page'
 import { TasksPage } from '@/pages/tasks'
 
 /**
@@ -35,7 +39,13 @@ export const routes: RouteObject[] = [
       { path: 'knowledge', element: <KnowledgePage /> },
       { path: 'memory', element: <MemoryPage /> },
       { path: 'tasks', element: <TasksPage /> },
-      { path: 'settings', element: <SettingsPage /> },
+      { path: 'settings', element: <SettingsShell />, children: [
+        { index: true, element: <SettingsIndexRedirect /> },
+        { path: 'models', element: <ModelsPage /> },
+        { path: 'mcp', element: <MCPPage /> },
+        { path: 'status', element: <StatusPage /> },
+        { path: 'runtime', element: <RuntimePage /> },
+      ] },
       // 通配放在最内层：保留导航外壳，用户还能直接点回别的页面
       { path: '*', element: <NotFoundPage /> },
     ],

@@ -679,6 +679,13 @@ ReAct 循环，为后续挂记忆、任务、统计等工具留出扩展点。�
 - 就地展示只保留两类：数据加载失败（`ErrorState` 或带重试的加载错误）与字段级输入校验（标签格式、密码长度等）。它们需要持续可见或紧贴输入项，不改成一次性的 Toast。
 - 验证：`npm run lint` 通过，`npx vitest run` 20 个文件 / 125 个用例通过，`npm run build` 通过；失败路径用例改为断言根节点的 Toast 文案。
 
+### 设置页拆分为四个子页面（2026-12-13）
+
+- 原 `/settings` 把对话模型、MCP 连接、系统状态、运行配置堆在一个长页面里，左侧导航靠 `data-settings-scroll` + MutationObserver 跟随滚动高亮。现在拆为 `/settings/models`、`/settings/mcp`、`/settings/status`、`/settings/runtime` 四个子页，`/settings` 重定向到对话模型；分类定义收敛到 `src/app/settings-sections.ts`，宽屏模块侧栏与窄屏顶部标签共用，滚动跟随逻辑删除。
+- 每个子页只加载自己的接口：模型页请求 `/chat-models`，MCP 页请求 `/mcp/connections`，状态页请求 `/system/status`，运行配置页请求 `/settings`；一页失败不再拖累其他页。原页面级的「刷新状态」移入系统状态子页。
+- 兼容旧回调：后端 MCP OAuth 仍重定向到 `/settings?mcp_oauth=...`，index 重定向发现该参数时改投 `/settings/mcp` 并保留查询串，授权结果提示不丢。等内置 MCP 服务商落地后可把后端重定向直接改为 `/settings/mcp`。
+- 验证：`npm run lint`、`npx tsc --noEmit`、`npx vitest run`（20 个文件 / 133 个用例）、`npm run build` 全过；新增重定向、侧栏切换、前进后退、窄屏标签、旧回调与子页隔离用例。本轮未启动后端与数据库做浏览器走查，接口行为由既有页面测试与原逻辑回归覆盖。设计见 [设置子页规格](../specs/active/settings-subpages/lite.md)。
+
 ## 4. 未做的事与结论
 
 暂不实现、但已经有判断的能力。写清触发条件，避免"想起来就做"或"重新调研一遍"。

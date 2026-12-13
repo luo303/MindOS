@@ -1,19 +1,37 @@
 import type { ReactNode } from 'react'
 
+import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
 /**
- * 设置页内容区。
+ * 设置子页内容区：每个子页独立渲染，自己承担滚动。
  *
- * 分类导航在外壳的模块侧栏里（见 AppShell 的 SettingsNav），这里只负责
- * 把内容限宽居中，宽度与待办、记忆页一致；设置项是"标签在左、值在右"的
- * 表格，铺满宽屏会把两端拉得很远，反而难读。
+ * 分类导航在外壳里（宽屏见 AppShell 的 SettingsNav，窄屏见 SettingsShell
+ * 顶部标签），这里只负责限宽居中；设置项是"标签在左、值在右"的表格，
+ * 铺满宽屏会把两端拉得很远，反而难读。
  */
 export function SettingsLayout({ children }: { children: ReactNode }) {
   return (
-    <div data-settings-scroll className="min-h-0 flex-1 overflow-y-auto">
+    <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-4xl px-6 py-8">{children}</div>
     </div>
+  )
+}
+
+/** 设置面板的加载占位：按行数画骨架，各子页复用。 */
+export function SettingsLoadingPanel({ rows }: { rows: number }) {
+  return (
+    <SettingsPanel aria-busy aria-label="正在加载">
+      <p className="sr-only">正在加载</p>
+      <div className="space-y-3 p-4">
+        {Array.from({ length: rows }, (_, index) => (
+          <div key={index} className="flex items-center justify-between gap-4">
+            <Skeleton className="h-3.5 w-32" />
+            <Skeleton className="h-3.5 w-20" />
+          </div>
+        ))}
+      </div>
+    </SettingsPanel>
   )
 }
 
