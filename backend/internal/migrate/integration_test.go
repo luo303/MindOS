@@ -182,6 +182,25 @@ func TestGitHubAccountSeparationIntegration(t *testing.T) {
 		}
 	}
 
+	// 0041/0042 与本测试无关，先回溯到 0040，让下面每一步 Down 都落在 0040 上。
+	// 不这样做的话，单次 Down 只回滚链式靠后的迁移（41/42），测不到 0040 的行为。
+	rollbackTo := func(v int) {
+		t.Helper()
+		for {
+			st, err := runner.Version(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Version <= v {
+				break
+			}
+			if err := runner.Down(ctx); err != nil {
+				t.Fatalf("down to %d: %v", v, err)
+			}
+		}
+	}
+
+	rollbackTo(40)
 	if err := runner.Down(ctx); err != nil {
 		t.Fatalf("rollback with unique emails: %v", err)
 	}
@@ -194,6 +213,7 @@ func TestGitHubAccountSeparationIntegration(t *testing.T) {
 	if _, err := runner.db.ExecContext(ctx, `INSERT INTO users (email, password_hash) VALUES ('local@example.test', '!github-only')`); err != nil {
 		t.Fatalf("same email across login types: %v", err)
 	}
+	rollbackTo(40)
 	if err := runner.Down(ctx); err == nil || !strings.Contains(err.Error(), "duplicate account emails") {
 		t.Fatalf("rollback with duplicate emails: %v", err)
 	}

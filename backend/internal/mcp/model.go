@@ -41,6 +41,7 @@ type connection struct {
 	Name              string
 	Endpoint          string
 	BearerCipher      []byte
+	Provider          *int64 `gorm:"column:provider"`
 	AuthMode          string
 	OAuthClientID     string     `gorm:"column:oauth_client_id"`
 	OAuthIssuer       string     `gorm:"column:oauth_issuer"`
@@ -77,6 +78,7 @@ type ConnectionView struct {
 	ID                   int64      `json:"id"`
 	Name                 string     `json:"name"`
 	Endpoint             string     `json:"endpoint"`
+	Provider             *int64     `json:"provider,omitempty"`
 	Enabled              bool       `json:"enabled"`
 	Version              int64      `json:"version"`
 	HasBearerToken       bool       `json:"has_bearer_token"`
@@ -108,7 +110,7 @@ func (c connection) view(tools []tool) ConnectionView {
 	}
 	return ConnectionView{
 		ID: c.ID, Name: c.Name, Endpoint: c.Endpoint, Enabled: c.Enabled,
-		Version: c.Version, HasBearerToken: len(c.BearerCipher) != 0, Tools: views,
+		Version: c.Version, HasBearerToken: len(c.BearerCipher) != 0, Tools: views, Provider: c.Provider,
 		AuthMode: c.AuthMode, OAuthClientID: c.OAuthClientID, OAuthIssuer: c.OAuthIssuer,
 		OAuthHasClientSecret: len(c.OAuthSecretCipher) != 0, OAuthStatus: c.oauthStatus(),
 	}
