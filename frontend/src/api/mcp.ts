@@ -1,6 +1,6 @@
 import { apiRequest } from '@/api/client'
 import { ApiError } from '@/api/errors'
-import type { MCPConnection, MCPPolicy, MCPProvider, MCPTool } from '@/api/types'
+import type { MCPConnection, MCPPermissionMode, MCPPolicy, MCPProvider, MCPTool } from '@/api/types'
 
 const connectionsPath = '/mcp/connections'
 const providersPath = '/mcp/providers'
@@ -86,5 +86,11 @@ export function refreshMCPConnection(id: number) {
 export function setMCPPolicy(connectionId: number, tool: MCPTool, policy: MCPPolicy) {
   return apiRequest<MCPTool>(`${connectionsPath}/${connectionId}/tools/${tool.id}`, {
     method: 'PATCH', body: { version: tool.version, policy },
+  })
+}
+
+export function setMCPPermission(connectionId: number, mode: MCPPermissionMode) {
+  return apiRequest<MCPConnection>(`${connectionsPath}/${connectionId}/permission`, {
+    method: 'PUT', body: { mode },
   })
 }

@@ -218,7 +218,9 @@ export type ChatModelProbe = {
 }
 
 /** 裁决结果。failed 表示没有产出结果（上游挂了、超时、用户断开）。 */
-export type MCPPolicy = 'disabled' | 'approval_required' | 'trusted_read'
+export type MCPPolicy = 'disabled' | 'approval_required' | 'trusted_read' | 'trusted_all'
+export type MCPPermissionMode = 'always_ask' | 'read_only' | 'all'
+export type MCPPermission = MCPPermissionMode | 'custom' | 'unset'
 export type MCPAuthMode = 'bearer' | 'oauth'
 
 export type MCPTool = {
@@ -257,6 +259,8 @@ export type MCPConnection = {
   oauth_has_client_secret?: boolean
   oauth_issuer?: string
   oauth_status?: 'authorized' | 'needs_authorization'
+  /** 后端从工具策略派生的连接权限摘要；旧后端可能不返回。 */
+  permission?: MCPPermission
   tools: MCPTool[]
 }
 

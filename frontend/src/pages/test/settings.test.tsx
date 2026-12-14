@@ -398,10 +398,10 @@ describe('MCP 子页', () => {
 
     await user.click(await screen.findByRole('button', { name: '7 个工具' }))
     const search = screen.getByRole('textbox', { name: '搜索 代码托管 的工具' })
-    expect(screen.getAllByRole('combobox')).toHaveLength(7)
+    expect(screen.getAllByRole('combobox', { name: /的授权方式/ })).toHaveLength(7)
 
     await user.type(search, 'iss')
-    expect(screen.getAllByRole('combobox')).toHaveLength(1)
+    expect(screen.getAllByRole('combobox', { name: /的授权方式/ })).toHaveLength(1)
     expect(screen.getByRole('combobox', { name: 'search_issues 的授权方式' })).toBeInTheDocument()
 
     await user.clear(search)
@@ -410,7 +410,7 @@ describe('MCP 子页', () => {
 
     await user.type(search, 'zzz')
     expect(screen.getByText('没有匹配的工具。')).toBeInTheDocument()
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('combobox', { name: /的授权方式/ })).toHaveLength(0)
   })
 
   it('MCP 编辑不回填令牌，未更换时也不会把空令牌提交为清除', async () => {
@@ -433,6 +433,119 @@ describe('MCP 子页', () => {
     expect(within(dialog).getByLabelText('Bearer 令牌（可选）')).toHaveValue('')
     await user.click(within(dialog).getByRole('button', { name: '保存连接' }))
     expect(patch).toHaveBeenCalledExactlyOnceWith({ name: '文档服务', endpoint: 'https://example.net/mcp' })
+  })
+
+  it('连接权限快捷键按三档批量更新，允许所有工具需确认并提示', async () => {
+    const user = userEvent.setup()
+    const fallback = stubSuccessFetch().getMockImplementation()
+    const tool = (id: number, name: string, readOnly: boolean): MCPConnection['tools'][number] => ({
+      id, version: 1, name, description: '', policy: 'approval_required', trusted_read_allowed: readOnly,
+    })
+    let connection: MCPConnection = {
+      id: 3, name: '团队服务', endpoint: 'https://tools.example.net/mcp', enabled: true, version: 1,
+      has_bearer_token: true, permission: 'always_ask', tools: [tool(7, 'search', true), tool(8, 'write', false)],
+    }
+    const permission = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/mcp/connections/3/permission') && init?.method === 'PUT') {
+        const { mode } = JSON.parse(String(init.body))
+        permission(mode)
+        connection = { ...connection, permission: mode }
+        return jsonResponse(envelope(connection))
+      }
+      if (url.endsWith('/mcp/connections')) return jsonResponse(envelope({ items: [connection] }))
+      return fallback?.(url)
+    }))
+    renderApp('/settings/mcp')
+
+    const section = within(await screen.findByRole('region', { name: '自定义连接' }))
+    await user.click(await section.findByRole('button', { name: /2 个工具/ }))
+    const selector = await section.findByRole('combobox', { name: '团队服务 的权限' })
+    expect(selector).toHaveTextContent('始终询问')
+
+    await user.click(selector)
+    await user.click(screen.getByRole('option', { name: /允许只读工具/ }))
+    await waitFor(() => expect(permission).toHaveBeenLastCalledWith('read_only'))
+    expect(await screen.findByText('已允许只读工具自动执行；写工具仍需审批')).toBeInTheDocument()
+    await waitFor(() => expect(selector).toHaveTextContent('允许只读工具'))
+
+    await user.click(selector)
+    await user.click(screen.getByRole('option', { name: /允许所有工具/ }))
+    const cancelled = screen.getByRole('dialog', { name: '允许所有工具' })
+    expect(cancelled).toHaveTextContent('包括写入和删除类操作')
+    await user.click(within(cancelled).getByRole('button', { name: '取消' }))
+    expect(permission).toHaveBeenCalledTimes(1)
+
+    await user.click(selector)
+    await user.click(screen.getByRole('option', { name: /允许所有工具/ }))
+    const confirmed = screen.getByRole('dialog', { name: '允许所有工具' })
+    await user.click(within(confirmed).getByRole('button', { name: '确认允许' }))
+    await waitFor(() => expect(permission).toHaveBeenLastCalledWith('all'))
+    expect(await screen.findByText('已允许所有工具自动执行；外部操作将不再逐次确认')).toBeInTheDocument()
+    await waitFor(() => expect(selector).toHaveTextContent('允许所有工具'))
+    expect(section.getByText('所有工具免审批')).toBeInTheDocument()
+  })
+
+  it('逐工具允许所有工具需要高风险确认后才提交', async () => {
+    const user = userEvent.setup()
+    const fallback = stubSuccessFetch().getMockImplementation()
+    let tool: MCPConnection['tools'][number] = {
+      id: 7, version: 2, name: 'write', description: '', policy: 'disabled', trusted_read_allowed: false,
+    }
+    const connection: MCPConnection = {
+      id: 3, name: '团队服务', endpoint: 'https://tools.example.net/mcp', enabled: true, version: 1,
+      has_bearer_token: true, permission: 'custom', tools: [tool],
+    }
+    const patch = vi.fn()
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/mcp/connections/3/tools/7') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body))
+        patch(body)
+        tool = { ...tool, policy: body.policy, version: tool.version + 1 }
+        return jsonResponse(envelope(tool))
+      }
+      if (url.endsWith('/mcp/connections')) return jsonResponse(envelope({ items: [{ ...connection, tools: [tool] }] }))
+      return fallback?.(url)
+    }))
+    renderApp('/settings/mcp')
+
+    const section = within(await screen.findByRole('region', { name: '自定义连接' }))
+    await user.click(await section.findByRole('button', { name: /1 个工具/ }))
+    const policy = await section.findByRole('combobox', { name: 'write 的授权方式' })
+    await user.click(policy)
+    await user.click(screen.getByRole('option', { name: /允许所有工具/ }))
+    const dialog = screen.getByRole('dialog', { name: '允许所有工具' })
+    expect(dialog).toHaveTextContent('包括写入和删除类操作')
+    await user.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(patch).not.toHaveBeenCalled()
+    expect(policy).toHaveTextContent('禁用')
+
+    await user.click(policy)
+    await user.click(screen.getByRole('option', { name: /允许所有工具/ }))
+    await user.click(within(screen.getByRole('dialog', { name: '允许所有工具' })).getByRole('button', { name: '确认允许' }))
+    await waitFor(() => expect(patch).toHaveBeenCalledExactlyOnceWith({ version: 2, policy: 'trusted_all' }))
+    expect(await screen.findByText('已允许该工具自动执行；外部操作将不再逐次确认')).toBeInTheDocument()
+  })
+
+  it('没有受支持工具时禁用连接权限快捷键', async () => {
+    const user = userEvent.setup()
+    const fallback = stubSuccessFetch().getMockImplementation()
+    const connection: MCPConnection = {
+      id: 3, name: '团队服务', endpoint: 'https://tools.example.net/mcp', enabled: true, version: 1,
+      has_bearer_token: true, permission: 'unset',
+      tools: [{ id: 7, version: 1, name: 'broken', description: '', policy: 'disabled',
+        trusted_read_allowed: false, unsupported_reason: 'unsupported_input_schema' }],
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/mcp/connections')) return jsonResponse(envelope({ items: [connection] }))
+      return fallback?.(url)
+    }))
+    renderApp('/settings/mcp')
+
+    const section = within(await screen.findByRole('region', { name: '自定义连接' }))
+    await user.click(await section.findByRole('button', { name: /1 个工具/ }))
+    expect(section.getByRole('combobox', { name: '团队服务 的权限' })).toBeDisabled()
+    expect(section.getByRole('combobox', { name: '团队服务 的权限' })).toHaveTextContent('未设置')
   })
 })
 

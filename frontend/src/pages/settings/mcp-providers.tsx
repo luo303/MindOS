@@ -31,6 +31,21 @@ function providerState(provider: MCPProvider, connection?: MCPConnection): Provi
   return connection.oauth_status === 'authorized' ? 'authorized' : 'pending'
 }
 
+function permissionLabel(connection: MCPConnection) {
+  switch (connection.permission) {
+    case 'always_ask':
+      return '始终询问'
+    case 'read_only':
+      return '只读免询问'
+    case 'all':
+      return '全部免审批'
+    case 'custom':
+      return '自定义权限'
+    default:
+      return '权限未设置'
+  }
+}
+
 function officialDocs(raw: string) {
   try {
     const url = new URL(raw)
@@ -216,6 +231,9 @@ export function MCPProvidersCard() {
                     ) : null}
                     {connection ? <span>{connection.enabled ? '已启用' : '未启用'}</span> : null}
                     {connection && connection.tools.length > 0 ? <span>{connection.tools.length} 个工具</span> : null}
+                    {connection && connection.tools.length > 0 ? (
+                      <span className={connection.permission === 'all' ? 'text-warning' : undefined}>{permissionLabel(connection)}</span>
+                    ) : null}
                   </div>
                   {connection ? <p className="mt-2 truncate text-[11px] text-tertiary" title={connection.endpoint}>{connection.endpoint}</p> : null}
 

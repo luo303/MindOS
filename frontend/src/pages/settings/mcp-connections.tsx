@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cable, ChevronDown, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { Cable, ChevronDown, RefreshCw, Search, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { describeError } from '@/api/errors'
 import {
   deleteMCPConnection, fetchMCPConnections, mcpKeys, refreshMCPConnection, revokeMCPOAuth,
-  saveMCPConnection, setMCPPolicy, startMCPOAuth, type MCPConfiguration,
+  saveMCPConnection, setMCPPermission, setMCPPolicy, startMCPOAuth, type MCPConfiguration,
 } from '@/api/mcp'
-import type { MCPConnection, MCPPolicy } from '@/api/types'
+import type { MCPConnection, MCPPermissionMode, MCPPolicy } from '@/api/types'
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -24,19 +24,46 @@ import { SettingsPanel, Switch } from './settings-layout'
 type MutationAction = () => Promise<unknown>
 type Dialog =
   | { mode: 'edit' | 'delete' | 'revoke'; connection: MCPConnection }
-  | { mode: 'trust'; connection: MCPConnection; tool: MCPConnection['tools'][number] }
+  | { mode: 'permission'; connection: MCPConnection; permission: MCPPermissionMode }
+  | { mode: 'trust'; connection: MCPConnection; tool: MCPConnection['tools'][number]; policy: 'trusted_read' | 'trusted_all' }
 
 /** 与工具授权下拉一一对应；文案说明每种方式的后果，而不只是名字。 */
 const policyOptions: readonly SelectOption[] = [
   { value: 'disabled', label: '禁用', description: 'Lore 不能调用' },
   { value: 'approval_required', label: '每次审批', description: '调用前先问你' },
   { value: 'trusted_read', label: '信任为只读', description: '自动发送参数' },
+  { value: 'trusted_all', label: '允许所有工具', description: '读写都免审批' },
 ]
 
 function policyOptionsFor(tool: MCPConnection['tools'][number]): readonly SelectOption[] {
   return tool.trusted_read_allowed
     ? policyOptions
     : policyOptions.filter((option) => option.value !== 'trusted_read')
+}
+
+const permissionOptions: readonly SelectOption[] = [
+  { value: 'always_ask', label: '始终询问', description: '读取或更改前先询问' },
+  { value: 'read_only', label: '允许只读工具', description: '读取免询问，写工具仍需审批' },
+  { value: 'all', label: '允许所有工具', description: '所有操作免询问，风险更高' },
+]
+
+const permissionMessages: Record<MCPPermissionMode, string> = {
+  always_ask: '已改为始终询问',
+  read_only: '已允许只读工具自动执行；写工具仍需审批',
+  all: '已允许所有工具自动执行；外部操作将不再逐次确认',
+}
+
+function permissionOptionsFor(connection: MCPConnection): readonly SelectOption[] {
+  const value = connection.permission ?? 'unset'
+  if (value === 'custom' || value === 'unset') {
+    return [...permissionOptions, {
+      value,
+      label: value === 'custom' ? '自定义' : '未设置',
+      description: value === 'custom' ? '当前由逐工具设置决定' : '刷新工具目录后可设置',
+      disabled: true,
+    }]
+  }
+  return permissionOptions
 }
 
 /**
@@ -154,6 +181,17 @@ export function MCPConnectionsCard({
     authorization.start(id)
   }
 
+  function changePermission(connection: MCPConnection, value: string) {
+    if (value !== 'always_ask' && value !== 'read_only' && value !== 'all') {
+      return
+    }
+    if (value === 'all') {
+      openDialog({ mode: 'permission', connection, permission: value })
+      return
+    }
+    handleAction(() => setMCPPermission(connection.id, value), permissionMessages[value])
+  }
+
   const allItems = query.data?.items ?? []
   const items = allItems.filter((connection) => typeof connection.provider !== 'number' || connection.id === managedId)
   const hiddenProviderCount = allItems.length - items.length
@@ -187,6 +225,8 @@ export function MCPConnectionsCard({
             const authorized = connection.oauth_status === 'authorized'
             const ready = !oauth || authorized
             const authorizing = authorization.isPending && authorization.variables === connection.id
+            const permission = connection.permission ?? 'unset'
+            const hasSupportedTools = connection.tools.some((tool) => !tool.unsupported_reason)
             const keyword = (toolSearch[connection.id] ?? '').trim().toLowerCase()
             const visibleTools = keyword
               ? connection.tools.filter(
@@ -225,6 +265,20 @@ export function MCPConnectionsCard({
                     <p className="truncate text-xs text-tertiary" title={connection.endpoint}>{connection.endpoint}</p>
                     {oauth && connection.oauth_issuer ? (
                       <p className="truncate text-xs text-tertiary" title={connection.oauth_issuer}>{connection.oauth_issuer}</p>
+                    ) : null}
+                    {ready && connection.tools.length > 0 ? (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <span className="text-[11px] text-tertiary">权限</span>
+                        <Select
+                          ariaLabel={`${connection.name} 的权限`}
+                          value={permission}
+                          options={permissionOptionsFor(connection)}
+                          disabled={working || !hasSupportedTools}
+                          align="left"
+                          onChange={(value) => changePermission(connection, value)}
+                        />
+                        {permission === 'all' ? <span className="text-[11px] text-warning">所有工具免审批</span> : null}
+                      </div>
                     ) : null}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
@@ -311,8 +365,8 @@ export function MCPConnectionsCard({
                             align="right"
                             onChange={(value) => {
                               const policy = value as MCPPolicy
-                              if (policy === 'trusted_read') {
-                                openDialog({ mode: 'trust', connection, tool })
+                              if (policy === 'trusted_read' || policy === 'trusted_all') {
+                                openDialog({ mode: 'trust', connection, tool, policy })
                                 return
                               }
                               handleAction(() => setMCPPolicy(connection.id, tool, policy), '工具授权已更新')
@@ -363,22 +417,55 @@ export function MCPConnectionsCard({
           </div>
         </Modal>
       ) : null}
-      {dialog?.mode === 'trust' ? (
-        <Modal open title="信任为只读" dismissible={!working} onClose={() => setDialog(null)} className="max-w-sm">
+      {dialog?.mode === 'permission' ? (
+        <Modal open title="允许所有工具" dismissible={!working} onClose={() => setDialog(null)} className="max-w-sm">
           <div className="flex items-start gap-3">
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-warning/10 text-warning">
-              <ShieldCheck className="size-4" aria-hidden="true" />
+              <ShieldAlert className="size-4" aria-hidden="true" />
             </span>
             <div className="min-w-0 space-y-2 text-sm leading-6 text-secondary">
-              <p className="break-words text-primary">{dialog.connection.name} / {dialog.tool.name}</p>
-              <p>确认工具无外部副作用后再信任。连接启用期间，Lore 可在对话中自动发送模型生成的参数。</p>
+              <p className="break-words text-primary">{dialog.connection.name}</p>
+              <p>开启后，Lore 可以直接执行该连接的全部受支持工具，包括写入和删除类操作，不再逐次询问。</p>
+              <p>外部操作可能立即生效且无法撤销。请只在你信任该服务和当前任务时开启。</p>
             </div>
           </div>
           <div className="mt-6 flex justify-end gap-2">
             <Button size="sm" variant="ghost" data-initial-focus disabled={working} onClick={() => setDialog(null)}>取消</Button>
-            <Button size="sm" disabled={working} onClick={() => handleAction(
-              () => setMCPPolicy(dialog.connection.id, dialog.tool, 'trusted_read'), '工具授权已更新', true,
-            )}>确认信任</Button>
+            <Button size="sm" variant="destructive" disabled={working} onClick={() => handleAction(
+              () => setMCPPermission(dialog.connection.id, dialog.permission), permissionMessages[dialog.permission], true,
+            )}>{working ? '开启中…' : '确认允许'}</Button>
+          </div>
+        </Modal>
+      ) : null}
+      {dialog?.mode === 'trust' ? (
+        <Modal open title={dialog.policy === 'trusted_all' ? '允许所有工具' : '信任为只读'} dismissible={!working}
+          onClose={() => setDialog(null)} className="max-w-sm">
+          <div className="flex items-start gap-3">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-warning/10 text-warning">
+              {dialog.policy === 'trusted_all'
+                ? <ShieldAlert className="size-4" aria-hidden="true" />
+                : <ShieldCheck className="size-4" aria-hidden="true" />}
+            </span>
+            <div className="min-w-0 space-y-2 text-sm leading-6 text-secondary">
+              <p className="break-words text-primary">{dialog.connection.name} / {dialog.tool.name}</p>
+              {dialog.policy === 'trusted_all' ? (
+                <>
+                  <p>该工具将不再逐次询问，包括写入和删除类操作。外部操作可能立即生效且无法撤销。</p>
+                  <p>只在你信任该服务和当前任务时允许。</p>
+                </>
+              ) : (
+                <p>确认工具无外部副作用后再信任。连接启用期间，Lore 可在对话中自动发送模型生成的参数。</p>
+              )}
+            </div>
+          </div>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button size="sm" variant="ghost" data-initial-focus disabled={working} onClick={() => setDialog(null)}>取消</Button>
+            <Button size="sm" variant={dialog.policy === 'trusted_all' ? 'destructive' : 'default'} disabled={working}
+              onClick={() => handleAction(
+                () => setMCPPolicy(dialog.connection.id, dialog.tool, dialog.policy),
+                dialog.policy === 'trusted_all' ? '已允许该工具自动执行；外部操作将不再逐次确认' : '工具授权已更新',
+                true,
+              )}>{dialog.policy === 'trusted_all' ? '确认允许' : '确认信任'}</Button>
           </div>
         </Modal>
       ) : null}

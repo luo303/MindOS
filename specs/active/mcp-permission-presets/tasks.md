@@ -24,7 +24,7 @@ Status: Draft
     - `backend/internal/mcp/*_test.go`：三种模式、custom/unset 派生、幂等、跨账号、无工具、并发与原子性。
   - 验收方式：`go test -race -count=1 ./internal/mcp ./internal/router`；断言每种模式的策略/版本、unsupported 保持 disabled、重复请求不增版本、失败回滚、响应 `permission` 正确。
 
-- [ ] T-03：前端权限快捷键与高风险提示
+- [x] T-03：前端权限快捷键与高风险提示
   - 对应需求：`R-08`～`R-10`
   - 改动文件：
     - `frontend/src/api/types.ts`：`MCPPolicy` 增加 `trusted_all`，新增 `MCPPermissionMode` 与 `MCPConnection.permission`。
