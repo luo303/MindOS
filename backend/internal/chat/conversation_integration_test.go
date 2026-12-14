@@ -2,7 +2,9 @@ package chat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/luo303/mindos/backend/internal/chatmodel"
@@ -48,7 +50,18 @@ func TestConversationMessageTraceIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
-	if len(msgs) != 1 || string(msgs[0].Trace) != string(trace) {
+	if len(msgs) != 1 {
+		t.Fatalf("history trace = %+v", msgs)
+	}
+	// trace 是 jsonb，读写后键顺序可能变化，只比较解码后的内容。
+	var got, want any
+	if err := json.Unmarshal(msgs[0].Trace, &got); err != nil {
+		t.Fatalf("history trace decode: %v", err)
+	}
+	if err := json.Unmarshal(trace, &want); err != nil {
+		t.Fatalf("expected trace decode: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("history trace = %+v", msgs)
 	}
 

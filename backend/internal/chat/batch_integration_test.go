@@ -73,7 +73,8 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 		t.Fatalf("initial trace: %+v", initial.done.Trace)
 	}
 	members, err := service.ListApprovals(ctx, owner, conversation.ID, "all")
-	if err != nil || len(members) != 2 || members[0].BatchSize != 2 || members[0].BatchStatus != "pending" || members[0].PartialAnswer != "先处理。" {
+	// 工具调用前的正文属于思考过程，不再计入最终回答或 partial_answer。
+	if err != nil || len(members) != 2 || members[0].BatchSize != 2 || members[0].BatchStatus != "pending" || members[0].PartialAnswer != "" {
 		t.Fatalf("batch projection: %+v, err=%v", members, err)
 	}
 	decisions := []BatchDecision{{ApprovalID: members[1].ID, Decision: "reject"}, {ApprovalID: members[0].ID, Decision: "approve"}}
@@ -142,7 +143,7 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 		t.Fatalf("resumed read tool missing from trace: %+v", trace.Items)
 	}
 	items, err := service.ListApprovals(ctx, owner, conversation.ID, "all")
-	if err != nil || len(items) != 3 || items[0].PartialAnswer != "先处理。还有一项。" {
+	if err != nil || len(items) != 3 || items[0].PartialAnswer != "" {
 		t.Fatalf("second batch: %+v err=%v", items, err)
 	}
 	emitter := &fakeEmitter{}
@@ -163,7 +164,7 @@ func TestNativeApprovalBatchMultiPauseAndReplay(t *testing.T) {
 		t.Fatalf("final trace: %+v", final.done.Trace)
 	}
 	messages, err := conversations.ListMessages(ctx, owner, conversation.ID, 10, 0)
-	if err != nil || len(messages) != 2 || messages[1].Content != "先处理。还有一项。处理完成。" {
+	if err != nil || len(messages) != 2 || messages[1].Content != "处理完成。" {
 		t.Fatalf("one final assistant message expected: %+v err=%v", messages, err)
 	}
 	if messages[1].Trace == nil {
