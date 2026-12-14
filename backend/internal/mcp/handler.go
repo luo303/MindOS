@@ -150,6 +150,25 @@ func (h *Handler) SetPolicy(c *gin.Context) {
 	httpx.OK(c, view)
 }
 
+func (h *Handler) SetPermission(c *gin.Context) {
+	owner, id, ok := h.connection(c)
+	if !ok {
+		return
+	}
+	var in struct {
+		Mode Permission `json:"mode"`
+	}
+	if !decodeRequest(c, &in, false) {
+		return
+	}
+	view, err := h.svc.SetPermission(c.Request.Context(), owner, id, in.Mode)
+	if err != nil {
+		httpx.Fail(c, httpError(err))
+		return
+	}
+	httpx.OK(c, view)
+}
+
 func (h *Handler) owner(c *gin.Context) (int64, bool) {
 	p, ok := auth.PrincipalFrom(c)
 	if !ok || p.UserID <= 0 {

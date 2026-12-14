@@ -15,6 +15,17 @@ const (
 	PolicyTrustedAll       Policy = "trusted_all"
 )
 
+// Permission 是从当前工具策略派生的连接级权限摘要，不是独立持久化状态。
+type Permission string
+
+const (
+	PermissionAlwaysAsk Permission = "always_ask"
+	PermissionReadOnly  Permission = "read_only"
+	PermissionAll       Permission = "all"
+	PermissionCustom    Permission = "custom"
+	PermissionUnset     Permission = "unset"
+)
+
 // ToolBinding is the credential-free snapshot of one tool authorized for a turn.
 type ToolBinding struct {
 	ConnectionID      int64           `json:"connection_id"`
@@ -88,6 +99,7 @@ type ConnectionView struct {
 	OAuthIssuer          string     `json:"oauth_issuer,omitempty"`
 	OAuthHasClientSecret bool       `json:"oauth_has_client_secret,omitempty"`
 	OAuthStatus          string     `json:"oauth_status,omitempty"`
+	Permission           Permission `json:"permission"`
 	Tools                []ToolView `json:"tools"`
 }
 
@@ -114,6 +126,44 @@ func (c connection) view(tools []tool) ConnectionView {
 		Version: c.Version, HasBearerToken: len(c.BearerCipher) != 0, Tools: views, Provider: c.Provider,
 		AuthMode: c.AuthMode, OAuthClientID: c.OAuthClientID, OAuthIssuer: c.OAuthIssuer,
 		OAuthHasClientSecret: len(c.OAuthSecretCipher) != 0, OAuthStatus: c.oauthStatus(),
+		Permission: permissionFor(tools),
+	}
+}
+
+// permissionFor 忽略 unsupported 工具，因为预设不会改变它们的禁用状态。
+func permissionFor(tools []tool) Permission {
+	supported := 0
+	allAsk, allTrusted, readOnly := true, true, true
+	for _, t := range tools {
+		if t.UnsupportedReason != "" || len(t.Schema) == 0 {
+			continue
+		}
+		supported++
+		if t.Policy != PolicyApprovalRequired {
+			allAsk = false
+		}
+		if t.Policy != PolicyTrustedAll {
+			allTrusted = false
+		}
+		if t.BlocksTrustedRead {
+			if t.Policy != PolicyApprovalRequired {
+				readOnly = false
+			}
+		} else if t.Policy != PolicyTrustedRead {
+			readOnly = false
+		}
+	}
+	switch {
+	case supported == 0:
+		return PermissionUnset
+	case allAsk:
+		return PermissionAlwaysAsk
+	case readOnly:
+		return PermissionReadOnly
+	case allTrusted:
+		return PermissionAll
+	default:
+		return PermissionCustom
 	}
 }
 

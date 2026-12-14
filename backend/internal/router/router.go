@@ -141,6 +141,7 @@ func Register(e *gin.Engine, deps Deps) {
 		authed.PATCH("/mcp/connections/:id", deps.MCP.Update)
 		authed.DELETE("/mcp/connections/:id", deps.MCP.Delete)
 		authed.POST("/mcp/connections/:id/refresh", deps.MCP.Refresh)
+		authed.PUT("/mcp/connections/:id/permission", deps.MCP.SetPermission)
 		authed.PATCH("/mcp/connections/:id/tools/:toolID", deps.MCP.SetPolicy)
 		authed.POST("/mcp/connections/:id/oauth/start", deps.MCP.OAuthStart)
 		authed.DELETE("/mcp/connections/:id/oauth", deps.MCP.OAuthDisconnect)

@@ -15,7 +15,7 @@ Status: Draft
     - `backend/internal/mcp/integration_test.go`、`invoke_test.go`、`backend/internal/agent/external_tools_test.go` 及新增迁移测试。
   - 验收方式：`go test -race -count=1 ./internal/mcp ./internal/agent ./internal/migrate`；覆盖写工具可设、unsupported 拒绝、绑定冲突、直接调用无提案、审计存在、迁移正反向及 `TestSchemaCommentsIntegration`。
 
-- [ ] T-02：连接权限投影与批量预设接口
+- [x] T-02：连接权限投影与批量预设接口
   - 对应需求：`R-01`～`R-04`、`R-07`、`R-08`、`NFR-01`、`NFR-02`、`NFR-05`
   - 改动文件：
     - `backend/internal/mcp/model.go`：`Permission` 类型、`ConnectionView.Permission`、`connection.view` 派生规则。
