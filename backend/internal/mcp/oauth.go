@@ -46,10 +46,14 @@ func (s *Service) WithOAuth(client *oauth.Client, store *oauth.Store, origin str
 	return s
 }
 
+func validOAuthClient(clientID, secret string) bool {
+	return strings.TrimSpace(clientID) != "" && len(clientID) <= 2048 && len(secret) <= 4096 &&
+		utf8.ValidString(clientID) && utf8.ValidString(secret) &&
+		!strings.ContainsFunc(clientID, unicode.IsControl) && !strings.ContainsFunc(secret, unicode.IsControl)
+}
+
 func validOAuthConfig(clientID, issuer, secret string) bool {
-	if strings.TrimSpace(clientID) == "" || len(clientID) > 2048 || len(secret) > 4096 ||
-		!utf8.ValidString(clientID) || !utf8.ValidString(secret) ||
-		strings.ContainsFunc(clientID, unicode.IsControl) || strings.ContainsFunc(secret, unicode.IsControl) {
+	if !validOAuthClient(clientID, secret) {
 		return false
 	}
 	if issuer == "" {
@@ -141,6 +145,7 @@ type oauthFlow struct {
 	RedirectURI  string
 	Provider     oauth.Provider
 	Verifier     string
+	Pin          *oauthPin `json:",omitempty"`
 }
 
 type oauthGrant struct {
@@ -152,24 +157,35 @@ func oauthBinding(owner, session int64) string {
 	return fmt.Sprintf("%d:%d", owner, session)
 }
 
+func (s *Service) oauthRedirectURI() string {
+	return s.oauth.origin + "/api/v1/mcp/oauth/callback"
+}
+
 func (s *Service) oauthCredentials(c connection) (oauth.Credentials, error) {
 	secret, err := s.openOAuth(c, "secret", c.OAuthSecretCipher)
 	if err != nil {
 		return oauth.Credentials{}, err
 	}
 	return oauth.Credentials{ClientID: c.OAuthClientID, ClientSecret: secret, Resource: c.Endpoint,
-		RedirectURI: s.oauth.origin + "/api/v1/mcp/oauth/callback"}, nil
+		RedirectURI: s.oauthRedirectURI()}, nil
+}
+
+func (s *Service) checkOAuthActor(owner, session int64) error {
+	if err := s.checkOwner(owner); err != nil {
+		return err
+	}
+	if s.oauth == nil {
+		return ErrOAuthDisabled
+	}
+	if session <= 0 {
+		return oauth.ErrState
+	}
+	return nil
 }
 
 func (s *Service) BeginOAuth(ctx context.Context, owner, session, id int64) (string, error) {
-	if err := s.checkOwner(owner); err != nil {
+	if err := s.checkOAuthActor(owner, session); err != nil {
 		return "", err
-	}
-	if s.oauth == nil {
-		return "", ErrOAuthDisabled
-	}
-	if session <= 0 {
-		return "", oauth.ErrState
 	}
 	c, err := findConnection(s.db.WithContext(ctx), owner, id)
 	if err != nil {
@@ -177,6 +193,17 @@ func (s *Service) BeginOAuth(ctx context.Context, owner, session, id int64) (str
 	}
 	if c.AuthMode != authOAuth {
 		return "", ErrInvalidOAuthConfig
+	}
+	if c.Provider != nil {
+		p, err := loadProviderByID(s.db.WithContext(ctx), *c.Provider)
+		if err != nil {
+			return "", err
+		}
+		cfg, err := s.preparePinnedOAuth(p)
+		if err != nil {
+			return "", err
+		}
+		return s.startOAuth(ctx, c, session, cfg.provider, cfg.creds, &cfg.pin)
 	}
 	release, err := s.refreshes.acquire(ctx, owner, 1)
 	if err != nil {
@@ -207,67 +234,94 @@ func (s *Service) BeginOAuth(ctx context.Context, owner, session, id int64) (str
 		return "", err
 	}
 	creds.Scopes = scopes
-	flow := oauthFlow{ConnectionID: id, Version: c.Version, Endpoint: c.Endpoint, RedirectURI: creds.RedirectURI,
-		Provider: provider, Verifier: oauth2.GenerateVerifier()}
-	state, err := s.oauth.store.Save(ctx, oauthPurpose, oauthBinding(owner, session), flow)
+	return s.startOAuth(ctx, c, session, provider, creds, nil)
+}
+
+func (s *Service) startOAuth(ctx context.Context, c connection, session int64, provider oauth.Provider, creds oauth.Credentials, pin *oauthPin) (string, error) {
+	if c.AuthMode != authOAuth {
+		return "", ErrInvalidOAuthConfig
+	}
+	flow := oauthFlow{ConnectionID: c.ID, Version: c.Version, Endpoint: c.Endpoint, RedirectURI: creds.RedirectURI,
+		Provider: provider, Verifier: oauth2.GenerateVerifier(), Pin: pin}
+	state, err := s.oauth.store.Save(ctx, oauthPurpose, oauthBinding(c.OwnerID, session), flow)
 	if err != nil {
 		return "", err
 	}
 	return oauth.AuthorizationURL(provider, creds, state, flow.Verifier)
 }
 
-func (s *Service) CompleteOAuth(ctx context.Context, owner, session int64, state, code, issuer string) error {
-	if err := s.checkOwner(owner); err != nil {
-		return err
-	}
-	if s.oauth == nil {
-		return ErrOAuthDisabled
-	}
-	if session <= 0 {
-		return oauth.ErrState
+// CompleteOAuth returns the authorized connection ID for a built-in flow, or
+// zero for a custom connection. The callback uses it to target catalog refresh.
+func (s *Service) CompleteOAuth(ctx context.Context, owner, session int64, state, code, issuer string) (int64, error) {
+	if err := s.checkOAuthActor(owner, session); err != nil {
+		return 0, err
 	}
 	var flow oauthFlow
 	if err := s.oauth.store.Take(ctx, oauthPurpose, oauthBinding(owner, session), state, &flow); err != nil {
-		return err
+		return 0, err
 	}
-	if issuer == "" || issuer != flow.Provider.Issuer {
-		return errOAuthCallbackIssuer
+	if (issuer != "" && issuer != flow.Provider.Issuer) ||
+		(issuer == "" && (flow.Pin == nil || flow.Provider.RequireIssuer)) {
+		return 0, errOAuthCallbackIssuer
 	}
-	c, err := findConnection(s.db.WithContext(ctx), owner, flow.ConnectionID)
+	db := s.db.WithContext(ctx)
+	c, err := findConnection(db, owner, flow.ConnectionID)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if c.AuthMode != authOAuth || c.Version != flow.Version || c.Endpoint != flow.Endpoint ||
-		(c.OAuthIssuer != "" && c.OAuthIssuer != flow.Provider.Issuer) {
-		return ErrConflict
+	if c.AuthMode != authOAuth || c.Version != flow.Version || c.Endpoint != flow.Endpoint {
+		return 0, ErrConflict
 	}
-	creds, err := s.oauthCredentials(c)
-	if err != nil {
-		return err
+	var creds oauth.Credentials
+	var pinned *pinnedOAuthConfig
+	if flow.Pin != nil {
+		if c.Provider == nil || *c.Provider != flow.Pin.ProviderID {
+			return 0, ErrConflict
+		}
+		p, err := loadPinnedProvider(db, *flow.Pin)
+		if err != nil {
+			return 0, err
+		}
+		cfg, err := s.preparePinnedOAuth(p)
+		if err != nil {
+			return 0, err
+		}
+		pinned, creds = &cfg, cfg.creds
+	} else {
+		if c.Provider != nil || (c.OAuthIssuer != "" && c.OAuthIssuer != flow.Provider.Issuer) {
+			return 0, ErrConflict
+		}
+		creds, err = s.oauthCredentials(c)
+		if err != nil {
+			return 0, err
+		}
 	}
 	if creds.RedirectURI != flow.RedirectURI {
-		return ErrConflict
+		return 0, ErrConflict
 	}
 	tokens, err := s.oauth.client.Exchange(ctx, flow.Provider, creds, code, flow.Verifier)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	sealed, err := s.sealGrant(c, oauthGrant{Tokens: tokens, Provider: flow.Provider})
 	if err != nil {
-		return err
+		return 0, err
 	}
-	_, err = s.replaceOAuthGrant(ctx, owner, c.ID, c.Version, nil, sealed, session)
-	return err
+	view, err := s.replaceOAuthGrant(ctx, owner, c.ID, c.Version, nil, sealed, session, pinned)
+	if err != nil || pinned == nil {
+		return 0, err
+	}
+	return view.ID, nil
 }
 
 func (s *Service) DisconnectOAuth(ctx context.Context, owner, id int64) (ConnectionView, error) {
 	if err := s.checkOwner(owner); err != nil {
 		return ConnectionView{}, err
 	}
-	return s.replaceOAuthGrant(ctx, owner, id, 0, nil, nil, 0)
+	return s.replaceOAuthGrant(ctx, owner, id, 0, nil, nil, 0, nil)
 }
 
-func (s *Service) replaceOAuthGrant(ctx context.Context, owner, id, version int64, previous, next []byte, session int64) (ConnectionView, error) {
+func (s *Service) replaceOAuthGrant(ctx context.Context, owner, id, version int64, previous, next []byte, session int64, pinned *pinnedOAuthConfig) (ConnectionView, error) {
 	var view ConnectionView
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if session != 0 {
@@ -283,11 +337,16 @@ func (s *Service) replaceOAuthGrant(ctx context.Context, owner, id, version int6
 			(previous != nil && !bytes.Equal(c.OAuthGrantCipher, previous)) {
 			return ErrConflict
 		}
+		updates := map[string]any{"oauth_grant_cipher": next, "oauth_refresh_until": nil, "enabled": false, "version": c.Version + 1}
+		if pinned != nil {
+			if err := s.applyPinnedOAuth(tx, &c, *pinned, updates); err != nil {
+				return err
+			}
+		}
 		if err := tx.Where("owner_id = ? AND connection_id = ?", owner, id).Delete(&tool{}).Error; err != nil {
 			return storageError("clear MCP OAuth catalog", err)
 		}
-		err = checkUpdate("replace MCP OAuth grant", tx.Model(&connection{}).Where("owner_id = ? AND id = ?", owner, id).
-			Updates(map[string]any{"oauth_grant_cipher": next, "oauth_refresh_until": nil, "enabled": false, "version": c.Version + 1}))
+		err = checkUpdate("replace MCP OAuth grant", tx.Model(&connection{}).Where("owner_id = ? AND id = ?", owner, id).Updates(updates))
 		if err == nil {
 			c.OAuthGrantCipher, c.Enabled, c.Version = next, false, c.Version+1
 			view = c.view(nil)

@@ -131,16 +131,16 @@ func TestOAuthConnectionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	state := parsed.Query().Get("state")
-	if err := svc.CompleteOAuth(ctx, other, session.ID, state, "code", issuer); !errors.Is(err, oauth.ErrState) {
+	if _, err := svc.CompleteOAuth(ctx, other, session.ID, state, "code", issuer); !errors.Is(err, oauth.ErrState) {
 		t.Fatalf("cross-account OAuth callback: %v", err)
 	}
-	if err := svc.CompleteOAuth(ctx, owner, session.ID+1, state, "code", issuer); !errors.Is(err, oauth.ErrState) {
+	if _, err := svc.CompleteOAuth(ctx, owner, session.ID+1, state, "code", issuer); !errors.Is(err, oauth.ErrState) {
 		t.Fatalf("cross-session OAuth callback: %v", err)
 	}
-	if err := svc.CompleteOAuth(ctx, owner, session.ID, state, "code", issuer); err != nil {
+	if _, err := svc.CompleteOAuth(ctx, owner, session.ID, state, "code", issuer); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.CompleteOAuth(ctx, owner, session.ID, state, "code", issuer); !errors.Is(err, oauth.ErrState) {
+	if _, err := svc.CompleteOAuth(ctx, owner, session.ID, state, "code", issuer); !errors.Is(err, oauth.ErrState) {
 		t.Fatalf("duplicate OAuth callback: %v", err)
 	}
 	conn, err := findConnection(db, owner, created.ID)
@@ -256,14 +256,14 @@ func TestOAuthConnectionLifecycle(t *testing.T) {
 	}
 	rejectExchange.Store(false)
 	expiryUnknown.Store(true)
-	if err := svc.CompleteOAuth(ctx, owner, session.ID, newState(), "code", issuer); err != nil {
+	if _, err := svc.CompleteOAuth(ctx, owner, session.ID, newState(), "code", issuer); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Refresh(ctx, owner, created.ID); err != nil || refreshes.Load() != 2 {
 		t.Fatalf("read-only discovery did not refresh once after 401: %v", err)
 	}
 	expiryUnknown.Store(false)
-	if err := svc.CompleteOAuth(ctx, owner, session.ID, newState(), "code", issuer); err != nil {
+	if _, err := svc.CompleteOAuth(ctx, owner, session.ID, newState(), "code", issuer); err != nil {
 		t.Fatal(err)
 	}
 	invalidGrant.Store(true)
@@ -279,7 +279,7 @@ func TestOAuthConnectionLifecycle(t *testing.T) {
 		t.Fatalf("revoked refresh grant remained usable: %v", err)
 	}
 	revokeSession.Store(true)
-	if err := svc.CompleteOAuth(ctx, owner, session.ID, newState(), "code", issuer); !errors.Is(err, auth.ErrSessionInvalid) {
+	if _, err := svc.CompleteOAuth(ctx, owner, session.ID, newState(), "code", issuer); !errors.Is(err, auth.ErrSessionInvalid) {
 		t.Fatalf("saved authorization after its initiating session was revoked: %v", err)
 	}
 }

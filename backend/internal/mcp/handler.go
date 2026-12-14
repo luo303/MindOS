@@ -50,6 +50,23 @@ func (h *Handler) ListProviders(c *gin.Context) {
 	httpx.OK(c, gin.H{"items": items, "oauth_available": h.svc.oauth != nil})
 }
 
+// ConnectProvider starts the one-click OAuth flow for a built-in provider.
+// POST /mcp/providers/:provider/connect
+func (h *Handler) ConnectProvider(c *gin.Context) {
+	owner, ok := h.owner(c)
+	if !ok || !decodeRequest(c, &struct{}{}, true) {
+		return
+	}
+	p, _ := auth.PrincipalFrom(c)
+	c.Header("Cache-Control", "no-store")
+	result, err := h.svc.ConnectProvider(c.Request.Context(), owner, p.SessionID, c.Param("provider"))
+	if err != nil {
+		httpx.Fail(c, httpError(err))
+		return
+	}
+	httpx.OK(c, result)
+}
+
 func (h *Handler) Create(c *gin.Context) {
 	owner, ok := h.owner(c)
 	if !ok {
@@ -199,6 +216,10 @@ func httpError(err error) *httpx.Error {
 		return httpx.ErrConflict.WithMessage("MCP 配置或工具授权已变更，请刷新页面后重试")
 	case errors.Is(err, ErrOAuthDisabled):
 		return &httpx.Error{Code: "MCP_OAUTH_DISABLED", Message: "此部署未配置 MCP OAuth 回调地址", HTTPStatus: http.StatusServiceUnavailable}
+	case errors.Is(err, ErrProviderUnavailable):
+		return &httpx.Error{Code: "MCP_PROVIDER_UNAVAILABLE", Message: "此 MCP 服务商当前不可连接，请联系部署方检查配置", HTTPStatus: http.StatusConflict}
+	case errors.Is(err, errProviderEdit):
+		return httpx.ErrInvalidArgument.WithMessage("内置 MCP 连接只允许修改名称和启用状态")
 	case errors.Is(err, ErrOAuthRequired):
 		return &httpx.Error{Code: "MCP_OAUTH_REQUIRED", Message: "请在设置中授权此 MCP 连接", HTTPStatus: http.StatusConflict}
 	case errors.Is(err, ErrInvalidOAuthConfig):

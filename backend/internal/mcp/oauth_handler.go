@@ -56,10 +56,13 @@ func (h *Handler) OAuthCallback(c *gin.Context) {
 		if query.Has("error") || query.Has("iss") && query.Get("iss") == "" {
 			code = ""
 		}
-		err := h.svc.CompleteOAuth(c.Request.Context(), p.UserID, p.SessionID, query.Get("state"), code, query.Get("iss"))
+		providerConnectionID, err := h.svc.CompleteOAuth(c.Request.Context(), p.UserID, p.SessionID, query.Get("state"), code, query.Get("iss"))
 		switch {
 		case err == nil:
 			path = "/settings?mcp_oauth=authorized"
+			if providerConnectionID > 0 {
+				path = fmt.Sprintf("/settings/mcp?mcp_oauth=authorized&mcp_connection_id=%d", providerConnectionID)
+			}
 			stage = ""
 		case query.Has("error"):
 			stage = "provider_error"

@@ -31,7 +31,7 @@ func (s *Service) oauthToken(ctx context.Context, c connection, rejectedToken st
 			return grant.AccessToken, nil
 		}
 		if grant.RefreshToken == "" {
-			if _, err := s.replaceOAuthGrant(ctx, c.OwnerID, c.ID, c.Version, c.OAuthGrantCipher, nil, 0); err != nil {
+			if _, err := s.replaceOAuthGrant(ctx, c.OwnerID, c.ID, c.Version, c.OAuthGrantCipher, nil, 0, nil); err != nil {
 				return "", err
 			}
 			return "", ErrOAuthRequired
@@ -77,7 +77,7 @@ func (s *Service) refreshOAuthToken(ctx context.Context, c connection, grant oau
 	query := s.db.WithContext(persist).Model(&connection{}).
 		Where("owner_id = ? AND id = ? AND oauth_grant_cipher = ? AND oauth_refresh_until = ?", c.OwnerID, c.ID, c.OAuthGrantCipher, lease)
 	if errors.Is(err, oauth.ErrInvalidGrant) {
-		if _, persistErr := s.replaceOAuthGrant(persist, c.OwnerID, c.ID, c.Version, c.OAuthGrantCipher, nil, 0); persistErr != nil {
+		if _, persistErr := s.replaceOAuthGrant(persist, c.OwnerID, c.ID, c.Version, c.OAuthGrantCipher, nil, 0, nil); persistErr != nil {
 			return "", persistErr
 		}
 		return "", ErrOAuthRequired

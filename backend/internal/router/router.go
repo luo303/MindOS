@@ -135,6 +135,7 @@ func Register(e *gin.Engine, deps Deps) {
 
 	if deps.MCP != nil {
 		authed.GET("/mcp/providers", deps.MCP.ListProviders)
+		authed.POST("/mcp/providers/:provider/connect", deps.MCP.ConnectProvider)
 		authed.GET("/mcp/connections", deps.MCP.List)
 		authed.POST("/mcp/connections", deps.MCP.Create)
 		authed.PATCH("/mcp/connections/:id", deps.MCP.Update)
