@@ -121,7 +121,13 @@ type openAIStreamCall struct {
 	id, name, arguments strings.Builder
 }
 
-func (client *modelClient) stream(ctx context.Context, messages []ModelMessage, tools []ModelTool, onDelta func(string) error) (ModelTurn, error) {
+// ModelDelta 是一次上游 chunk 中的正文与推理增量。
+type ModelDelta struct {
+	Content   string
+	Reasoning string
+}
+
+func (client *modelClient) stream(ctx context.Context, messages []ModelMessage, tools []ModelTool, onDelta func(ModelDelta) error) (ModelTurn, error) {
 	ctx, cancel := context.WithTimeout(ctx, client.config.Timeout)
 	defer cancel()
 	request := client.request(messages, tools)
@@ -160,16 +166,14 @@ func (client *modelClient) stream(ctx context.Context, messages []ModelMessage, 
 			if totalBytes > maxModelStreamBytes {
 				return ModelTurn{}, invalidModelResponse()
 			}
-			if delta.Content != "" {
+			if delta.Content != "" || delta.ReasoningContent != "" {
 				content.WriteString(delta.Content)
+				reasoning.WriteString(delta.ReasoningContent)
 				if onDelta != nil {
-					if err := onDelta(delta.Content); err != nil {
+					if err := onDelta(ModelDelta{Content: delta.Content, Reasoning: delta.ReasoningContent}); err != nil {
 						return ModelTurn{}, err
 					}
 				}
-			}
-			if delta.ReasoningContent != "" {
-				reasoning.WriteString(delta.ReasoningContent)
 			}
 			for _, fragment := range delta.ToolCalls {
 				index := 0

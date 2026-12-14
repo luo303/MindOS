@@ -1,13 +1,13 @@
-import { AlertTriangle, CircleSlash, StopCircle } from 'lucide-react'
+import { AlertTriangle, CircleSlash, Sparkles, StopCircle } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import type { AskCitationItem, AskRetrievalItem } from '@/api/types'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
 
-import { AgentTracePanel, StreamStatus } from './agent-trace'
+import { traceView } from './agent-progress'
+import { AgentTracePanel } from './agent-trace'
 import {
   knowledgeHref,
   sectionLabel,
@@ -37,7 +37,6 @@ export function TurnCard({ turn, onStop, children }: Props) {
       {children}
       <div className="space-y-3 break-words">
         <AgentTracePanel turn={turn} />
-        <StreamStatus turn={turn} />
         <AnswerBody turn={turn} />
 
         {turn.citations.length > 0 ? <CitationList items={turn.citations} /> : null}
@@ -86,15 +85,12 @@ function VerdictBadge({ turn }: { turn: Turn }) {
 
 function AnswerBody({ turn }: { turn: Turn }) {
   // 把逐字更新限制在回答正文，避免每个字都重渲染整张 TurnCard。
-  const answer = useTypewriter(turn.answer, turn.phase === 'streaming')
-  // 首字之前显示骨架：空白区域会让人以为"没点上"，而这段时间可能要几秒。
-  if (turn.phase === 'streaming' && turn.answer === '') {
-    return (
-      <div className="space-y-2" aria-busy="true" aria-label="正在生成回答">
-        <Skeleton className="h-3.5 w-4/5" />
-        <Skeleton className="h-3.5 w-3/5" />
-      </div>
-    )
+  const streaming = turn.phase === 'streaming'
+  const hasAnswer = turn.answer.trim() !== ''
+  const answer = useTypewriter(turn.answer, streaming && hasAnswer)
+  if (streaming && !hasAnswer) {
+    // 已有思考或工具步骤时，时间线就是进度提示，不再占用正文区域。
+    return traceView(turn) ? null : <WaitingForResponse />
   }
 
   if (turn.phase === 'failed') {
@@ -123,6 +119,22 @@ function AnswerBody({ turn }: { turn: Turn }) {
   }
 
   return <MarkdownAnswer text={answer} citations={turn.citations} />
+}
+
+function WaitingForResponse() {
+  return (
+    <div role="status" className="inline-flex max-w-full items-center gap-2.5 rounded-lg border border-border bg-surface py-1.5 ps-1.5 pe-3 text-xs text-secondary">
+      <span className="grid size-7 shrink-0 place-items-center rounded-md bg-accent-subtle text-accent" aria-hidden="true">
+        <Sparkles className="size-3.5" />
+      </span>
+      <span className="font-medium">等待 Lore 响应</span>
+      <span className="flex shrink-0 gap-1 text-accent" aria-hidden="true">
+        <span className="size-1 rounded-full bg-current motion-safe:animate-pulse" />
+        <span className="size-1 rounded-full bg-current motion-safe:animate-pulse [animation-delay:180ms]" />
+        <span className="size-1 rounded-full bg-current motion-safe:animate-pulse [animation-delay:360ms]" />
+      </span>
+    </div>
+  )
 }
 
 function CitationList({ items }: { items: AskCitationItem[] }) {

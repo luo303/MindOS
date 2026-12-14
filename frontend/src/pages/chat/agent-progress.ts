@@ -57,12 +57,57 @@ function removeStreamedText(turn: Turn, text: string): Turn {
   return { ...turn, answer: answer.slice(0, answer.length - text.length).trimEnd() }
 }
 
+function isThinkingSource(source?: AgentStatus['source']): boolean {
+  return source === 'reasoning'
+}
+
+function appendThinkingDelta(turn: Turn, event: AgentStatus): Turn {
+  const text = event.text ?? ''
+  if (!text || !isThinkingSource(event.source)) return turn
+  const live = liveOf(turn)
+  const matches = (item: AgentTraceItem) =>
+    item.kind === 'thinking' && item.source === event.source && item.iteration === event.iteration
+  const index = live.items.reduce((found, item, position) => matches(item) ? position : found, -1)
+  // 空白不能单独开始一段思考，但已开始的段落需要保留原有分隔符。
+  if (index < 0 && !text.trim()) return turn
+  const items: AgentTraceItem[] = index < 0
+    ? [...live.items, {
+      kind: 'thinking', iteration: event.iteration, source: event.source, text,
+    } satisfies AgentTraceItem]
+    : live.items.map((item, position) =>
+      position === index ? { ...item, text: (item.text ?? '') + text } : item)
+  return {
+    ...turn,
+    writing: false,
+    liveTrace: { stats: event.stats ?? live.stats, items },
+  }
+}
+
+/** 整段 thinking 覆盖同轮同来源的临时增量，避免前端拼接出重复文本。 */
+function replaceThinkingDelta(turn: Turn, event: AgentStatus): Turn {
+  if (!isThinkingSource(event.source) || !turn.liveTrace) return turn
+  const hasDelta = turn.liveTrace.items.some((item) =>
+    item.kind === 'thinking' && item.source === event.source && item.iteration === event.iteration)
+  if (!hasDelta) return turn
+  return {
+    ...turn,
+    liveTrace: {
+      ...turn.liveTrace,
+      items: turn.liveTrace.items.filter((item) =>
+        !(item.kind === 'thinking' && item.source === event.source && item.iteration === event.iteration)),
+    },
+  }
+}
+
 export function applyAgentStatus(turn: Turn, event: AgentStatus): Turn {
   switch (event.kind) {
+    case 'thinking_delta':
+      return appendThinkingDelta(turn, event)
     case 'thinking': {
       const text = event.text?.trim()
       if (!text) return turn
-      const base = event.source === 'content' ? removeStreamedText(turn, text) : turn
+      const withoutDelta = replaceThinkingDelta(turn, event)
+      const base = event.source === 'content' ? removeStreamedText(withoutDelta, text) : withoutDelta
       const live = liveOf(base)
       return {
         ...base,
@@ -205,7 +250,7 @@ export function toolStatusLabel(status?: AgentTraceStatus): string {
   }
 }
 
-/** 未形成时间线之前的实时状态：准备回答 / 正在调用工具 / 正在输出。 */
+/** 顶部时间线标题在流式过程中的当前阶段。 */
 export function streamStatusLabel(turn: Turn): string {
   if (turn.phase !== 'streaming') return ''
   if (turn.writing) return '正在输出回答'

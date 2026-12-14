@@ -43,7 +43,7 @@ MindOS 是集中部署的多用户 Web 应用：一套服务端供所有用户�
 1. `POST /api/v1/ask` 提供单轮流式问答；聊天页使用 `POST /api/v1/conversations/:id/messages`。多轮将用户消息落库，读最近消息；启用 ES 时可注入滚动摘要与冷层相关原文。摘要与长期记忆是两套独立机制。
 2. Go 原生 Agent 按每次请求的上下文窗口、输出预留和估算余量做容量校验，并管理模型轮次、工具次数和调用超时；累计 token 用量用于记录，不作为停止条件。模型自主决定是否检索，后台不做强制预检索或引用裁决；引用编号只映射本轮可见的真实分块。
 3. 有写工具时保存本轮断点、已有正文和有序审批项。UI 先选完各项决定，统一 `POST /api/v1/approval-batches/:id/decisions`；后端验证整批、认领后按原调用顺序继续。拒绝项不执行；已提交的写入不会因恢复而重做。单轮 `/ask` 不注册写工具。
-4. Agent 运行时把 `reasoning_content` 与工具调用前的正文记为思考过程，按轮次发送 `agent_status` 的 `thinking`、`tool_started`、`tool_ended` 增量（参数预览、结果摘要、状态、耗时和实时统计）；收尾 `done.trace` 与 assistant 消息同次写入 `messages.trace`，审批断点随 `agent.State` 保存并在恢复后继续追加。前端时间线在流式期间默认展开、完成后收起；旧消息没有 trace 时不显示区块，思考文本不会混入最终回答。
+4. Agent 运行时把 `reasoning_content` 与工具调用前的正文记为思考过程，按轮次发送 `agent_status` 的 `thinking`、`tool_started`、`tool_ended` 增量（参数预览、结果摘要、状态、耗时和实时统计）；收尾 `done.trace` 与 assistant 消息同次写入 `messages.trace`，审批断点随 `agent.State` 保存并在恢复后继续追加。前端时间线在流式期间默认展开、完成后收起；旧消息没有 trace 时不显示区块，思考文本不会混入最终回答。回答卡片不在底部重复显示过程状态；首包前只有一个紧凑的等待提示，过程事件出现后由顶部时间线承接。模型 `reasoning_content` 按实际 chunk 以 `thinking_delta` 下发并按轮次合并显示；轮次结束的整段 `thinking` 与 `done.trace` 分别保证旧客户端兼容和最终事实源。
 5. 长期记忆按账号跨会话使用。开启记忆时，候选证据来自已正常完成的轮次；提炼在后台进行，通常空闲 5 分钟后派发，最老已完成轮次积压 20 分钟可走积压路径。明确的新事实可按账号模式自动保存；推断、冲突和修改等待确认。候选、归档、过期条目不参与召回。
 6. ES 模式的长期记忆读模型为 `<prefix>-memories`，与会话冷层和知识分块分开。每个记忆版本和有效向量的写入在同一 PG 事务追加 `search.memory.sync`，消费者按当前版本更新索引；文本不等向量。`MEMORY_ES_RECALL_ENABLED=true` 后，`search_memory` 各路先按账号、状态、期限过滤，PG 批量校验拟输出的当前版本，再做 RRF 和截断。ES 不可用时不走 PG 候选查询；提炼查重、短画像、审批恢复仍用原有 PG 路径。回填与回退见 [README](../README.md#长期记忆-es-召回)，取舍与验证结果见 [归档](../specs/archive/memory-es-recall/evaluation.md)。
 

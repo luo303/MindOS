@@ -63,6 +63,12 @@ npm run build
 
 ## 3. 开发记录
 
+### 对话思考流式输出与等待提示（2026-12-14）
+
+- 收到模型的 `reasoning_content` 片段即发送 `agent_status.thinking_delta`，前端按轮次合并同一条思考并保留段内空白。整段 `thinking` 兼容旧客户端，`done.trace` 仍是最终快照。每轮增量累计最多 4,000 字符，按字符边界截断。上游断流时保留已发送的前缀，SSE 写失败立即停止该轮。
+- 回答卡片移除底部重复状态和两行骨架。首包前仅显示紧凑的等待提示，有输出后由正文或顶部时间线接替。
+- 验证：后端构建、vet、全量竞态测试及前端 lint、Vitest、生产构建通过；真实 PostgreSQL 集成与浏览器走查未执行。见 [归档规格](../specs/archive/chat-streaming-thinking/requirements.md)及[验收记录](../specs/archive/chat-streaming-thinking/tasks.md)。
+
 ### GitHub 登录与 MCP OAuth
 
 - 登录页提供内置 GitHub 入口。以数字 GitHub ID 绑定账号，开放注册时只接受已验证主邮箱。现有账号通过已登录会话显式绑定。
@@ -684,14 +690,14 @@ ReAct 循环，为后续挂记忆、任务、统计等工具留出扩展点。�
 - 原 `/settings` 把对话模型、MCP 连接、系统状态、运行配置堆在一个长页面里，左侧导航靠 `data-settings-scroll` + MutationObserver 跟随滚动高亮。现在拆为 `/settings/models`、`/settings/mcp`、`/settings/status`、`/settings/runtime` 四个子页，`/settings` 重定向到对话模型；分类定义收敛到 `src/app/settings-sections.ts`，宽屏模块侧栏与窄屏顶部标签共用，滚动跟随逻辑删除。
 - 每个子页只加载自己的接口：模型页请求 `/chat-models`，MCP 页请求 `/mcp/connections`，状态页请求 `/system/status`，运行配置页请求 `/settings`；一页失败不再拖累其他页。原页面级的「刷新状态」移入系统状态子页。
 - 兼容旧回调：后端内置服务商 OAuth 重定向到 `/settings/mcp`，自定义连接仍使用旧 `/settings?mcp_oauth=...`，index 重定向发现旧参数时改投 `/settings/mcp` 并保留查询串，授权结果提示不丢。
-- 验证：后端 `gofmt`、`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...` 与前端 `npm run lint`、`npx tsc --noEmit`、`npx vitest run`（22 个文件 / 148 用例）、`npm run build` 全过；新增卡片语义与状态、连接去重与管理展开用例。本轮未启动真实模型做浏览器走查。设计见 [设置子页规格](../specs/active/settings-subpages/lite.md)。
+- 验证：后端 `gofmt`、`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...` 与前端 `npm run lint`、`npx tsc --noEmit`、`npx vitest run`（22 个文件 / 148 用例）、`npm run build` 全过；新增卡片语义与状态、连接去重与管理展开用例。本轮未启动真实模型做浏览器走查。设计见 [设置子页规格](../specs/archive/settings-subpages/lite.md)。
 
 ### 对话页展示思考过程（2026-12-13）
 
 - 后端 Agent 新增 `State.Trace` 与 `ElapsedMS`：模型轮次有工具调用时，`reasoning_content` 与调用前正文记为 thinking，不再混入最终 `Answer`；每轮与每次工具执行通过 `agent_status` 发送 `thinking`、`tool_started`、`tool_ended` 增量，携带轮次、参数预览、状态、摘要、耗时与实时统计。工具摘要由各工具自己的 summarizer 生成，参数中的 `authorization`、`token`、`client_secret`、`api_key` 等键递归脱敏；单项文本、条目数和序列化大小都有上限。
 - 收尾 `done.trace` 与 assistant 消息同次写入新增的 `messages.trace jsonb`（迁移 `0041`），失败和取消轮次也保存已发生的 trace；审批暂停把 trace 放进 `agent.State` 随断点保存，恢复后继续追加并在最终消息里合并。旧消息和普通直答没有 trace，接口与界面保持原样。
 - 前端新增 `agent-trace.tsx` 时间线替换原 `toolSteps` 折叠 UI：实时摘要「思考 N 轮 · 调用 N 次工具 · 耗时」、思考段落与工具步骤、进行中/完成/失败/已拒绝/已暂停状态和等待审批标记。流式默认展开、完成后默认收起，用户手动切换后保持；`thinking` 事件到达时把刚从正文流出的工具前文本移入时间线。顺带修正打字机在目标文本被撤回时残留旧段落的问题。
-- 验证：后端 `gofmt`、`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...` 通过；`messages.trace` 落库与审批暂停-恢复连续性断言写在集成测试中，因未配置 `MINDOS_TEST_DSN` 跳过，尚未在真库验证。前端 `npm run lint`、`npx tsc --noEmit`、`npx vitest run`（22 个文件 / 148 用例）、`npm run build` 通过；本轮未启动真实模型做浏览器走查。设计与任务见 [思考过程规格](../specs/active/chat-agent-trace/design.md)。
+- 验证：后端 `gofmt`、`go build ./...`、`go vet ./...`、`go test -race -count=1 ./...` 通过；`messages.trace` 落库与审批暂停-恢复连续性断言写在集成测试中，因未配置 `MINDOS_TEST_DSN` 跳过，尚未在真库验证。前端 `npm run lint`、`npx tsc --noEmit`、`npx vitest run`（22 个文件 / 148 用例）、`npm run build` 通过；本轮未启动真实模型做浏览器走查。设计与任务见 [思考过程规格](../specs/archive/chat-agent-trace/design.md)。
 
 ### MCP 权限快捷键（2026-12-14）
 

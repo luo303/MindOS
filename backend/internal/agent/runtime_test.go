@@ -15,20 +15,20 @@ func TestNativeRuntimeResumesInToolOrder(t *testing.T) {
 	var order []string
 	modelTurns := 0
 	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry(),
-		stream: func(_ context.Context, input []ModelMessage, _ []ModelTool, emit func(string) error) (ModelTurn, error) {
+		stream: func(_ context.Context, input []ModelMessage, _ []ModelTool, emit func(ModelDelta) error) (ModelTurn, error) {
 			modelTurns++
 			if modelTurns == 1 {
 				return ModelTurn{Message: ModelMessage{Role: "assistant", Content: "准备处理。", Calls: []ModelCall{
 					{ID: "1", Name: "read", Arguments: `{}`}, {ID: "2", Name: "write", Arguments: `{}`},
 					{ID: "3", Name: "read", Arguments: `{}`}, {ID: "4", Name: "write", Arguments: `{}`},
-				}}, Usage: &ModelUsage{PromptTokens: 30}}, emit("准备处理。")
+				}}, Usage: &ModelUsage{PromptTokens: 30}}, emit(ModelDelta{Content: "准备处理。"})
 			}
 			for index, expected := range []string{"1", "2", "3", "4"} {
 				if input[len(input)-4+index].ToolCallID != expected {
 					t.Fatalf("工具结果没有按调用 ID 回填: %+v", input)
 				}
 			}
-			return ModelTurn{Message: ModelMessage{Role: "assistant", Content: "处理完毕。"}}, emit("处理完毕。")
+			return ModelTurn{Message: ModelMessage{Role: "assistant", Content: "处理完毕。"}}, emit(ModelDelta{Content: "处理完毕。"})
 		},
 	}
 	runtime.tools = []runtimeTool{
@@ -63,11 +63,11 @@ func TestNativeRuntimeResumesInToolOrder(t *testing.T) {
 func TestNativeRuntimeSplitsThinkingFromAnswer(t *testing.T) {
 	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
 	turns := 0
-	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, emit func(string) error) (ModelTurn, error) {
+	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, emit func(ModelDelta) error) (ModelTurn, error) {
 		turns++
 		if turns == 1 {
 			if emit != nil {
-				_ = emit("先查资料。")
+				_ = emit(ModelDelta{Content: "先查资料。"})
 			}
 			return ModelTurn{
 				Message: ModelMessage{Role: "assistant", Content: "先查资料。",
@@ -76,7 +76,7 @@ func TestNativeRuntimeSplitsThinkingFromAnswer(t *testing.T) {
 			}, nil
 		}
 		if emit != nil {
-			_ = emit("最终回答。")
+			_ = emit(ModelDelta{Content: "最终回答。"})
 		}
 		return ModelTurn{Message: ModelMessage{Role: "assistant", Content: "最终回答。"}, Reasoning: "信息足够了。"}, nil
 	}
@@ -139,13 +139,94 @@ func TestNativeRuntimeSplitsThinkingFromAnswer(t *testing.T) {
 	}
 }
 
+func TestNativeBoundsReasoningDeltas(t *testing.T) {
+	full := strings.Repeat("思", maxThinkingChars-1)
+	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
+	runtime.tools = []runtimeTool{{definition: ModelTool{Name: "read"}, read: func(context.Context, string) (string, error) {
+		return "result", nil
+	}}}
+	rounds := 0
+	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, emit func(ModelDelta) error) (ModelTurn, error) {
+		rounds++
+		if rounds == 2 {
+			return ModelTurn{Reasoning: "新一轮"}, emit(ModelDelta{Reasoning: "新一轮"})
+		}
+		parts := []string{"\n ", full, "确认", "超出上限"}
+		for _, part := range parts {
+			if err := emit(ModelDelta{Reasoning: part}); err != nil {
+				return ModelTurn{}, err
+			}
+		}
+		return ModelTurn{Reasoning: strings.Join(parts, ""), Message: ModelMessage{
+			Role: "assistant", Calls: []ModelCall{{ID: "read1", Name: "read", Arguments: "{}"}},
+		}}, nil
+	}
+	var deltas []string
+	ctx := WithProgress(t.Context(), func(event ToolProgress) error {
+		if event.Kind == TraceKindThinkingDelta {
+			deltas = append(deltas, event.Text)
+		}
+		return nil
+	})
+	state, result, err := runtime.Run(ctx, []HistoryMessage{{Role: "user", Content: "测试"}}, Journal{}, nil)
+	if err != nil || result == nil {
+		t.Fatalf("result=%+v error=%v", result, err)
+	}
+	if !reflect.DeepEqual(deltas, []string{full, "确", "新一轮"}) {
+		t.Fatalf("bounded deltas total=%d parts=%d", len([]rune(strings.Join(deltas, ""))), len(deltas))
+	}
+	if len(state.Trace) != 3 || state.Trace[0].Text != full+"…" || state.Trace[2].Text != "新一轮" {
+		t.Fatal("trace should keep one bounded thinking item per model turn")
+	}
+}
+
+func TestNativeKeepsReasoningWhenStreamStops(t *testing.T) {
+	stop := errors.New("stream stopped")
+	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
+	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, emit func(ModelDelta) error) (ModelTurn, error) {
+		if err := emit(ModelDelta{Reasoning: "已收到的思考"}); err != nil {
+			return ModelTurn{}, err
+		}
+		return ModelTurn{}, stop
+	}
+	var got []ToolProgress
+	ctx := WithProgress(t.Context(), func(event ToolProgress) error {
+		got = append(got, event)
+		return nil
+	})
+	state, result, err := runtime.Run(ctx, []HistoryMessage{{Role: "user", Content: "测试"}}, Journal{}, nil)
+	if !errors.Is(err, stop) || result != nil || state.Answer != "" ||
+		len(state.Trace) != 1 || state.Trace[0].Text != "已收到的思考" ||
+		len(got) != 1 || got[0].Kind != TraceKindThinkingDelta || got[0].Text != "已收到的思考" {
+		t.Fatalf("result=%+v error=%v trace=%+v progress=%+v", result, err, state.Trace, got)
+	}
+}
+
+func TestNativeStopsWhenReasoningWriteFails(t *testing.T) {
+	writeErr := errors.New("SSE write failed")
+	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
+	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, emit func(ModelDelta) error) (ModelTurn, error) {
+		return ModelTurn{}, emit(ModelDelta{Reasoning: "已收到的思考"})
+	}
+	ctx := WithProgress(t.Context(), func(event ToolProgress) error {
+		if event.Kind != TraceKindThinkingDelta {
+			t.Fatalf("unexpected progress after write failure: %+v", event)
+		}
+		return writeErr
+	})
+	state, result, err := runtime.Run(ctx, []HistoryMessage{{Role: "user", Content: "测试"}}, Journal{}, nil)
+	if !errors.Is(err, writeErr) || result != nil || len(state.Trace) != 0 {
+		t.Fatalf("result=%+v error=%v trace=%+v", result, err, state.Trace)
+	}
+}
+
 func TestContextWindowUsesEachRequestAndPreservesTotalUsage(t *testing.T) {
 	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
 	modelCalls := 0
 	runtime.tools = []runtimeTool{{definition: ModelTool{Name: "read"}, read: func(context.Context, string) (string, error) {
 		return "result", nil
 	}}}
-	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, _ func(string) error) (ModelTurn, error) {
+	runtime.stream = func(_ context.Context, _ []ModelMessage, _ []ModelTool, _ func(ModelDelta) error) (ModelTurn, error) {
 		modelCalls++
 		message := ModelMessage{Role: "assistant", Content: "answer"}
 		if modelCalls == 1 {
@@ -162,7 +243,7 @@ func TestContextWindowUsesEachRequestAndPreservesTotalUsage(t *testing.T) {
 func TestContextWindowCountsToolDefinitionsBeforeSending(t *testing.T) {
 	runtime := &Native{limits: DefaultLimits(), registry: NewRegistry()}
 	runtime.tools = []runtimeTool{{definition: ModelTool{Name: "read", Description: strings.Repeat("x", 360000)}}}
-	runtime.stream = func(context.Context, []ModelMessage, []ModelTool, func(string) error) (ModelTurn, error) {
+	runtime.stream = func(context.Context, []ModelMessage, []ModelTool, func(ModelDelta) error) (ModelTurn, error) {
 		t.Fatal("oversized request reached model")
 		return ModelTurn{}, nil
 	}

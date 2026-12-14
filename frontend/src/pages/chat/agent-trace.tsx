@@ -3,7 +3,6 @@ import {
   ChevronDown,
   Globe2,
   ListTodo,
-  Loader2,
   Search,
   Wrench,
 } from 'lucide-react'
@@ -51,12 +50,14 @@ export function AgentTracePanel({ turn }: Props) {
         onClick={() => setOverride(expanded ? 'closed' : 'open')}
         className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg px-3 py-2 text-left text-xs text-secondary transition-colors hover:bg-surface-hover"
       >
-        {streaming ? (
-          <Loader2 className="size-3.5 animate-spin text-accent" aria-hidden="true" />
-        ) : (
-          <Brain className="size-3.5 text-tertiary" aria-hidden="true" />
-        )}
+        <Brain className="size-3.5 text-tertiary" aria-hidden="true" />
         <span className="font-medium">{summary}</span>
+        {streaming ? (
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-accent">
+            <span className="size-1.5 rounded-full bg-accent" aria-hidden="true" />
+            {streamStatusLabel(turn)}
+          </span>
+        ) : null}
         {waiting ? <Badge variant="warning">等待确认</Badge> : null}
         <ChevronDown
           className={cn('ml-auto size-3.5 text-tertiary transition-transform', expanded && 'rotate-180')}
@@ -167,16 +168,4 @@ function formatElapsed(ms: number): string {
 function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`
   return formatElapsed(ms)
-}
-
-/** 流式过程中的轻量状态行；时间线出现后仍提示当前动作。 */
-export function StreamStatus({ turn }: Props) {
-  const label = streamStatusLabel(turn)
-  if (!label) return null
-  return (
-    <p role="status" className="flex items-center gap-1.5 text-xs text-tertiary">
-      <Loader2 className="size-3 animate-spin text-accent" aria-hidden="true" />
-      {label}
-    </p>
-  )
 }

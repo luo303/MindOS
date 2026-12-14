@@ -78,7 +78,7 @@ type DonePayload struct {
 	Trace *TracePayload `json:"trace,omitempty"`
 }
 
-// TracePayload 是思考过程时间线的收尾快照；增量由 agent_status.thinking 送达。
+// TracePayload 是思考时间线的最终快照；推理增量经 agent_status.thinking_delta 发送，整段落经 thinking 发送。
 type TracePayload struct {
 	Rounds    int               `json:"rounds"`
 	ToolCalls int               `json:"tool_calls"`

@@ -48,6 +48,12 @@ func TestSSEWriterCarriesAgentTrace(t *testing.T) {
 			return
 		}
 		if err := writer.AgentStatus(agent.ToolProgress{
+			Kind: agent.TraceKindThinkingDelta, Iteration: 2, Source: "reasoning", Text: "再核对",
+		}); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := writer.AgentStatus(agent.ToolProgress{
 			Kind: "thinking", Iteration: 2, Source: "reasoning", Text: "再核对一下",
 		}); err != nil {
 			t.Error(err)
@@ -69,6 +75,8 @@ func TestSSEWriterCarriesAgentTrace(t *testing.T) {
 		`"summary":"找到 2 个匹配片段"`,
 		`"duration_ms":320`,
 		`"stats":{"rounds":2,"tool_calls":1,"elapsed_ms":1500}`,
+		`"kind":"thinking_delta"`,
+		`"text":"再核对"`,
 		`"kind":"thinking"`,
 		`"source":"reasoning"`,
 		`"text":"再核对一下"`,

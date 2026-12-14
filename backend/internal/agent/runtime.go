@@ -9,7 +9,7 @@ import (
 
 // Native 执行一个有界模型循环；每次问答或恢复使用独立实例。
 type Native struct {
-	stream          func(context.Context, []ModelMessage, []ModelTool, func(string) error) (ModelTurn, error)
+	stream          func(context.Context, []ModelMessage, []ModelTool, func(ModelDelta) error) (ModelTurn, error)
 	limits          Limits
 	maxOutput       int64
 	registry        *Registry
@@ -167,9 +167,20 @@ func (runner *Native) loop(ctx context.Context, state *State, journal Journal, e
 			}
 		}
 		turnStart := time.Now()
-		turn, err := runner.stream(ctx, state.Messages, definitions, emit)
+		var reasoning reasoningPreview
+		turn, err := runner.stream(ctx, state.Messages, definitions, func(delta ModelDelta) error {
+			if err := reasoning.report(ctx, state, delta.Reasoning); err != nil {
+				return err
+			}
+			if delta.Content != "" && emit != nil {
+				return emit(delta.Content)
+			}
+			return nil
+		})
 		state.ElapsedMS += time.Since(turnStart).Milliseconds()
 		if err != nil {
+			// 失败时只保留已经成功下发的过程，不再尝试发送收尾事件。
+			state.addThinking(TraceSourceReasoning, reasoning.text.String())
 			return nil, err
 		}
 		usage := turn.Usage
