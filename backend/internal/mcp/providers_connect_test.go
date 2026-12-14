@@ -251,6 +251,51 @@ func TestBuiltinProviderOAuthLifecycle(t *testing.T) {
 	}
 }
 
+// GitHub's authorization response carries RFC 9207 iss even though its OAuth
+// App documentation lists only code and state. The seeded issuer must match it;
+// a missing iss stays allowed because require_issuer is false.
+func TestBuiltinProviderGitHubIssuerCallback(t *testing.T) {
+	svc, db, owner, _ := setupMCP(t)
+	p := providerBySlug(t, svc, "github")
+	if p.Issuer != "https://github.com/login/oauth" {
+		t.Fatalf("seeded GitHub issuer = %q", p.Issuer)
+	}
+	setProviderCredentials(t, svc, db, p, providerFixtureClient, providerFixtureSecret, map[string]any{})
+	session := testProviderOAuth(t, svc, db, owner, func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
+			`{"token_type":"bearer","access_token":"fixture-access"}`))}, nil
+	})
+	connect, err := svc.ConnectProvider(t.Context(), owner, session.ID, p.Slug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() url.Values {
+		t.Helper()
+		address, err := svc.BeginOAuth(t.Context(), owner, session.ID, connect.Connection.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, query := providerAuthorization(t, address)
+		return query
+	}
+	complete := func(query url.Values, issuer string) (int64, error) {
+		return svc.CompleteOAuth(t.Context(), owner, session.ID, query.Get("state"), "fixture-code", issuer)
+	}
+	if id, err := complete(start(), "https://github.com/login/oauth"); err != nil || id != connect.Connection.ID {
+		t.Fatalf("GitHub issuer callback: id = %d, err = %v", id, err)
+	}
+	if _, err := complete(start(), "https://github.com"); !errors.Is(err, errOAuthCallbackIssuer) {
+		t.Fatalf("mismatched issuer error = %v", err)
+	}
+	if id, err := complete(start(), ""); err != nil || id != connect.Connection.ID {
+		t.Fatalf("missing issuer with require_issuer=false: id = %d, err = %v", id, err)
+	}
+	after, err := findConnection(db, owner, connect.Connection.ID)
+	if err != nil || after.OAuthIssuer != p.Issuer || len(after.OAuthGrantCipher) == 0 {
+		t.Fatalf("callback did not persist the pinned issuer and grant: %+v, err = %v", after, err)
+	}
+}
+
 func TestBuiltinProviderConnectConcurrency(t *testing.T) {
 	svc, db, owner, other := setupMCP(t)
 	p := providerBySlug(t, svc, "asana")

@@ -53,6 +53,9 @@ func TestProviderCatalogSeededAndSorted(t *testing.T) {
 		if p.Enabled {
 			t.Fatalf("seed provider %q must start disabled", p.Slug)
 		}
+		if p.Slug == "github" && (p.Issuer != "https://github.com/login/oauth" || p.RequireIssuer) {
+			t.Fatalf("seeded GitHub issuer = %q, require_issuer = %v; want the issuer GitHub actually returns and a tolerant requirement", p.Issuer, p.RequireIssuer)
+		}
 		// Seed order in 0042 is github, notion, gitlab, asana (sort_order 0..3).
 		want := []string{"github", "notion", "gitlab", "asana"}
 		if p.Slug != want[i] {
