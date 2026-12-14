@@ -40,7 +40,8 @@ function policyOptionsFor(tool: MCPConnection['tools'][number]): readonly Select
 }
 
 /**
- * MCP 连接列表：列表、工具授权与各类弹框。
+ * 自定义 MCP 连接列表：只展示用户手动添加的连接；内置服务商连接默认隐藏，
+ * 由服务商卡片的「管理」通过 mcp_manage 按需展开。工具授权与各类弹框仍在这里。
  * 「添加连接」按钮在区块标题上，由设置页持有开关（dialogOpen）；
  * 部署未启用 MCP 时卡片忽略这个开关，不会弹出注定保存失败的表单。
  */
@@ -58,6 +59,8 @@ export function MCPConnectionsCard({
   const callback = params.get('mcp_oauth')
   const callbackId = Number(params.get('mcp_connection_id'))
   const isProviderCallback = Number.isInteger(callbackId) && callbackId > 0
+  const managedParam = Number(params.get('mcp_manage'))
+  const managedId = Number.isInteger(managedParam) && managedParam > 0 ? managedParam : null
   const [dialog, setDialog] = useState<Dialog | null>(null)
   // 工具列表默认折叠：一个连接可能有几十个工具，全部平铺会把下面的区块挤出视野。
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
@@ -151,8 +154,16 @@ export function MCPConnectionsCard({
     authorization.start(id)
   }
 
-  const items = query.data?.items ?? []
+  const allItems = query.data?.items ?? []
+  const items = allItems.filter((connection) => typeof connection.provider !== 'number' || connection.id === managedId)
+  const hiddenProviderCount = allItems.length - items.length
   const mcpEnabled = query.data?.enabled === true
+
+  // 从服务商卡片点「管理」后，连接行在下方渲染，滚动到可视区域。
+  useEffect(() => {
+    if (!managedId) return
+    document.getElementById(`mcp-connection-${managedId}`)?.scrollIntoView?.({ block: 'start' })
+  }, [managedId])
 
   return (
     <SettingsPanel aria-busy={query.isPending}>
@@ -166,7 +177,9 @@ export function MCPConnectionsCard({
       ) : query.data?.enabled === false ? (
         <p className="px-4 py-6 text-xs text-tertiary">此部署未启用 MCP。</p>
       ) : items.length === 0 ? (
-        <p className="px-4 py-6 text-xs leading-5 text-tertiary">还没有外部连接。添加后，Lore 可以在对话中调用其中的工具。</p>
+        <p className="px-4 py-6 text-xs leading-5 text-tertiary">
+          {hiddenProviderCount > 0 ? '还没有自定义连接。内置服务商连接可在上方卡片中管理。' : '还没有外部连接。添加后，Lore 可以在对话中调用其中的工具。'}
+        </p>
       ) : (
         <ul className="divide-y divide-border">
           {items.map((connection) => {
@@ -191,6 +204,7 @@ export function MCPConnectionsCard({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[13px] font-medium break-words text-primary">{connection.name}</span>
+                      {typeof connection.provider === 'number' ? <span className="text-[11px] text-tertiary">内置</span> : null}
                       {oauth ? (
                         <span className={authorized ? 'text-[11px] text-success' : 'text-[11px] text-warning'}>
                           {authorized ? '已授权' : '待授权'}

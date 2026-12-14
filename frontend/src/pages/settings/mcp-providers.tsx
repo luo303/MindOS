@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, ExternalLink, PlugZap } from 'lucide-react'
+import { ArrowUpRight, PlugZap, RefreshCw, Settings2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
@@ -13,10 +13,17 @@ import { Button } from '@/components/ui/button'
 import { useToast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 
-import { SettingsPanel } from './settings-layout'
+import { SettingsPanel, SettingsSection, Switch } from './settings-layout'
 
 type ProviderState = 'unavailable' | 'connectable' | 'pending' | 'authorized'
 type ConnectAttempt = { id: number; version: number }
+
+const providerStates = {
+  unavailable: { label: '部署方未配置', badge: 'border-border bg-surface-hover text-tertiary' },
+  connectable: { label: '可连接', badge: 'border-accent/30 bg-accent/10 text-accent' },
+  pending: { label: '待授权', badge: 'border-warning/30 bg-warning/10 text-warning' },
+  authorized: { label: '已授权', badge: 'border-success/30 bg-success/10 text-success' },
+} as const
 
 function providerState(provider: MCPProvider, connection?: MCPConnection): ProviderState {
   if (!provider.enabled || !provider.configured) return 'unavailable'
@@ -54,14 +61,7 @@ function writeAttempt(attempt: ConnectAttempt | null) {
   }
 }
 
-const stateInfo = {
-  unavailable: { label: '部署方未配置', className: 'text-tertiary' },
-  connectable: { label: '可连接', className: 'text-secondary' },
-  pending: { label: '待授权', className: 'text-warning' },
-  authorized: { label: '已授权', className: 'text-success' },
-} as const
-
-/** 内置服务商表格：所有状态来自服务端，回调只收口本标签页发起的那次授权。 */
+/** 内置服务商卡片：每张卡片独立展示服务商状态与连接操作。 */
 export function MCPProvidersCard() {
   const providersQuery = useQuery({ queryKey: mcpKeys.providers, queryFn: ({ signal }) => fetchMCPProviders(signal) })
   const connectionsQuery = useQuery({ queryKey: mcpKeys.all, queryFn: ({ signal }) => fetchMCPConnections(signal) })
@@ -71,10 +71,11 @@ export function MCPProvidersCard() {
   const [pendingSlug, setPendingSlug] = useState<string | null>(null)
   const callback = params.get('mcp_oauth')
   const callbackId = Number(params.get('mcp_connection_id'))
+  const managedParam = Number(params.get('mcp_manage'))
+  const managedId = Number.isInteger(managedParam) && managedParam > 0 ? managedParam : null
   const connections = connectionsQuery.data?.items ?? []
   const providers = providersQuery.data?.items ?? []
   const oauthAvailable = connectionsQuery.data?.oauth_available === true && providersQuery.data?.oauth_available === true
-  const enabled = connectionsQuery.data?.enabled === true && providersQuery.data?.enabled === true
   const byProvider = new Map<number, MCPConnection>()
   for (const connection of connections) {
     if (typeof connection.provider === 'number') byProvider.set(connection.provider, connection)
@@ -89,6 +90,12 @@ export function MCPProvidersCard() {
     },
     onSettled: () => setPendingSlug(null),
   })
+  const action = useMutation({
+    mutationFn: (run: () => Promise<unknown>) => run(),
+    gcTime: 0,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: mcpKeys.all }),
+    onError: (error) => notify(`MCP 服务商操作失败：${describeError(error)}`, 'error'),
+  })
   const finalize = useMutation({
     mutationFn: async (attempt: ConnectAttempt) => {
       // 回调 ID 只作定位；从账号自己的连接列表确认这次授权真的产出新版本。
@@ -97,9 +104,10 @@ export function MCPProvidersCard() {
       await saveMCPConnection({ enabled: true }, connection.id)
     },
     onSuccess: () => notify('MCP 服务商已就绪'),
-    onError: (error) => notify(`未能自动启用 MCP：${describeError(error)}；可在下方连接中点「测试并刷新」`, 'error'),
+    onError: (error) => notify(`未能自动启用 MCP：${describeError(error)}；可在卡片中重试「测试并刷新」`, 'error'),
     onSettled: () => queryClient.invalidateQueries({ queryKey: mcpKeys.all }),
   })
+  const working = connect.isPending || action.isPending || finalize.isPending
 
   const handledCallback = useRef('')
   useEffect(() => {
@@ -133,70 +141,121 @@ export function MCPProvidersCard() {
     })
   }
 
+  function runAction(run: () => Promise<unknown>, message: string) {
+    action.mutate(run, { onSuccess: () => notify(message) })
+  }
+
+  function toggleManage(connection: MCPConnection) {
+    const next = new URLSearchParams(params)
+    if (next.get('mcp_manage') === String(connection.id)) next.delete('mcp_manage')
+    else next.set('mcp_manage', String(connection.id))
+    setParams(next, { replace: true })
+  }
+
+  if (providersQuery.isPending) {
+    return (
+      <SettingsSection id="settings-mcp-providers" title="内置服务" description="部署方配置的常用 MCP 服务商，无需填写端点或客户端凭据。">
+        <SettingsPanel aria-busy aria-label="内置服务状态">
+          <p role="status" className="px-4 py-6 text-xs text-tertiary">读取服务商…</p>
+        </SettingsPanel>
+      </SettingsSection>
+    )
+  }
+  if (providersQuery.data?.enabled === false) return null
+  if (providersQuery.error || connectionsQuery.error) {
+    return (
+      <SettingsSection id="settings-mcp-providers" title="内置服务" description="部署方配置的常用 MCP 服务商，无需填写端点或客户端凭据。">
+        <SettingsPanel aria-label="内置服务状态">
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 px-4 py-5">
+            <p className="min-w-0 text-xs break-words text-danger">{describeError(providersQuery.error ?? connectionsQuery.error)}</p>
+            <Button size="sm" variant="outline" disabled={providersQuery.isFetching || connectionsQuery.isFetching}
+              onClick={() => { void providersQuery.refetch(); void connectionsQuery.refetch() }}>重试</Button>
+          </div>
+        </SettingsPanel>
+      </SettingsSection>
+    )
+  }
+
   return (
-    <SettingsPanel aria-busy={providersQuery.isPending || connectionsQuery.isPending} aria-label="内置服务">
-      {providersQuery.error || connectionsQuery.error ? (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 px-4 py-5">
-          <p className="min-w-0 text-xs break-words text-danger">{describeError(providersQuery.error ?? connectionsQuery.error)}</p>
-          <Button size="sm" variant="outline" disabled={providersQuery.isFetching || connectionsQuery.isFetching}
-            onClick={() => { void providersQuery.refetch(); void connectionsQuery.refetch() }}>重试</Button>
-        </div>
-      ) : !enabled || providers.length === 0 ? (
-        <p className="px-4 py-6 text-xs text-tertiary">此部署未启用内置 MCP 服务商。</p>
+    <SettingsSection id="settings-mcp-providers" title="内置服务" description="部署方配置的常用 MCP 服务商，无需填写端点或客户端凭据。">
+      {providers.length === 0 ? (
+        <SettingsPanel aria-label="内置服务状态">
+          <p className="px-4 py-6 text-xs text-tertiary">此部署暂无内置服务商。</p>
+        </SettingsPanel>
       ) : (
-        <table className="w-full table-fixed border-collapse text-left">
-          <caption className="sr-only">内置 MCP 服务商</caption>
-          <thead>
-            <tr className="border-b border-border text-[11px] text-tertiary">
-              <th scope="col" className="w-1/2 px-4 py-2 font-medium">服务商</th>
-              <th scope="col" className="w-1/5 px-4 py-2 font-medium">状态</th>
-              <th scope="col" className="w-[30%] px-4 py-2 text-end font-medium">操作</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {providers.map((provider) => {
-              const connection = byProvider.get(provider.id)
-              const state = providerState(provider, connection)
-              const label = state === 'pending' ? '授权' : state === 'authorized' ? '重新授权' : '连接'
-              const isOpening = pendingSlug === provider.slug && connect.isPending
-              const docs = officialDocs(provider.docs_url)
-              return (
-                <tr key={provider.id} className="align-top">
-                  <th scope="row" className="px-4 py-3 text-start">
-                    <span className="block text-[13px] font-medium break-words text-primary">{provider.name}</span>
-                    {provider.description ? <span className="mt-0.5 block text-xs leading-5 text-tertiary break-words">{provider.description}</span> : null}
+        <ul aria-label="内置 MCP 服务商" aria-busy={connectionsQuery.isPending} className="grid gap-3 sm:grid-cols-2">
+          {providers.map((provider) => {
+            const connection = byProvider.get(provider.id)
+            const state = providerState(provider, connection)
+            const isAuthorized = connection?.oauth_status === 'authorized'
+            const isManaged = connection?.id === managedId
+            const canConnect = state !== 'unavailable' && oauthAvailable
+            const isOpening = pendingSlug === provider.slug && connect.isPending
+            const docs = officialDocs(provider.docs_url)
+            const status = state === 'connectable' && !oauthAvailable
+              ? { label: '授权暂不可用', badge: 'border-border bg-surface-hover text-tertiary' }
+              : providerStates[state]
+            const actionLabel = state === 'pending' ? '授权' : state === 'authorized' ? '重新授权' : '连接'
+            return (
+              <li key={provider.id} className="min-w-0">
+                <article aria-labelledby={`mcp-provider-${provider.id}-name`}
+                  className="flex h-full min-w-0 flex-col rounded-xl border border-border bg-surface p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 id={`mcp-provider-${provider.id}-name`} className="text-[13px] font-semibold break-words text-primary">{provider.name}</h3>
+                      {provider.description ? <p className="mt-1 text-xs leading-5 break-words text-tertiary">{provider.description}</p> : null}
+                    </div>
+                    <span className={cn('shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium', status.badge)}>{status.label}</span>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-tertiary">
                     {docs ? (
-                      <a href={docs} target="_blank" rel="noopener noreferrer"
-                        className="mt-1 inline-flex items-center gap-1 text-[11px] text-link hover:underline">
+                      <a href={docs} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-link hover:underline">
                         查看接入文档 <ArrowUpRight className="size-3" aria-hidden="true" />
                       </a>
                     ) : null}
-                  </th>
-                  <td className="px-4 py-3">
-                    <span className={cn('text-xs', stateInfo[state].className)}>{stateInfo[state].label}</span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap justify-end gap-1.5">
-                      {state === 'unavailable' || !oauthAvailable ? null : (
-                        <Button size="sm" variant="outline" disabled={connect.isPending} onClick={() => handleConnect(provider)}>
-                          <PlugZap className="size-3.5" aria-hidden="true" />
-                          {isOpening ? '正在连接…' : label}
+                    {connection ? <span>{connection.enabled ? '已启用' : '未启用'}</span> : null}
+                    {connection && connection.tools.length > 0 ? <span>{connection.tools.length} 个工具</span> : null}
+                  </div>
+                  {connection ? <p className="mt-2 truncate text-[11px] text-tertiary" title={connection.endpoint}>{connection.endpoint}</p> : null}
+
+                  <div className="mt-auto flex flex-wrap items-center gap-1.5 pt-4">
+                    {canConnect ? (
+                      <Button size="sm" variant="outline" disabled={working || connectionsQuery.isPending} onClick={() => handleConnect(provider)}>
+                        <PlugZap className="size-3.5" aria-hidden="true" />
+                        {isOpening ? '打开中…' : actionLabel}
+                      </Button>
+                    ) : null}
+                    {isAuthorized && connection ? (
+                      <>
+                        <Button size="sm" variant="ghost" disabled={working} onClick={() => runAction(() => refreshMCPConnection(connection.id), 'MCP 工具目录已刷新')}>
+                          <RefreshCw className="size-3.5" aria-hidden="true" />
+                          测试并刷新
                         </Button>
-                      )}
-                      {connection ? (
-                        <a href={`#mcp-connection-${connection.id}`}
-                          className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium text-secondary hover:bg-surface-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-accent/50">
-                          管理 <ExternalLink className="size-3" aria-hidden="true" />
-                        </a>
-                      ) : null}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+                        <Switch
+                          ariaLabel={`启用 ${connection.name}`}
+                          checked={connection.enabled}
+                          disabled={working}
+                          onChange={(enabled) => runAction(
+                            () => saveMCPConnection({ enabled }, connection.id),
+                            enabled ? 'MCP 连接已启用' : 'MCP 连接已停用',
+                          )}
+                        />
+                      </>
+                    ) : null}
+                    {connection ? (
+                      <Button size="sm" variant="ghost" className="ms-auto text-tertiary hover:text-primary" disabled={working} onClick={() => toggleManage(connection)}>
+                        <Settings2 className="size-3.5" aria-hidden="true" />
+                        {isManaged ? '收起' : '管理'}
+                      </Button>
+                    ) : null}
+                  </div>
+                </article>
+              </li>
+            )
+          })}
+        </ul>
       )}
-    </SettingsPanel>
+    </SettingsSection>
   )
 }

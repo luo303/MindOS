@@ -22,6 +22,9 @@ function stubSuccessFetch(getModels = () => [chatModelFixture()]) {
     if (input.endsWith('/chat-models')) {
       return jsonResponse(envelope({ items: getModels() }))
     }
+    if (input.endsWith('/mcp/providers')) {
+      return jsonResponse({ code: 'MCP_DISABLED', message: '此部署未启用 MCP' }, 503)
+    }
     if (input.endsWith('/mcp/connections')) {
       return jsonResponse({ code: 'MCP_DISABLED', message: '此部署未启用 MCP' }, 503)
     }
@@ -233,7 +236,7 @@ describe('MCP 子页', () => {
     expect(save).toHaveBeenCalledExactlyOnceWith({ ...settings, oauth_client_secret: 'client-secret-fixture',
       oauth_issuer: 'https://identity.example.net' })
 
-    const mcp = within(screen.getByRole('region', { name: 'MCP 连接' }))
+    const mcp = within(screen.getByRole('region', { name: '自定义连接' }))
     const edit = await mcp.findByRole('button', { name: '编辑' })
     await waitFor(() => expect(edit).toBeEnabled())
     expect(mcp.getByText('https://identity.example.net')).toBeInTheDocument()
@@ -272,7 +275,7 @@ describe('MCP 子页', () => {
     }))
 
     const first = renderApp('/settings/mcp?mcp_oauth=failed')
-    let mcp = within(screen.getByRole('region', { name: 'MCP 连接' }))
+    let mcp = within(screen.getByRole('region', { name: '自定义连接' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('MCP 授权失败')
     const authorize = await mcp.findByRole('button', { name: '授权' })
     expect(mcp.getByText('待授权')).toBeInTheDocument()
@@ -284,7 +287,7 @@ describe('MCP 子页', () => {
     first.unmount()
 
     renderApp('/settings/mcp?mcp_oauth=authorized')
-    mcp = within(screen.getByRole('region', { name: 'MCP 连接' }))
+    mcp = within(screen.getByRole('region', { name: '自定义连接' }))
     expect(await screen.findByText('MCP 授权成功')).toBeInTheDocument()
     expect(await mcp.findByRole('button', { name: '重新授权' })).toBeEnabled()
     expect(mcp.getByRole('button', { name: '测试并刷新' })).toBeEnabled()
@@ -424,7 +427,7 @@ describe('MCP 子页', () => {
       return original?.(url)
     }))
     renderApp('/settings/mcp')
-    const section = await screen.findByRole('region', { name: 'MCP 连接' })
+    const section = await screen.findByRole('region', { name: '自定义连接' })
     await user.click(await within(section).findByRole('button', { name: '编辑' }))
     const dialog = screen.getByRole('dialog', { name: '编辑 MCP 连接' })
     expect(within(dialog).getByLabelText('Bearer 令牌（可选）')).toHaveValue('')
