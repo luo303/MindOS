@@ -219,6 +219,45 @@ func TestIntegrationConnectionIsolationAndCredentialBinding(t *testing.T) {
 	}
 }
 
+func TestIntegrationTrustedAllPolicyBypassesReadOnlyGuard(t *testing.T) {
+	svc, _, owner, other := setupMCP(t)
+	ctx := t.Context()
+	c := createConnection(t, svc, owner)
+	definition := remoteTool("write", "写入外部服务")
+	definition.Annotations = &sdk.ToolAnnotations{ReadOnlyHint: false}
+	svc.openSession = func(context.Context, string, string) (remoteSession, error) {
+		return catalogSession{list: func(context.Context) ([]*sdk.Tool, error) {
+			return []*sdk.Tool{definition}, nil
+		}}, nil
+	}
+	refreshed, err := svc.Refresh(ctx, owner, c.ID)
+	if err != nil || len(refreshed.Tools) != 1 {
+		t.Fatalf("refresh = %+v, err = %v", refreshed, err)
+	}
+	write := refreshed.Tools[0]
+	if write.TrustedReadAllowed {
+		t.Fatal("explicit non-read-only tool allowed trusted_read")
+	}
+	if _, err := svc.SetPolicy(ctx, owner, c.ID, write.ID, write.Version, PolicyTrustedRead); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("trusted_read on write tool: %v", err)
+	}
+	authorized, err := svc.SetPolicy(ctx, owner, c.ID, write.ID, write.Version, PolicyTrustedAll)
+	if err != nil || authorized.Policy != PolicyTrustedAll {
+		t.Fatalf("trusted_all policy = %+v, err = %v", authorized, err)
+	}
+	if _, err := svc.SetPolicy(ctx, other, c.ID, write.ID, authorized.Version, PolicyDisabled); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("cross-account trusted_all update: %v", err)
+	}
+	enabled := true
+	if _, err := svc.Update(ctx, owner, c.ID, UpdateInput{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := svc.LoadTools(ctx, owner, []int64{c.ID})
+	if err != nil || len(bindings) != 1 || bindings[0].Policy != PolicyTrustedAll || bindings[0].ToolID != write.ID {
+		t.Fatalf("trusted_all bindings = %+v, err = %v", bindings, err)
+	}
+}
+
 func TestIntegrationRefreshInvalidatesChangedDefinitionsAndPreservesCatalogOnFailure(t *testing.T) {
 	svc, db, owner, other := setupMCP(t)
 	ctx := t.Context()

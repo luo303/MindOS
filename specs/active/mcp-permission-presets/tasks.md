@@ -4,7 +4,7 @@ Status: Draft
 
 依据：[需求](requirements.md) · [设计](design.md)。按依赖顺序拆成可单独验证的任务。先获审核，再一次实现一个任务；相关测试通过后勾选。
 
-- [ ] T-01：新增 `trusted_all` 策略与直接执行路径
+- [x] T-01：新增 `trusted_all` 策略与直接执行路径
   - 对应需求：`R-05`、`R-06`、`NFR-03`、`NFR-04`
   - 改动文件：
     - `backend/migrations/0044_mcp_tool_trusted_all.up.sql` / `.down.sql`：放宽 `mcp_tools.policy` CHECK、更新中文注释、回滚降级。

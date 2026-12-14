@@ -243,6 +243,63 @@ func TestMCPAutomaticChatAndMemory(t *testing.T) {
 	}
 }
 
+func TestMCPTrustedAllExecutesWithoutApprovalAndAudits(t *testing.T) {
+	conversations, db, owner := newConversationDB(t)
+	ctx := t.Context()
+	target := agent.ExternalTarget{ConnectionID: 9, ToolID: 15, Name: "write", Policy: agent.ExternalTrustedAll}
+	remote := agent.ExternalTool{Target: target, Schema: json.RawMessage(`{"type":"object"}`), Policy: agent.ExternalTrustedAll}
+	model := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var payload struct {
+			Messages []agent.ModelMessage
+		}
+		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		last := payload.Messages[len(payload.Messages)-1]
+		writer.Header().Set("Content-Type", "text/event-stream")
+		if last.Content == "外部写入" {
+			sendTestTurn(t, writer, "", []agent.ModelCall{{ID: "write", Name: target.ModelName(), Arguments: `{}`}})
+			return
+		}
+		sendTestTurn(t, writer, "已完成。", nil)
+	}))
+	defer model.Close()
+	externalCalls := 0
+	builder := agent.NewBuilder(nil, nil, todo.NewService(todo.NewRepository(db)), agent.DefaultLimits(), 1).
+		WithExternalTools(func(context.Context, int64, agent.ExternalTarget, json.RawMessage) (agent.ExternalCall, func(), error) {
+			return func(context.Context) agent.ToolResult {
+				externalCalls++
+				return agent.ToolResult{Outcome: "ok", Content: "外部写入结果"}
+			}, func() {}, nil
+		})
+	models := &fakeResolver{resolved: &chatmodel.Resolved{ID: 4, BaseURL: model.URL, Model: "stub", APIKey: "fixture-key"}}
+	service := NewService(models, &fakeRunStore{}, builder, conversations, nil, approval.NewService(approval.NewRepository(db)), nil).
+		WithExternalTools(fixtureMCP{tools: []agent.ExternalTool{remote}})
+	conversation, err := service.CreateConversation(ctx, owner, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { auth.SetPrincipal(c, auth.Principal{UserID: owner}) })
+	router.POST("/conversations/:id/messages", NewHandler(service).PostMessage)
+	recorder := httptest.NewRecorder()
+	path := fmt.Sprintf("/conversations/%d/messages", conversation.ID)
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"question":"外部写入","use_enabled_mcp":true}`)))
+	stream := recorder.Body.String()
+	if recorder.Code != http.StatusOK || externalCalls != 1 || strings.Contains(stream, `"awaiting_approval":true`) {
+		t.Fatalf("trusted_all stream = %s (status %d, calls %d)", stream, recorder.Code, externalCalls)
+	}
+	var audits, receipts int64
+	if err := db.Table("tool_audits").Where("owner_id = ? AND tool_name = ? AND phase = ?",
+		owner, target.ModelName(), "execute").Count(&audits).Error; err != nil || audits != 1 {
+		t.Fatalf("tool audits = %d, err = %v", audits, err)
+	}
+	if err := db.Table("mcp_write_receipts").Where("owner_id = ?", owner).Count(&receipts).Error; err != nil || receipts != 0 {
+		t.Fatalf("write receipts = %d, err = %v", receipts, err)
+	}
+}
+
 func TestMCPMixedApprovalExecutesOnlyApprovedTool(t *testing.T) {
 	conversations, db, owner := newConversationDB(t)
 	ctx := t.Context()

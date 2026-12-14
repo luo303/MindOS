@@ -370,6 +370,41 @@ func TestUpDownUpIntegration(t *testing.T) {
 	}
 }
 
+func TestTrustedAllPolicyDowngradeIntegration(t *testing.T) {
+	runner := setupTestDB(t)
+	ctx := context.Background()
+	if err := runner.Up(ctx); err != nil {
+		t.Fatalf("Up: %v", err)
+	}
+	owner := testsupport.NewUser(t, testsupport.NewGorm(t, runner.db), "mcp-first@test.local")
+	var connectionID int64
+	if err := runner.db.QueryRowContext(ctx,
+		`INSERT INTO mcp_connections (owner_id, name, endpoint) VALUES ($1, 'fixture', 'https://example.com/mcp') RETURNING id`,
+		owner).Scan(&connectionID); err != nil {
+		t.Fatalf("insert connection: %v", err)
+	}
+	var toolID int64
+	if err := runner.db.QueryRowContext(ctx,
+		`INSERT INTO mcp_tools (owner_id, connection_id, name, description, input_schema, fingerprint, policy)
+		 VALUES ($1, $2, 'write', '', '{}'::jsonb, repeat('a', 64), 'trusted_all') RETURNING id`,
+		owner, connectionID).Scan(&toolID); err != nil {
+		t.Fatalf("insert trusted_all tool: %v", err)
+	}
+	if err := runner.Down(ctx); err != nil {
+		t.Fatalf("Down 0044: %v", err)
+	}
+	var policy string
+	if err := runner.db.QueryRowContext(ctx, `SELECT policy FROM mcp_tools WHERE id = $1`, toolID).Scan(&policy); err != nil {
+		t.Fatalf("read downgraded policy: %v", err)
+	}
+	if policy != "approval_required" {
+		t.Fatalf("downgraded policy = %q, want approval_required", policy)
+	}
+	if _, err := runner.db.ExecContext(ctx, `UPDATE mcp_tools SET policy = 'trusted_all' WHERE id = $1`, toolID); err == nil {
+		t.Fatal("old policy constraint still accepted trusted_all")
+	}
+}
+
 // TestAIReaderMigrationIntegration 验证 0014 的角色、策略与列授权真的生效，
 // 并验证 down 只拆本库的策略/授权、不删共享角色。
 func TestAIReaderMigrationIntegration(t *testing.T) {

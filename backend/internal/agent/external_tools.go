@@ -9,6 +9,7 @@ import (
 
 const (
 	ExternalTrustedRead      = "trusted_read"
+	ExternalTrustedAll       = "trusted_all"
 	ExternalApprovalRequired = "approval_required"
 )
 
@@ -78,7 +79,7 @@ func (builder *Builder) addExternalTools(runner *Native, meta RunMeta) {
 			})
 			continue
 		}
-		if tool.Policy != ExternalTrustedRead {
+		if tool.Policy != ExternalTrustedRead && tool.Policy != ExternalTrustedAll {
 			continue
 		}
 		runner.tools = append(runner.tools, runtimeTool{

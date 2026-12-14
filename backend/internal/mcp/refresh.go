@@ -188,7 +188,7 @@ func (s *Service) SetPolicy(ctx context.Context, ownerID, connectionID, toolID, 
 		}
 		switch policy {
 		case PolicyDisabled:
-		case PolicyApprovalRequired, PolicyTrustedRead:
+		case PolicyApprovalRequired, PolicyTrustedRead, PolicyTrustedAll:
 			if t.UnsupportedReason != "" || len(t.Schema) == 0 || policy == PolicyTrustedRead && t.BlocksTrustedRead {
 				return ErrInvalid
 			}

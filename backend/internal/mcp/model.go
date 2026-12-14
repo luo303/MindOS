@@ -12,6 +12,7 @@ const (
 	PolicyDisabled         Policy = "disabled"
 	PolicyApprovalRequired Policy = "approval_required"
 	PolicyTrustedRead      Policy = "trusted_read"
+	PolicyTrustedAll       Policy = "trusted_all"
 )
 
 // ToolBinding is the credential-free snapshot of one tool authorized for a turn.
