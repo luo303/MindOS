@@ -531,7 +531,7 @@ describe('问答页', () => {
       decision.push({ type: 'delta', seq: 4, payload: { text: '后台继续。' } })
     })
     expect(await screen.findByText('我先查一下知识库。现在创建。后台继续。')).toBeVisible()
-    expect(screen.getByText('正在输出回答')).toBeVisible()
+    expect(within(screen.getByRole('region', { name: '思考过程' })).getByText('正在输出回答')).toBeVisible()
 
     await act(async () => {
       decision.push(doneEvent(12))
@@ -539,7 +539,7 @@ describe('问答页', () => {
     })
   })
 
-  it('思考过程实时展开，工具前正文移入时间线，完成后默认收起', async () => {
+  it('首包前显示等待提示，有输出后由正文或思考时间线接替', async () => {
     const sse = openSseResponse()
     const advanceFrame = controlAnimationFrames()
     stubChatFetch(sse.response)
@@ -547,7 +547,13 @@ describe('问答页', () => {
     renderApp('/chat')
 
     await ask(user, '我有哪些待办')
+    const card = within(screen.getByRole('region', { name: '会话消息' })).getByRole('article')
+    expect(within(card).getByRole('status')).toHaveTextContent('等待 Lore 响应')
+    expect(card.querySelector('[data-slot="skeleton"]')).toBeNull()
+
     await act(async () => sse.push({ type: 'delta', seq: 1, payload: { text: '我先查一下待办。' } }))
+    expect(within(card).queryByRole('status')).not.toBeInTheDocument()
+
     await act(async () => sse.push({
       type: 'agent_status', seq: 2,
       payload: {
@@ -557,11 +563,13 @@ describe('问答页', () => {
     }))
     advanceFrame()
 
-    const trace = screen.getByRole('region', { name: '思考过程' })
+    const trace = within(card).getByRole('region', { name: '思考过程' })
     expect(within(trace).getByText('我先查一下待办。')).toBeVisible()
-    // 正文里的同一段文字已被撤回，不会出现两遍。
+    // 工具前正文移入时间线，不应因正文清空而重新出现等待提示。
     expect(screen.getAllByText('我先查一下待办。')).toHaveLength(1)
-    const header = screen.getByRole('button', { name: /思考 1 轮/ })
+    expect(within(card).queryByText('等待 Lore 响应')).not.toBeInTheDocument()
+    expect(card.querySelector('[data-slot="skeleton"]')).toBeNull()
+    const header = within(trace).getByRole('button', { name: /思考 1 轮/ })
     expect(header).toHaveAttribute('aria-expanded', 'true')
 
     await act(async () => sse.push({
@@ -572,7 +580,10 @@ describe('问答页', () => {
       },
     }))
     expect(within(trace).getByText('查看待办')).toBeVisible()
-    expect(screen.getByText('正在查看待办')).toBeVisible()
+    expect(within(trace).getByText('正在查看待办')).toBeVisible()
+    expect(within(card).getAllByText('正在查看待办')).toHaveLength(1)
+    expect(within(card).queryByText('等待 Lore 响应')).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '停止' })).toBeEnabled()
 
     await act(async () => sse.push({
       type: 'agent_status', seq: 4,
@@ -585,7 +596,7 @@ describe('问答页', () => {
     expect(within(trace).getByText('共 3 条待办')).toBeVisible()
 
     await act(async () => sse.push({ type: 'delta', seq: 5, payload: { text: '你有 3 条待办。' } }))
-    expect(screen.getByText('正在输出回答')).toBeVisible()
+    expect(within(trace).getByText('正在输出回答')).toBeVisible()
 
     await act(async () => {
       sse.push({
@@ -612,6 +623,53 @@ describe('问答页', () => {
     expect(header).toHaveAttribute('aria-expanded', 'true')
     expect(within(trace).getByText('共 3 条待办')).toBeVisible()
     expect(within(trace).getByText('完成')).toBeVisible()
+  })
+
+  it('推理增量先渲染并合并为一条，整段事件与最终快照不重复', async () => {
+    const sse = openSseResponse()
+    stubChatFetch(sse.response)
+    const user = userEvent.setup()
+    renderApp('/chat')
+
+    await ask(user, '复核一下')
+    const card = within(screen.getByRole('region', { name: '会话消息' })).getByRole('article')
+    expect(within(card).getByRole('status')).toHaveTextContent('等待 Lore 响应')
+
+    await act(async () => sse.push({
+      type: 'agent_status', seq: 1,
+      payload: { kind: 'thinking_delta', iteration: 1, source: 'reasoning', text: '先核对', stats: { rounds: 1, tool_calls: 0, elapsed_ms: 100 } },
+    }))
+    const trace = within(card).getByRole('region', { name: '思考过程' })
+    expect(within(trace).getByText('先核对')).toBeVisible()
+    expect(within(card).queryByRole('status')).not.toBeInTheDocument()
+
+    await act(async () => sse.push({
+      type: 'agent_status', seq: 2,
+      payload: { kind: 'thinking_delta', iteration: 1, source: 'reasoning', text: '再复核', stats: { rounds: 1, tool_calls: 0, elapsed_ms: 200 } },
+    }))
+    expect(within(trace).getAllByText('先核对再复核')).toHaveLength(1)
+
+    await act(async () => sse.push({
+      type: 'agent_status', seq: 3,
+      payload: { kind: 'thinking', iteration: 1, source: 'reasoning', text: '先核对再复核。' },
+    }))
+    expect(within(trace).getAllByText('先核对再复核。')).toHaveLength(1)
+
+    const header = within(trace).getByRole('button', { name: /思考 1 轮/ })
+    await act(async () => {
+      sse.push({
+        type: 'done', seq: 4,
+        payload: {
+          run_id: 9, chat_model_id: 1, prompt_tokens: 10, completion_tokens: 5, latency_ms: 1200,
+          trace: { rounds: 1, tool_calls: 0, elapsed_ms: 300, items: [
+            { kind: 'thinking', iteration: 1, source: 'reasoning', text: '先核对再复核。' },
+          ] },
+        },
+      })
+      sse.close()
+    })
+    await user.click(header)
+    expect(within(trace).getAllByText('先核对再复核。')).toHaveLength(1)
   })
 
   it('没有配置对话模型时给出引导，输入框不可用', async () => {

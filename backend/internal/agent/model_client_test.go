@@ -1,15 +1,74 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/luo303/mindos/backend/internal/chatmodel"
 )
+
+func TestNativeStreamsReasoningBeforeModelTurnEnds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	firstDelivered := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(writer, "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"  先核对\"}}]}\n\n")
+		writer.(http.Flusher).Flush()
+		// 如果等待轮次结束才下发思考，模型不会发送第二块或完成信号。
+		select {
+		case <-firstDelivered:
+		case <-request.Context().Done():
+			return
+		}
+		for _, chunk := range []string{
+			`{"choices":[{"index":0,"delta":{"reasoning_content":" \n"}}]}`,
+			`{"choices":[{"index":0,"delta":{"reasoning_content":"再复核结果。 "}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"这是回答。"},"finish_reason":"stop"}]}`,
+			`[DONE]`,
+		} {
+			_, _ = fmt.Fprintf(writer, "data: %s\n\n", chunk)
+		}
+	}))
+	defer server.Close()
+	client := newModelClient(ChatModelConfig{BaseURL: server.URL, Model: "fixture"})
+	runner := &Native{limits: DefaultLimits(), registry: NewRegistry(), stream: client.stream}
+	var events []ToolProgress
+	var answer string
+	ctx = WithProgress(ctx, func(event ToolProgress) error {
+		if event.Kind == "thinking_delta" && len(events) == 0 {
+			close(firstDelivered)
+		}
+		events = append(events, event)
+		return nil
+	})
+	state, result, err := runner.Run(ctx, []HistoryMessage{{Role: "user", Content: "测试"}}, Journal{}, func(text string) error {
+		answer += text
+		return nil
+	})
+	if err != nil || result == nil || result.Answer != "这是回答。" || answer != result.Answer {
+		t.Fatalf("answer delta=%q result=%+v error=%v", answer, result, err)
+	}
+	wantKinds := []string{"thinking_delta", "thinking_delta", "thinking_delta", "thinking"}
+	wantTexts := []string{"先核对", " \n", "再复核结果。 ", "先核对 \n再复核结果。"}
+	if len(events) != len(wantKinds) {
+		t.Fatalf("events = %+v", events)
+	}
+	for index, event := range events {
+		if event.Kind != wantKinds[index] || event.Text != wantTexts[index] || event.Iteration != 1 || event.Source != TraceSourceReasoning {
+			t.Fatalf("event[%d] = %+v", index, event)
+		}
+	}
+	if len(state.Trace) != 1 || state.Trace[0].Text != "先核对 \n再复核结果。" {
+		t.Fatalf("trace = %+v", state.Trace)
+	}
+}
 
 func TestNativeModelClientStreamsOrderedToolsAndUsage(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -53,7 +112,7 @@ func TestNativeModelClientStreamsOrderedToolsAndUsage(t *testing.T) {
 		{Role: "user", Content: "查数据"},
 		{Role: "assistant", Calls: []ModelCall{{ID: "previous", Name: "lookup", Arguments: "{}"}}},
 		{Role: "tool", ToolCallID: "previous", Content: "found"},
-	}, []ModelTool{{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}}, func(delta string) error { text += delta; return nil })
+	}, []ModelTool{{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}}, func(delta ModelDelta) error { text += delta.Content; return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

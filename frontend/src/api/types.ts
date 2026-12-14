@@ -345,7 +345,7 @@ export type AgentTrace = {
 }
 
 export type AgentStatus = {
-  kind: 'tool_started' | 'tool_ended' | 'thinking'
+  kind: 'tool_started' | 'tool_ended' | 'thinking' | 'thinking_delta'
   tool?: string
   call_id?: string
   iteration?: number

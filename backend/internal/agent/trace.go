@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode"
 )
 
 // 时间线与事件载荷的硬上限：超限截断而不是报错，保证断点和 SSE 有界。
 const (
-	TraceKindThinking = "thinking"
-	TraceKindTool     = "tool"
+	TraceKindThinking      = "thinking"
+	TraceKindThinkingDelta = "thinking_delta" // 仅用于 SSE，不写入快照
+	TraceKindTool          = "tool"
 
 	TraceSourceContent   = "content"
 	TraceSourceReasoning = "reasoning"
@@ -35,17 +37,61 @@ type TraceItem struct {
 	DurationMS int64  `json:"duration_ms,omitempty"`
 }
 
-// recordThinking 把一段过程说明写入时间线并实时通知前端。
-// 空文本（例如只有工具调用的轮次）不产生条目。
-func (state *State) recordThinking(ctx context.Context, source, text string) error {
+// addThinking 忽略空段落，并沿用时间线的长度与容量限制。
+func (state *State) addThinking(source, text string) (TraceItem, bool) {
 	text = strings.TrimSpace(text)
 	if text == "" {
+		return TraceItem{}, false
+	}
+	return state.addTrace(TraceItem{Kind: TraceKindThinking, Iteration: state.Iterations, Source: source, Text: text}), true
+}
+
+// recordThinking 写入最终段落，并发送兼容旧客户端的整段事件。
+func (state *State) recordThinking(ctx context.Context, source, text string) error {
+	item, ok := state.addThinking(source, text)
+	if !ok {
 		return nil
 	}
-	item := state.addTrace(TraceItem{Kind: TraceKindThinking, Iteration: state.Iterations, Source: source, Text: text})
 	return reportProgress(ctx, ToolProgress{
 		Kind: TraceKindThinking, Iteration: item.Iteration, Source: source, Text: item.Text, Stats: state.progressStats(),
 	})
+}
+
+// reasoningPreview 只在一次模型调用内存在；模型断流时可用已发送的前缀收尾。
+type reasoningPreview struct {
+	text  strings.Builder
+	chars int
+}
+
+func (preview *reasoningPreview) report(ctx context.Context, state *State, text string) error {
+	remaining := maxThinkingChars - preview.chars
+	if text == "" || remaining <= 0 {
+		return nil
+	}
+	if preview.chars == 0 {
+		text = strings.TrimLeftFunc(text, unicode.IsSpace)
+		if text == "" {
+			return nil
+		}
+	}
+	// 只忽略段首空白。按字符计数、按字节边界截断，保留段内的空格和换行。
+	count := 0
+	for offset := range text {
+		if count == remaining {
+			text = text[:offset]
+			break
+		}
+		count++
+	}
+	if err := reportProgress(ctx, ToolProgress{
+		Kind: TraceKindThinkingDelta, Iteration: state.Iterations, Source: TraceSourceReasoning,
+		Text: text, Stats: state.progressStats(),
+	}); err != nil {
+		return err
+	}
+	preview.text.WriteString(text)
+	preview.chars += count
+	return nil
 }
 
 func (state *State) progressStats() *ProgressStats {

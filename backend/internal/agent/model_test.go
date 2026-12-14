@@ -56,7 +56,7 @@ func TestStreamProviderFailureAfterFirstChunk(t *testing.T) {
 	defer server.Close()
 	client := newModelClient(ChatModelConfig{BaseURL: server.URL, Model: "test", APIKey: secret})
 	var streamed strings.Builder
-	_, err := client.stream(t.Context(), []ModelMessage{{Role: "user", Content: "test"}}, nil, func(text string) error { streamed.WriteString(text); return nil })
+	_, err := client.stream(t.Context(), []ModelMessage{{Role: "user", Content: "test"}}, nil, func(delta ModelDelta) error { streamed.WriteString(delta.Content); return nil })
 	if streamed.String() != "hello" {
 		t.Fatalf("first chunk: %q", streamed.String())
 	}
