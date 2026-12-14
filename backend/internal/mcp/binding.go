@@ -104,7 +104,8 @@ func (s *Service) LoadEnabledTools(ctx context.Context, ownerID int64) ([]ToolBi
 
 func (t tool) authorized() bool {
 	return t.UnsupportedReason == "" && len(t.Schema) != 0 &&
-		(t.Policy == PolicyApprovalRequired || t.Policy == PolicyTrustedRead && !t.BlocksTrustedRead)
+		(t.Policy == PolicyApprovalRequired || t.Policy == PolicyTrustedAll ||
+			t.Policy == PolicyTrustedRead && !t.BlocksTrustedRead)
 }
 
 // ValidateBinding verifies the current local authorization for a snapshot.

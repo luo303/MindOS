@@ -78,6 +78,31 @@ func TestRedisLimiterSlidingWindow(t *testing.T) {
 	}
 }
 
+func TestRedisLimiterRetainsNewerAttemptsWhenOldestExpires(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := newMiniredisClient(t, server)
+	limiter := NewRedisLimiter(client, "login", 2, time.Minute, nil, zap.NewNop())
+	const ip = "192.0.2.10"
+	const step = 30 * time.Second
+	start := time.Unix(1_700_000_000, 0)
+
+	for i := range 3 {
+		elapsed := time.Duration(i) * step
+		if i > 0 {
+			server.FastForward(step) // 只推进键的 TTL，不改变 Redis TIME。
+		}
+		server.SetTime(start.Add(elapsed))
+		if allowed, _ := limiter.Allow(t.Context(), ip); !allowed {
+			t.Fatalf("attempt at t=%v should pass", elapsed)
+		}
+	}
+
+	// t=60s 时 t=0s 的记录已滑出，但 t=30s 的记录仍占一个额度。
+	if allowed, retryAfter := limiter.Allow(t.Context(), ip); allowed || retryAfter != step {
+		t.Fatalf("second attempt at t=60s = (%v, %v), want (false, %v)", allowed, retryAfter, step)
+	}
+}
+
 func TestRedisLimiterDoesNotWriteFallbackOnHappyPath(t *testing.T) {
 	server := miniredis.RunT(t)
 	client := newMiniredisClient(t, server)

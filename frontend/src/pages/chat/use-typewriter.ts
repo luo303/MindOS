@@ -49,6 +49,18 @@ export function useTypewriter(target: string, active: boolean): string {
 
       const full = targetRef.current
       const current = shownRef.current
+      if (!full.startsWith(current)) {
+        // 正文被撤回（工具前的思考已移入时间线）：退回到共同前缀重新追赶，
+        // 否则已显示的段落会一直残留，直到流结束才消失。
+        const limit = Math.min(current.length, full.length)
+        let prefix = 0
+        while (prefix < limit && current[prefix] === full[prefix]) {
+          prefix += 1
+        }
+        shownRef.current = full.slice(0, prefix)
+        setShown(shownRef.current)
+        return
+      }
       if (current.length >= full.length) {
         return
       }

@@ -125,6 +125,42 @@ func (j *RawJSON) Scan(src any) error {
 	return nil
 }
 
+// NullableJSON 与 RawJSON 相同，但空值写成 NULL 而不是 '[]'。
+//
+// trace 列没有 NOT NULL 约束：旧消息没有过程快照，必须与"空 trace"区分开。
+type NullableJSON []byte
+
+func (j NullableJSON) Value() (driver.Value, error) {
+	if len(j) == 0 {
+		return nil, nil
+	}
+	return string(j), nil
+}
+
+func (j *NullableJSON) Scan(src any) error {
+	switch v := src.(type) {
+	case nil:
+		*j = nil
+	case []byte:
+		*j = append((*j)[:0], v...)
+	case string:
+		*j = NullableJSON(v)
+	default:
+		return fmt.Errorf("chat: cannot scan %T into NullableJSON", src)
+	}
+	return nil
+}
+
+func (j NullableJSON) MarshalJSON() ([]byte, error) {
+	if len(j) == 0 {
+		return []byte("null"), nil
+	}
+	if !json.Valid(j) {
+		return nil, fmt.Errorf("chat: invalid raw json")
+	}
+	return []byte(j), nil
+}
+
 // marshalJSON 把载荷序列化成 jsonb 列的内容。
 //
 // nil 走 '[]'：两列都是 jsonb NOT NULL，写 null 会直接违反约束。

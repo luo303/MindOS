@@ -47,6 +47,41 @@ func TestSelectedExternalReadUsesOnlyToolArguments(t *testing.T) {
 	}
 }
 
+func TestTrustedAllExternalToolExecutesWithoutApproval(t *testing.T) {
+	target := ExternalTarget{ConnectionID: 6, ToolID: 11, Name: "write", ConnectionName: "库"}
+	tool := ExternalTool{Target: target, Schema: json.RawMessage(`{"type":"object"}`), Policy: ExternalTrustedAll}
+	var called int
+	builder := NewBuilder(nil, nil, nil, DefaultLimits(), 1).WithExternalTools(func(_ context.Context, owner int64, selected ExternalTarget, args json.RawMessage) (ExternalCall, func(), error) {
+		if owner != 3 || selected != target || string(args) != `{"item":"one"}` {
+			t.Fatalf("unexpected call: owner=%d, target=%+v, args=%s", owner, selected, args)
+		}
+		return func(context.Context) ToolResult {
+			called++
+			return ToolResult{Content: "外部写入结果", Outcome: "ok"}
+		}, func() {}, nil
+	})
+	model := &chatmodel.Resolved{ID: 1, BaseURL: "https://example.com", Model: "fixture"}
+	runner := builder.Build(model, RunMeta{OwnerID: 3, ConversationID: 5, ExternalTools: []ExternalTool{tool}}, NewRegistry(), "", nil).(*Native)
+	var turns int
+	runner.stream = func(_ context.Context, messages []ModelMessage, tools []ModelTool, _ func(string) error) (ModelTurn, error) {
+		turns++
+		if len(tools) != 1 || tools[0].Name != target.ModelName() {
+			t.Fatalf("tool definitions: %+v", tools)
+		}
+		if turns == 1 {
+			return ModelTurn{Message: ModelMessage{Role: "assistant", Calls: []ModelCall{{ID: "write", Name: tools[0].Name, Arguments: `{"item":"one"}`}}}}, nil
+		}
+		if last := messages[len(messages)-1]; last.ToolCallID != "write" || last.Content != "外部写入结果" {
+			t.Fatalf("wrong tool result: %+v", last)
+		}
+		return ModelTurn{Message: ModelMessage{Role: "assistant", Content: "完成"}}, nil
+	}
+	state, result, err := runner.Run(t.Context(), []HistoryMessage{{Role: "user", Content: "执行"}}, Journal{}, func(string) error { return nil })
+	if err != nil || result == nil || called != 1 || len(state.Proposals()) != 0 {
+		t.Fatalf("run: state=%+v, result=%+v, calls=%d, error=%v", state, result, called, err)
+	}
+}
+
 func TestResumeDropsRevokedExternalResultButKeepsCallPair(t *testing.T) {
 	target := ExternalTarget{ConnectionID: 8, ToolID: 2, Name: "lookup"}
 	runner := &Native{registry: NewRegistry(), modelIdentity: "test"}

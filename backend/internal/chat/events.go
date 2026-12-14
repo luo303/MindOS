@@ -74,6 +74,16 @@ type DonePayload struct {
 	// AwaitingApproval 为 true 时本轮停在 checkpoint，等待审批。
 	AwaitingApproval bool  `json:"awaiting_approval,omitempty"`
 	ApprovalBatchID  int64 `json:"approval_batch_id,omitempty"`
+	// Trace 是本轮思考过程快照；没有过程项时省略（如普通直答或旧路径）。
+	Trace *TracePayload `json:"trace,omitempty"`
+}
+
+// TracePayload 是思考过程时间线的收尾快照；增量由 agent_status.thinking 送达。
+type TracePayload struct {
+	Rounds    int               `json:"rounds"`
+	ToolCalls int               `json:"tool_calls"`
+	ElapsedMS int64             `json:"elapsed_ms"`
+	Items     []agent.TraceItem `json:"items"`
 }
 
 const snippetRunes = 120

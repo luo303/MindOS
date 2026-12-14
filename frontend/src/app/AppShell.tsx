@@ -1,9 +1,6 @@
-import { useEffect, useState } from 'react'
-import { Link, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { useState } from 'react'
+import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
-  Activity,
-  Bot,
-  Cable,
   MessageSquare,
   BookOpen,
   CheckSquare,
@@ -13,22 +10,19 @@ import {
   Sun,
   LogOut,
   Command,
-  SlidersHorizontal,
 } from 'lucide-react'
 
 import { useLogout, useMe } from '@/app/auth'
 import { modules } from '@/app/modules'
+import { settingsSections } from '@/app/settings-sections'
 import { useTheme } from '@/app/theme-context'
 import { CommandPalette } from '@/app/command-palette'
 import { useKeyboardShortcuts } from '@/app/use-keyboard-shortcuts'
 
-/** 设置页的四个区块，顺序与页面里的排列一致。 */
-const navSections = [
-  { id: 'settings-models', label: '对话模型', icon: Bot },
-  { id: 'settings-mcp', label: 'MCP 连接', icon: Cable },
-  { id: 'settings-status', label: '系统状态', icon: Activity },
-  { id: 'settings-runtime', label: '运行配置', icon: SlidersHorizontal },
-]
+/** 模块是否有子路由：设置区的子页也要让图标栏保持高亮。 */
+function isModuleActive(pathname: string, modulePath: string): boolean {
+  return pathname === modulePath || (modulePath !== '/' && pathname.startsWith(`${modulePath}/`))
+}
 
 export function AppShell() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
@@ -51,7 +45,7 @@ export function AppShell() {
     '?': () => setCommandPaletteOpen(true),
   })
 
-  const activeModule = modules.find((m) => m.path === pathname) ?? modules[0]
+  const activeModule = modules.find((m) => isModuleActive(pathname, m.path)) ?? modules[0]
   // 对话与知识库自带二级面板（会话列表/文档列表），不再叠加模块侧栏。
   const hasOwnSidebar = pathname === '/chat' || pathname === '/knowledge'
 
@@ -68,7 +62,7 @@ export function AppShell() {
         <nav aria-label="主导航" className="flex w-full flex-col items-center gap-1">
           {modules.map((module) => {
             const Icon = module.icon
-            const isActive = pathname === module.path
+            const isActive = isModuleActive(pathname, module.path)
             return (
               <Link
                 key={module.key}
@@ -135,7 +129,7 @@ export function AppShell() {
           </div>
 
           {pathname === '/' && <QuickLinks onNavigate={navigate} />}
-          {pathname === '/settings' && <SettingsNav />}
+          {pathname === '/settings' || pathname.startsWith('/settings/') ? <SettingsNav /> : null}
           {pathname === '/tasks' && <TaskFilters />}
           {pathname === '/memory' && <MemoryTabs />}
         </div>
@@ -172,68 +166,27 @@ export function AppShell() {
 }
 
 /**
- * 设置页的分类导航。四个分类是同一页里的四个区块，所以用锚点滚动而不是路由；
- * 当前分类跟随滚动位置，读者才知道自己在哪里。
+ * 设置区的分类导航。每个分类是独立子页，用路由切换；当前分类由 NavLink
+ * 按路径自动高亮，不再跟随滚动位置。
  */
 function SettingsNav() {
-  const [active, setActive] = useState(navSections[0].id)
-
-  useEffect(() => {
-    // 滚动容器由路由内容（设置页 SettingsLayout）渲染，刚 mount 时可能还没出现在 DOM：
-    // 先直接查一次，找不到再用 MutationObserver 等它出现，出现后再挂 scroll 监听。
-    let cleanup = () => {}
-    const attach = (): boolean => {
-      const scroller = document.querySelector<HTMLElement>('[data-settings-scroll]')
-      if (!scroller) return false
-      const update = () => {
-        // 判定线在滚动容器顶之下 24px：命中跨过 scroll-mt-6 的停靠位，又留一点余量。
-        const line = scroller.getBoundingClientRect().top + 24
-        let current = navSections[0].id
-        for (const section of navSections) {
-          const el = document.getElementById(section.id)
-          if (el && el.getBoundingClientRect().top <= line) {
-            current = section.id
-          }
-        }
-        setActive(current)
-      }
-      update()
-      scroller.addEventListener('scroll', update, { passive: true })
-      cleanup = () => scroller.removeEventListener('scroll', update)
-      return true
-    }
-
-    if (attach()) return cleanup
-
-    const observer = new MutationObserver(() => {
-      if (attach()) {
-        observer.disconnect()
-      }
-    })
-    observer.observe(document.body, { childList: true, subtree: true })
-    return () => {
-      observer.disconnect()
-      cleanup()
-    }
-  }, [])
-
   return (
     <div className="space-y-0.5">
-      {navSections.map((section) => (
-        <button
-          key={section.id}
-          type="button"
-          aria-current={active === section.id ? 'location' : undefined}
-          onClick={() => document.getElementById(section.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-          className={`flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left text-[13px] transition-colors ${
-            active === section.id
-              ? 'bg-surface-active text-primary'
-              : 'text-secondary hover:bg-surface-hover hover:text-primary'
-          }`}
+      {settingsSections.map((section) => (
+        <NavLink
+          key={section.key}
+          to={section.path}
+          className={({ isActive }) =>
+            `flex items-center gap-2 rounded-md px-3 py-1.5 text-left text-[13px] transition-colors ${
+              isActive
+                ? 'bg-surface-active text-primary'
+                : 'text-secondary hover:bg-surface-hover hover:text-primary'
+            }`
+          }
         >
           <section.icon size={15} strokeWidth={1.75} />
           <span>{section.label}</span>
-        </button>
+        </NavLink>
       ))}
     </div>
   )

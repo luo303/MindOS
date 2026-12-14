@@ -88,7 +88,7 @@ func deleteSummary(ids []int64) string {
 func todoWriteTools(service *todo.Service, owner int64) []runtimeTool {
 	const textFields = `"title":{"type":"string","maxLength":200},"description":{"type":"string","maxLength":5000},"priority":{"type":"integer","enum":[1,2,3]}`
 	return []runtimeTool{
-		writeTool("create_todo", "提交新增一条待办的审批；只要计划或草稿时不用此工具。截止时间必须明确且带时区。",
+		withSummary(writeTool("create_todo", "提交新增一条待办的审批；只要计划或草稿时不用此工具。截止时间必须明确且带时区。",
 			`{`+textFields+`,"due_at":{"type":"string","format":"date-time"}}`, []string{"title"}, validateCreateTodo,
 			func(ctx context.Context, input createTodoInput, approvalID int64) (string, error) {
 				var dueAt *time.Time
@@ -103,8 +103,8 @@ func todoWriteTools(service *todo.Service, owner int64) []runtimeTool {
 					return "", err
 				}
 				return "已创建待办：" + item.Title, nil
-			}),
-		writeTool("update_todo", "提交一条待办的修改审批。仅传要改的字段；标记完成用 status=done。",
+			}), summarizeCreateTodo),
+		withSummary(writeTool("update_todo", "提交一条待办的修改审批。仅传要改的字段；标记完成用 status=done。",
 			`{"id":{"type":"integer","minimum":1},`+textFields+`,"status":{"type":"string","enum":["open","in_progress","done","cancelled"]}}`, []string{"id"}, validateUpdateTodo,
 			func(ctx context.Context, input updateTodoInput, _ int64) (string, error) {
 				update := todo.UpdateInput{}
@@ -125,8 +125,8 @@ func todoWriteTools(service *todo.Service, owner int64) []runtimeTool {
 					return "", err
 				}
 				return "已修改待办：" + item.Title, nil
-			}),
-		writeTool("delete_todo", "提交删除一条或多条待办的审批。参数用 ids 数组；完成或取消应改状态，不删除。",
+			}), summarizeUpdateTodo),
+		withSummary(writeTool("delete_todo", "提交删除一条或多条待办的审批。参数用 ids 数组；完成或取消应改状态，不删除。",
 			`{"ids":{"type":"array","items":{"type":"integer","minimum":1},"maxItems":100}}`, []string{"ids"}, validateDeleteTodo,
 			func(ctx context.Context, input deleteTodoInput, _ int64) (string, error) {
 				deleted, err := service.DeleteMany(ctx, owner, input.IDs)
@@ -134,7 +134,7 @@ func todoWriteTools(service *todo.Service, owner int64) []runtimeTool {
 					return "", err
 				}
 				return fmt.Sprintf("已删除 %d 条待办。", deleted), nil
-			}),
+			}), summarizeDeleteTodo),
 	}
 }
 

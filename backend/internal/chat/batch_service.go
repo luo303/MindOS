@@ -110,6 +110,7 @@ func (s *Service) finishBatch(ctx context.Context, row *approvalBatch, state *ag
 		run.Model = &resolved.Model
 	}
 	done := row.done()
+	done.Trace = traceFromState(state)
 	persistCtx := context.WithoutCancel(ctx)
 	err := approvalTx(persistCtx, s.batches.db, func(ctx context.Context, tx *gorm.DB) error {
 		if err := lockConversation(tx, row.OwnerID, row.ConversationID); err != nil {
@@ -127,7 +128,7 @@ func (s *Service) finishBatch(ctx context.Context, row *approvalBatch, state *ag
 			messageCode, messageText = nil, nil
 		}
 		saved, err := NewConversationRepository(tx).appendMessage(ctx, row.OwnerID, row.ConversationID, RoleAssistant, answer,
-			marshalJSON(citations), messageCode, messageText, 0,
+			marshalJSON(citations), traceJSON(state), messageCode, messageText, 0,
 			turnCompletion{userMessageID: row.UserMessageID, eligible: runErr == nil})
 		if err != nil {
 			return err

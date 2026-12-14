@@ -43,8 +43,9 @@ MindOS 是集中部署的多用户 Web 应用：一套服务端供所有用户�
 1. `POST /api/v1/ask` 提供单轮流式问答；聊天页使用 `POST /api/v1/conversations/:id/messages`。多轮将用户消息落库，读最近消息；启用 ES 时可注入滚动摘要与冷层相关原文。摘要与长期记忆是两套独立机制。
 2. Go 原生 Agent 按每次请求的上下文窗口、输出预留和估算余量做容量校验，并管理模型轮次、工具次数和调用超时；累计 token 用量用于记录，不作为停止条件。模型自主决定是否检索，后台不做强制预检索或引用裁决；引用编号只映射本轮可见的真实分块。
 3. 有写工具时保存本轮断点、已有正文和有序审批项。UI 先选完各项决定，统一 `POST /api/v1/approval-batches/:id/decisions`；后端验证整批、认领后按原调用顺序继续。拒绝项不执行；已提交的写入不会因恢复而重做。单轮 `/ask` 不注册写工具。
-4. 长期记忆按账号跨会话使用。开启记忆时，候选证据来自已正常完成的轮次；提炼在后台进行，通常空闲 5 分钟后派发，最老已完成轮次积压 20 分钟可走积压路径。明确的新事实可按账号模式自动保存；推断、冲突和修改等待确认。候选、归档、过期条目不参与召回。
-5. ES 模式的长期记忆读模型为 `<prefix>-memories`，与会话冷层和知识分块分开。每个记忆版本和有效向量的写入在同一 PG 事务追加 `search.memory.sync`，消费者按当前版本更新索引；文本不等向量。`MEMORY_ES_RECALL_ENABLED=true` 后，`search_memory` 各路先按账号、状态、期限过滤，PG 批量校验拟输出的当前版本，再做 RRF 和截断。ES 不可用时不走 PG 候选查询；提炼查重、短画像、审批恢复仍用原有 PG 路径。回填与回退见 [README](../README.md#长期记忆-es-召回)，取舍与验证结果见 [归档](../specs/archive/memory-es-recall/evaluation.md)。
+4. Agent 运行时把 `reasoning_content` 与工具调用前的正文记为思考过程，按轮次发送 `agent_status` 的 `thinking`、`tool_started`、`tool_ended` 增量（参数预览、结果摘要、状态、耗时和实时统计）；收尾 `done.trace` 与 assistant 消息同次写入 `messages.trace`，审批断点随 `agent.State` 保存并在恢复后继续追加。前端时间线在流式期间默认展开、完成后收起；旧消息没有 trace 时不显示区块，思考文本不会混入最终回答。
+5. 长期记忆按账号跨会话使用。开启记忆时，候选证据来自已正常完成的轮次；提炼在后台进行，通常空闲 5 分钟后派发，最老已完成轮次积压 20 分钟可走积压路径。明确的新事实可按账号模式自动保存；推断、冲突和修改等待确认。候选、归档、过期条目不参与召回。
+6. ES 模式的长期记忆读模型为 `<prefix>-memories`，与会话冷层和知识分块分开。每个记忆版本和有效向量的写入在同一 PG 事务追加 `search.memory.sync`，消费者按当前版本更新索引；文本不等向量。`MEMORY_ES_RECALL_ENABLED=true` 后，`search_memory` 各路先按账号、状态、期限过滤，PG 批量校验拟输出的当前版本，再做 RRF 和截断。ES 不可用时不走 PG 候选查询；提炼查重、短画像、审批恢复仍用原有 PG 路径。回填与回退见 [README](../README.md#长期记忆-es-召回)，取舍与验证结果见 [归档](../specs/archive/memory-es-recall/evaluation.md)。
 
 前端把查询缓存与正在生成的会话级状态分开；SPA 内切页不取消回答，整页刷新或关闭连接会中断在途 SSE。审批是持久化的恢复边界，普通回答流没有任意断点续传。状态合并和踩坑见 [前端状态](design/frontend-state.md)。
 
@@ -53,6 +54,7 @@ MindOS 是集中部署的多用户 Web 应用：一套服务端供所有用户�
 - `mcp` 管理账号自己的连接、凭据、工具目录和授权，`platform/mcp` 负责受限的公网 Streamable HTTP。聊天服务每轮按账号快照全部已启用连接的授权工具。目录快照从本地读取，实际调用时再以远端目录复核工具指纹。
 - MCP 复用会话审批和 SSE。外部写入不进入数据库事务：先原子登记单次发送许可，再出站调用，最后在短事务里写回执、审批结果并推进游标。旧代次不能写回、结果不明不重发。回执保留原始发送许可的请求编号。
 - 恢复沿用本轮快照中仍有效的授权。已完成轮次的自动记忆提炼只读取用户原文，调用 MCP 的轮次沿用同一规则。公网接入限制、可用版本和回退步骤见 [MCP 设计归档](../specs/archive/mcp-tools/design.md) 与 [README](../README.md#外接-mcp)。
+- 工具点权限：`disabled`、`approval_required`、`trusted_read`、`trusted_all`。`trusted_read` 要求工具声明只读且非破坏性（`blocks_trusted_read`）；`trusted_all` 由用户显式开启，允许读写工具免审批直接执行，仍校验绑定并写 `tool_audits`，但不生成审批批次或外部写入回执。连接级预设（始终询问 / 允许只读工具 / 允许所有工具）通过 `PUT /mcp/connections/:id/permission` 批量设置，连接视图实时派生 `always_ask`、`read_only`、`all`、`custom`、`unset`，不做独立的连接权限存储。
 
 ## 数据模型概览
 

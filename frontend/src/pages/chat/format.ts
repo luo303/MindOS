@@ -1,4 +1,12 @@
-import type { AskCitationItem, AskDonePayload, AskRetrievalItem, AskVerdict } from '@/api/types'
+import type {
+  AgentProgressStats,
+  AgentTrace,
+  AgentTraceItem,
+  AskCitationItem,
+  AskDonePayload,
+  AskRetrievalItem,
+  AskVerdict,
+} from '@/api/types'
 
 /**
  * 一轮问答在界面上的阶段。
@@ -24,14 +32,16 @@ export type Turn = {
   citations: AskCitationItem[]
   error?: { code: string; message: string }
   done?: AskDonePayload
-  toolSteps?: ToolStep[]
+  /** 收尾快照：来自 done.trace 或历史消息的 trace。 */
+  trace?: AgentTrace
+  /** 流式期间从 agent_status 增量累积的时间线；done 到达后由 trace 取代。 */
+  liveTrace?: LiveTrace
   writing?: boolean
 }
 
-export type ToolStep = {
-  callId: string
-  tool: string
-  state: 'running' | 'ended' | 'paused'
+export type LiveTrace = {
+  items: AgentTraceItem[]
+  stats?: AgentProgressStats
 }
 
 /** 库里没有依据时的固定文案。与后端 qa_runs.answer 的措辞保持一致。 */

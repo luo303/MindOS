@@ -6,7 +6,7 @@ import { authQueryKeys, type AuthUser } from '@/api/auth'
 import { conversationKeys, sendConversationMessage, type ChatMessage } from '@/api/conversations'
 import { ApiError, describeError } from '@/api/errors'
 
-import { applyAgentStatus, pauseToolSteps } from './agent-progress'
+import { applyAgentStatus, pauseTrace, settleTrace } from './agent-progress'
 import { applyVerdict, withLiveTurn } from './conversation-state'
 import { STOPPED_TEXT, type Turn } from './format'
 import { clearApprovalDraft, clearLive, liveControllerOf, liveTurnOf, publishLive } from './live'
@@ -75,12 +75,15 @@ export async function streamConversationTurn(
       {
         ...progressHandlers,
         onDone: (payload) => {
-          patch((turn) => ({
-            ...(payload.awaiting_approval ? pauseToolSteps(turn) : turn),
-            messageId: payload.user_message_id ?? turn.messageId,
-            done: payload,
-            phase: turn.phase === 'streaming' ? 'settled' : turn.phase,
-          }))
+          patch((turn) => {
+            const settled = settleTrace(turn, payload.trace)
+            return {
+              ...(payload.awaiting_approval ? pauseTrace(settled) : settled),
+              messageId: payload.user_message_id ?? turn.messageId,
+              done: payload,
+              phase: turn.phase === 'streaming' ? 'settled' : turn.phase,
+            }
+          })
           if (payload.awaiting_approval) {
             awaitingApproval = true
             void queryClient.invalidateQueries({ queryKey: approvalKeys.conversation(conversationId) })
@@ -94,7 +97,7 @@ export async function streamConversationTurn(
     const aborted = error instanceof ApiError && error.kind === 'aborted'
     patch((turn) => {
       if (aborted) {
-        return { ...turn, phase: 'settled', answer: turn.answer === '' ? STOPPED_TEXT : turn.answer }
+        return pauseTrace({ ...turn, phase: 'settled', answer: turn.answer === '' ? STOPPED_TEXT : turn.answer })
       }
       return { ...turn, phase: 'failed', error: { code: 'client', message: describeError(error) } }
     })
@@ -142,12 +145,15 @@ export async function streamApprovalTurn(
         receivedTerminal = true
         awaitingApproval = payload.awaiting_approval === true
         clearApprovalDraft(batchId)
-        patch((turn) => ({
-          ...(awaitingApproval ? pauseToolSteps(turn) : turn),
-          messageId: payload.user_message_id ?? turn.messageId,
-          done: payload,
-          phase: turn.phase === 'failed' ? 'failed' : 'settled',
-        }))
+        patch((turn) => {
+          const settled = settleTrace(turn, payload.trace)
+          return {
+            ...(awaitingApproval ? pauseTrace(settled) : settled),
+            messageId: payload.user_message_id ?? turn.messageId,
+            done: payload,
+            phase: turn.phase === 'failed' ? 'failed' : 'settled',
+          }
+        })
         void queryClient.invalidateQueries({ queryKey: approvalKeys.conversation(conversationId) })
         void queryClient.invalidateQueries({ queryKey: conversationKeys.list(ownerId) })
       },

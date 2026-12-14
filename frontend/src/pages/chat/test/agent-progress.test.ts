@@ -1,0 +1,103 @@
+import { expect, it } from 'vitest'
+
+import type { AgentTrace } from '@/api/types'
+
+import { applyAgentStatus, pauseTrace, settleTrace, traceView } from '../agent-progress'
+import type { Turn } from '../format'
+
+function turn(overrides: Partial<Turn> = {}): Turn {
+  return { id: 'turn-1', question: '有哪些待办', answer: '', phase: 'streaming', hits: [], citations: [], ...overrides }
+}
+
+const stats = (rounds: number, toolCalls: number, elapsed: number) => ({
+  rounds, tool_calls: toolCalls, elapsed_ms: elapsed,
+})
+
+const snapshot: AgentTrace = {
+  rounds: 2, tool_calls: 1, elapsed_ms: 3200,
+  items: [
+    { kind: 'thinking', iteration: 1, source: 'reasoning', text: '先查待办' },
+    { kind: 'tool', iteration: 1, tool: 'list_todos', call_id: 'c1', status: 'ok', summary: '没有待办', duration_ms: 120 },
+  ],
+}
+
+it('工具前的正文随 thinking 事件移入时间线，正文回到空前缀', () => {
+  const next = applyAgentStatus(turn({ answer: '我先查一下待办。' }), {
+    kind: 'thinking', iteration: 1, source: 'content', text: '我先查一下待办。', stats: stats(1, 0, 600),
+  })
+  expect(next.answer).toBe('')
+  expect(next.liveTrace?.items).toEqual([
+    { kind: 'thinking', iteration: 1, source: 'content', text: '我先查一下待办。' },
+  ])
+  expect(next.liveTrace?.stats).toEqual(stats(1, 0, 600))
+  expect(next.writing).toBe(false)
+})
+
+it('reasoning 事件只追加时间线，不改动正文', () => {
+  const next = applyAgentStatus(turn({ answer: '已有正文' }), {
+    kind: 'thinking', iteration: 1, source: 'reasoning', text: '想一想',
+  })
+  expect(next.answer).toBe('已有正文')
+  expect(next.liveTrace?.items[0]).toMatchObject({ kind: 'thinking', source: 'reasoning', text: '想一想' })
+})
+
+it('工具开始与结束按 call_id 合并，并保留开始事件里的参数预览', () => {
+  const started = applyAgentStatus(turn(), {
+    kind: 'tool_started', tool: 'search_knowledge', call_id: 'c1', iteration: 1,
+    arguments: '{"query":"机器人"}', stats: stats(1, 1, 700),
+  })
+  expect(started.writing).toBe(false)
+  expect(started.liveTrace?.items).toHaveLength(1)
+  expect(started.liveTrace?.items[0]).toMatchObject({ status: 'running', arguments: '{"query":"机器人"}' })
+
+  const ended = applyAgentStatus(started, {
+    kind: 'tool_ended', tool: 'search_knowledge', call_id: 'c1', iteration: 1,
+    status: 'ok', summary: '找到 2 个匹配片段', duration_ms: 320, stats: stats(1, 1, 900),
+  })
+  expect(ended.liveTrace?.items).toHaveLength(1)
+  expect(ended.liveTrace?.items[0]).toMatchObject({
+    status: 'ok', summary: '找到 2 个匹配片段', duration_ms: 320, arguments: '{"query":"机器人"}',
+  })
+  expect(ended.liveTrace?.stats).toEqual(stats(1, 1, 900))
+})
+
+it('重复的 tool_started 不会插入第二条', () => {
+  const event = { kind: 'tool_started' as const, tool: 'list_todos', call_id: 'c1' }
+  const once = applyAgentStatus(turn(), event)
+  const twice = applyAgentStatus(once, event)
+  expect(twice.liveTrace?.items).toHaveLength(1)
+  expect(twice).toBe(once)
+})
+
+it('done.trace 覆盖 live 累积并清空 live', () => {
+  const live = applyAgentStatus(turn({ trace: snapshot }), {
+    kind: 'thinking', iteration: 2, source: 'reasoning', text: '再确认一下',
+  })
+  expect(live.liveTrace?.items).toHaveLength(3)
+  const settled = settleTrace(live, snapshot)
+  expect(settled.trace).toEqual(snapshot)
+  expect(settled.liveTrace).toBeUndefined()
+})
+
+it('旧后端没有 done.trace 时把 live 累积固化为快照', () => {
+  const live = applyAgentStatus(
+    applyAgentStatus(turn(), { kind: 'thinking', iteration: 1, source: 'reasoning', text: '先查' }),
+    { kind: 'tool_started', tool: 'list_todos', call_id: 'c1', iteration: 1, stats: stats(1, 1, 500) },
+  )
+  const settled = settleTrace(live)
+  expect(settled.liveTrace).toBeUndefined()
+  expect(settled.trace).toMatchObject({ rounds: 1, tool_calls: 1, elapsed_ms: 500 })
+  expect(settled.trace?.items).toHaveLength(2)
+})
+
+it('暂停把进行中的工具标记为已暂停', () => {
+  const started = applyAgentStatus(turn(), { kind: 'tool_started', tool: 'create_todo', call_id: 'c1', iteration: 1 })
+  expect(pauseTrace(started).liveTrace?.items[0].status).toBe('paused')
+  const resumed = settleTrace(started)
+  expect(pauseTrace(resumed).trace?.items[0].status).toBe('paused')
+})
+
+it('没有过程项时 traceView 返回 null', () => {
+  expect(traceView(turn())).toBeNull()
+  expect(traceView(turn({ trace: { rounds: 1, tool_calls: 0, elapsed_ms: 0, items: [] } }))).toBeNull()
+})

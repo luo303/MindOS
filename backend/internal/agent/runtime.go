@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 // Native 执行一个有界模型循环；每次问答或恢复使用独立实例。
@@ -56,8 +57,11 @@ type State struct {
 	CompletionTokens int64
 	Hits             []Numbered
 	SQLAudits        []SQLAudit
-	Complete         bool
-	ExternalTools    []ExternalTool `json:",omitempty"`
+	// Trace 是本轮思考过程时间线；随断点保存，恢复后继续追加。
+	Trace         []TraceItem `json:",omitempty"`
+	ElapsedMS     int64       `json:",omitempty"`
+	Complete      bool
+	ExternalTools []ExternalTool `json:",omitempty"`
 }
 
 // Proposals 返回当前模型响应中所有需要用户决定的有效写步骤。
@@ -162,7 +166,9 @@ func (runner *Native) loop(ctx context.Context, state *State, journal Journal, e
 				return nil, err
 			}
 		}
+		turnStart := time.Now()
 		turn, err := runner.stream(ctx, state.Messages, definitions, emit)
+		state.ElapsedMS += time.Since(turnStart).Milliseconds()
 		if err != nil {
 			return nil, err
 		}
@@ -172,8 +178,18 @@ func (runner *Native) loop(ctx context.Context, state *State, journal Journal, e
 		}
 		state.PromptTokens += usage.PromptTokens
 		state.CompletionTokens += usage.CompletionTokens
-		state.Answer += turn.Message.Content
 		state.Messages = append(state.Messages, turn.Message)
+		// 工具调用前的正文与 reasoning 都是过程说明，不进最终回答。
+		if err := state.recordThinking(ctx, TraceSourceReasoning, turn.Reasoning); err != nil {
+			return nil, err
+		}
+		if len(turn.Message.Calls) > 0 {
+			if err := state.recordThinking(ctx, TraceSourceContent, turn.Message.Content); err != nil {
+				return nil, err
+			}
+		} else {
+			state.Answer += turn.Message.Content
+		}
 		if len(turn.Message.Calls) > runner.limits.MaxToolCalls-state.ToolCalls {
 			if journal.Save != nil {
 				if err := journal.Save(ctx, state); err != nil {

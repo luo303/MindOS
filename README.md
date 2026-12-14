@@ -216,7 +216,7 @@ go run ./cmd/memory-index-reconcile            # 再次核对；可加 --owner-i
 
 1. 部署者先按下文升级数据库，再在后端配置 `MCP_ENABLED=true` 并重启；默认关闭。单轮 `/ask` 不加载 MCP。
 2. 打开 **设置 → MCP 连接**，填写服务的公网 HTTPS Streamable HTTP 实际端点。使用 Bearer 时填写令牌本身。令牌加密保存。支持 OAuth 的服务按下文配置客户端。
-3. 点击 **测试并刷新**发现工具。只对确认没有副作用的工具选择「信任为只读」，其余使用「每次审批」或禁用。更新工具定义后需重新授权。授权完成后勾选 **用于对话**。
+3. 点击 **测试并刷新**发现工具。连接行的权限快捷键可直接选「始终询问」（读写都先问你）、「允许只读工具」（只读免询问、写工具仍需审批）或「允许所有工具」（全部免询问，风险更高）；也可以展开工具逐项设置。「信任为只读」只适用于声明只读且非破坏性的工具。选择「允许所有工具」须确认高风险，成功后会 Toast 提醒，Lore 可直接执行写入/删除类工具且不生成审批批次；所有调用仍会审计。更新工具定义后需重新授权。授权完成后勾选 **用于对话**。
 4. 每条 Lore 聊天消息都按当前设置装配已启用连接中的全部授权工具。Lore 按需调用，外部服务会接收工具参数，可能包含模型从当前上下文中选出的内容。已完成轮次的长期记忆提炼只接收用户原文。
 5. 外部需审批操作与待办共享审批批次。核对目标和完整参数再批准。如果显示「结果未知」，应到目标系统核对，MindOS 不自动重发。
 
@@ -229,6 +229,30 @@ GitHub MCP 的端点是 `https://api.githubcopilot.com/mcp/`，Issuer 是 `https
 若授权发现接近 20 秒后超时，检查运行后端的环境能否及时解析并访问 MCP 端点和 Issuer。Linux 本地开发时，如果系统 DNS 响应慢，可在 `backend/` 下用 `RES_OPTIONS='timeout:1 attempts:1' GODEBUG=netdns=cgo go run ./cmd/server` 临时复测。环境变量在启动后端的命令中生效。
 
 百炼 WebSearch 使用服务商提供的 SDK 地址和 `DASHSCOPE_API_KEY`。MCP 接入范围为公网 HTTPS Streamable HTTP。
+
+### 内置服务商（部署方配置）
+
+GitHub、Notion、GitLab、Asana 的 MCP 元数据由迁移 `0042` 种入 `mcp_providers` 表，部署方通过 `backend/cmd/mcp-provider` 补齐 OAuth 凭据并开启；目录和凭据都存数据库，新增/修改服务商**无需重新发布或重启**。`client_id` 明文存，`client_secret` 用应用主密钥加密（与服务器同一把密钥和 AAD），命令不回显秘密。命令与服务器读取同一份 `backend/.env`（数据库地址、主密钥），所以工作目录为 `backend/`：
+
+```bash
+# 查看四个内置服务商及配置状态（configured=true 才可连接）
+go run ./cmd/mcp-provider list
+
+# 在服务商处创建 OAuth App，回调地址填 https://你的 MindOS 域名/api/v1/mcp/oauth/callback
+go run ./cmd/mcp-provider set github --client-id=<your-client-id> --client-secret=<your-client-secret>
+go run ./cmd/mcp-provider enable github
+
+# 停止提供某服务商（不影响已经建立的连接与授权；需清凭据时同时传空两个 flag）
+go run ./cmd/mcp-provider disable github
+go run ./cmd/mcp-provider set github --client-id= --client-secret=
+```
+
+要点：
+
+- `set` 只改已有行；新增表中没有的服务商直接用 `psql` 向 `mcp_providers` 插入一行（必填列见迁移 `0042`），随后 `set` 补凭据、`enable` 开启。`enable` / `disable` 只是 `UPDATE enabled` 的封装，不是唯一入口——直接改库里的 `enabled` 列同样立即生效。
+- `--client-id` 与 `--client-secret` 必须同时给出或同时传空（表 CHECK 约束保证两列状态一致）。端点参数只接受公网 HTTPS，`localhost` 和私网地址会被拒绝。
+- `delete <slug>` 只能删除没有连接引用的服务商；仍被连接引用时命令会拒绝并提示先断开。`list` 永远不输出秘密明文或密文。
+- 主密钥必须和服务器保持一致：主密钥丢失后 `mcp_providers` 里的客户端秘密无法解密，需要重新 `set`。用户侧一键连接和固定端点的授权流程见后文对应小节。
 
 验证百炼时优先用设置页的「测试并刷新」，不会调用搜索工具。也可在 `backend/` 下使用 `go test -count=1 -v ./internal/platform/mcp -run '^TestPublicMCPManualSmoke$'`，先在本地环境设置真实端点 `MINDOS_MCP_SMOKE_ENDPOINT` 及轮换后的 `DASHSCOPE_API_KEY`。这只验证发现。若要再验证一次查询，额外提供已核实的只读工具名 `MINDOS_MCP_SMOKE_READ_TOOL` 与 JSON 参数 `MINDOS_MCP_SMOKE_READ_ARGS`；不要传秘密或个人数据作为查询参数。
 

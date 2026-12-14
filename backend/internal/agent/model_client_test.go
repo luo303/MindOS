@@ -37,7 +37,7 @@ func TestNativeModelClientStreamsOrderedToolsAndUsage(t *testing.T) {
 		}
 		writer.Header().Set("Content-Type", "text/event-stream")
 		for _, chunk := range []string{
-			`{"choices":[{"index":0,"delta":{"content":"先查。","tool_calls":[{"index":1,"id":"second","type":"function","function":{"name":"look","arguments":"{"}},{"index":0,"id":"first","type":"function","function":{"name":"lookup","arguments":"{}"}}]}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"先查。","reasoning_content":"我需要先查。","tool_calls":[{"index":1,"id":"second","type":"function","function":{"name":"look","arguments":"{"}},{"index":0,"id":"first","type":"function","function":{"name":"lookup","arguments":"{}"}}]}}]}`,
 			`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"name":"up","arguments":"}"}}]},"finish_reason":"tool_calls"}]}`,
 			`{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`,
 			`[DONE]`,
@@ -58,7 +58,8 @@ func TestNativeModelClientStreamsOrderedToolsAndUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCalls := []ModelCall{{ID: "first", Name: "lookup", Arguments: "{}"}, {ID: "second", Name: "lookup", Arguments: "{}"}}
-	if text != "先查。" || response.Message.Content != text || !reflect.DeepEqual(response.Message.Calls, wantCalls) ||
+	if text != "先查。" || response.Message.Content != text || response.Reasoning != "我需要先查。" ||
+		!reflect.DeepEqual(response.Message.Calls, wantCalls) ||
 		response.Usage == nil || *response.Usage != (ModelUsage{PromptTokens: 10, CompletionTokens: 3}) {
 		t.Fatalf("unexpected stream result: %+v (%q)", response, text)
 	}

@@ -398,7 +398,7 @@ func (r *Repository) Activity(ctx context.Context, ownerID int64, limit int) ([]
 				'document_imported' AS type,
 				'导入了《' || title || '》' AS title,
 				created_at AS at,
-				'/knowledge?doc=' || id AS link
+				concat(?::text, id) AS link
 			FROM documents
 			WHERE owner_id = ?
 			UNION ALL
@@ -422,13 +422,13 @@ func (r *Repository) Activity(ctx context.Context, ownerID int64, limit int) ([]
 				'conversation_started' AS type,
 				'开始了对话：' || LEFT(title, 30) AS title,
 				created_at AS at,
-				'/chat?conversation=' || id AS link
+				concat(?::text, id) AS link
 			FROM conversations
 			WHERE owner_id = ?
 		) AS activities
 		ORDER BY at DESC
 		LIMIT ?
-	`, ownerID, ownerID, ownerID, ownerID, limit).Scan(&items).Error
+	`, "/knowledge?doc=", ownerID, ownerID, ownerID, "/chat?conversation=", ownerID, limit).Scan(&items).Error
 	if items == nil {
 		items = []ActivityItem{}
 	}

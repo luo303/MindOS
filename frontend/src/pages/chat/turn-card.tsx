@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 
-import { toolLabel } from './agent-progress'
+import { AgentTracePanel, StreamStatus } from './agent-trace'
 import {
   knowledgeHref,
   sectionLabel,
@@ -36,7 +36,8 @@ export function TurnCard({ turn, onStop, children }: Props) {
       </div>
       {children}
       <div className="space-y-3 break-words">
-        <AgentProgress turn={turn} />
+        <AgentTracePanel turn={turn} />
+        <StreamStatus turn={turn} />
         <AnswerBody turn={turn} />
 
         {turn.citations.length > 0 ? <CitationList items={turn.citations} /> : null}
@@ -81,37 +82,6 @@ function VerdictBadge({ turn }: { turn: Turn }) {
     return <Badge variant="success">已回答 · {turn.citations.length} 处引用</Badge>
   }
   return <Badge variant="default">已回答</Badge>
-}
-
-function AgentProgress({ turn }: { turn: Turn }) {
-  const steps = turn.toolSteps ?? []
-  const streaming = turn.phase === 'streaming'
-  const waiting = turn.done?.awaiting_approval === true
-  const active = streaming ? steps.find((step) => step.state === 'running') : undefined
-  const label = waiting ? '等待你确认' : !streaming ? '' : active ? `正在${toolLabel(active.tool)}`
-    : turn.writing ? '正在输出回答' : steps.length > 0 ? '继续处理' : '准备回答'
-
-  if (steps.length === 0) {
-    return label ? (
-      <p role="status" className="flex items-center gap-1.5 text-xs text-tertiary">
-        <span className="inline-block size-3 animate-spin rounded-full border border-accent border-t-transparent" aria-hidden="true" />
-        {label}
-      </p>
-    ) : null
-  }
-  return (
-    <details className="rounded-md border border-border px-3 py-2 text-xs text-secondary">
-      <summary className="cursor-pointer select-none"><span role="status">{label || '本轮执行步骤'}</span></summary>
-      <ol className="mt-2 list-inside list-decimal space-y-1">
-        {steps.map((step, position) => (
-          <li key={`${step.callId}:${position}`}>
-            {toolLabel(step.tool)} · {step.state === 'ended' ? '已结束'
-              : waiting ? '等待确认' : step.state === 'paused' ? '已暂停' : streaming ? '进行中' : '未完成'}
-          </li>
-        ))}
-      </ol>
-    </details>
-  )
 }
 
 function AnswerBody({ turn }: { turn: Turn }) {

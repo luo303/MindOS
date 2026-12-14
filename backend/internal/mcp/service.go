@@ -22,13 +22,15 @@ import (
 const discoveryTimeout = 20 * time.Second
 
 var (
-	ErrDisabled           = errors.New("MCP is disabled for this deployment")
-	ErrNotFound           = errors.New("MCP resource not found")
-	ErrConflict           = errors.New("MCP configuration or authorization changed")
-	ErrInvalid            = errors.New("invalid MCP configuration or selection")
-	ErrCredential         = errors.New("MCP credential is unavailable")
-	ErrBusy               = errors.New("MCP account concurrency limit reached")
-	errEndpointCredential = fmt.Errorf("%w: a new endpoint requires an explicit bearer_token", ErrInvalid)
+	ErrDisabled            = errors.New("MCP is disabled for this deployment")
+	ErrNotFound            = errors.New("MCP resource not found")
+	ErrConflict            = errors.New("MCP configuration or authorization changed")
+	ErrInvalid             = errors.New("invalid MCP configuration or selection")
+	ErrCredential          = errors.New("MCP credential is unavailable")
+	ErrBusy                = errors.New("MCP account concurrency limit reached")
+	ErrProviderUnavailable = errors.New("MCP provider is not configured for this deployment")
+	errProviderEdit        = fmt.Errorf("%w: provider connection configuration is fixed", ErrInvalid)
+	errEndpointCredential  = fmt.Errorf("%w: a new endpoint requires an explicit bearer_token", ErrInvalid)
 )
 
 type credentialCipher interface {
@@ -239,6 +241,24 @@ func (s *Service) updateConnection(current connection, in UpdateInput) (connecti
 	}
 	if in.Enabled != nil {
 		next.Enabled = *in.Enabled
+	}
+	if current.Provider != nil {
+		if in.Endpoint != nil || in.AuthMode != nil || in.BearerToken != nil ||
+			in.OAuthClientID != nil || in.OAuthIssuer != nil || in.OAuthClientSecret != nil {
+			return connection{}, false, errProviderEdit
+		}
+		if in.Enabled != nil && next.Enabled {
+			if s.oauth == nil {
+				return connection{}, false, ErrOAuthDisabled
+			}
+			if len(next.OAuthGrantCipher) == 0 {
+				return connection{}, false, ErrOAuthRequired
+			}
+		}
+		if current.Enabled != next.Enabled {
+			next.Version++
+		}
+		return next, false, nil
 	}
 	if next.AuthMode == authOAuth {
 		return s.updateOAuthConnection(current, next, in, endpointChanged)

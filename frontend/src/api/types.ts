@@ -218,7 +218,9 @@ export type ChatModelProbe = {
 }
 
 /** 裁决结果。failed 表示没有产出结果（上游挂了、超时、用户断开）。 */
-export type MCPPolicy = 'disabled' | 'approval_required' | 'trusted_read'
+export type MCPPolicy = 'disabled' | 'approval_required' | 'trusted_read' | 'trusted_all'
+export type MCPPermissionMode = 'always_ask' | 'read_only' | 'all'
+export type MCPPermission = MCPPermissionMode | 'custom' | 'unset'
 export type MCPAuthMode = 'bearer' | 'oauth'
 
 export type MCPTool = {
@@ -231,8 +233,22 @@ export type MCPTool = {
   unsupported_reason?: string
 }
 
+/** GET /mcp/providers：部署方维护的内置服务商，字段不含任何客户端凭据。 */
+export type MCPProvider = {
+  id: number
+  slug: string
+  name: string
+  description: string
+  docs_url: string
+  auth_mode: 'oauth'
+  enabled: boolean
+  configured: boolean
+}
+
 export type MCPConnection = {
   id: number
+  /** 非空表示此连接由内置服务商一键创建；为空表示用户自定义连接。 */
+  provider?: number | null
   name: string
   endpoint: string
   enabled: boolean
@@ -243,6 +259,8 @@ export type MCPConnection = {
   oauth_has_client_secret?: boolean
   oauth_issuer?: string
   oauth_status?: 'authorized' | 'needs_authorization'
+  /** 后端从工具策略派生的连接权限摘要；旧后端可能不返回。 */
+  permission?: MCPPermission
   tools: MCPTool[]
 }
 
@@ -282,12 +300,63 @@ export type AskDonePayload = {
   approval_batch_id?: number
   conversation_id?: number
   user_message_id?: number
+  /** 本轮思考过程快照；旧后端或普通直答可能不带。 */
+  trace?: AgentTrace
+}
+
+/** 思考过程的实时计数；流式事件随时可缺省。 */
+export type AgentProgressStats = {
+  rounds: number
+  tool_calls: number
+  elapsed_ms: number
+}
+
+export type AgentTraceStatus =
+  | 'running'
+  | 'ok'
+  | 'failed'
+  | 'rejected'
+  | 'invalid'
+  | 'unavailable'
+  | 'paused'
+
+/** 时间线上的一项：思考段落或一次工具调用。 */
+export type AgentTraceItem = {
+  kind: 'thinking' | 'tool'
+  iteration?: number
+  /** content = 工具调用前的正文；reasoning = reasoning_content。 */
+  source?: 'content' | 'reasoning'
+  text?: string
+  tool?: string
+  call_id?: string
+  arguments?: string
+  status?: AgentTraceStatus
+  summary?: string
+  detail?: string
+  duration_ms?: number
+}
+
+/** done.trace 与 messages.trace 共用的收尾快照。 */
+export type AgentTrace = {
+  rounds: number
+  tool_calls: number
+  elapsed_ms: number
+  items: AgentTraceItem[]
 }
 
 export type AgentStatus = {
-  kind: 'tool_started' | 'tool_ended'
-  tool: string
-  call_id: string
+  kind: 'tool_started' | 'tool_ended' | 'thinking'
+  tool?: string
+  call_id?: string
+  iteration?: number
+  source?: 'content' | 'reasoning'
+  text?: string
+  arguments?: string
+  status?: AgentTraceStatus
+  summary?: string
+  detail?: string
+  duration_ms?: number
+  stats?: AgentProgressStats
 }
 
 export type AskEvent =

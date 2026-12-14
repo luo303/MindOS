@@ -15,7 +15,7 @@ type Props = {
   oauthAvailable: boolean
   working: boolean
   onClose: () => void
-  onSave: (input: MCPConfiguration) => void
+  onSave: (input: MCPConfiguration | { name: string }) => void
 }
 
 const authChoices: ReadonlyArray<{ value: MCPAuthMode; label: string; hint: string }> = [
@@ -24,6 +24,7 @@ const authChoices: ReadonlyArray<{ value: MCPAuthMode; label: string; hint: stri
 ]
 
 export function MCPConnectionDialog({ connection, oauthAvailable, working, onClose, onSave }: Props) {
+  const isProvider = connection?.provider !== undefined && connection.provider !== null
   const [mode, setMode] = useState<MCPAuthMode>(connection?.auth_mode ?? 'bearer')
   const [clearCredential, setClearCredential] = useState(false)
   const [enteringSecret, setEnteringSecret] = useState(false)
@@ -44,6 +45,10 @@ export function MCPConnectionDialog({ connection, oauthAvailable, working, onClo
     const fields = new FormData(event.currentTarget)
     const name = String(fields.get('name') ?? '').trim()
     const endpoint = String(fields.get('endpoint') ?? '').trim()
+    if (isProvider) {
+      onSave({ name })
+      return
+    }
     if (mode === 'oauth') {
       const clientId = String(fields.get('clientId') ?? '').trim()
       const secret = String(fields.get('clientSecret') ?? '')
@@ -70,12 +75,19 @@ export function MCPConnectionDialog({ connection, oauthAvailable, working, onClo
           <FormField label="连接名称">
             {(id) => <Input id={id} name="name" data-initial-focus required maxLength={100} defaultValue={connection?.name} placeholder="例如：团队文档库" />}
           </FormField>
-          <FormField label="公网 HTTPS MCP 端点" hint="只接受公网 HTTPS 地址，不能指向内网。">
-            {(id) => <Input id={id} name="endpoint" type="url" placeholder="https://example.com/mcp" required defaultValue={connection?.endpoint} />}
-          </FormField>
+          {isProvider ? (
+            <div>
+              <p className="text-xs font-medium text-primary">MCP 端点</p>
+              <p className="mt-1 text-xs break-all text-tertiary">{connection?.endpoint}</p>
+            </div>
+          ) : (
+            <FormField label="公网 HTTPS MCP 端点" hint="只接受公网 HTTPS 地址，不能指向内网。">
+              {(id) => <Input id={id} name="endpoint" type="url" placeholder="https://example.com/mcp" required defaultValue={connection?.endpoint} />}
+            </FormField>
+          )}
         </fieldset>
 
-        {canChooseAuth ? (
+        {isProvider ? null : canChooseAuth ? (
           <div className="space-y-2">
             <p className="text-xs font-medium text-primary">认证方式</p>
             <div role="group" aria-label="认证方式" className="inline-flex rounded-lg border border-border bg-surface-hover p-0.5">
@@ -102,6 +114,7 @@ export function MCPConnectionDialog({ connection, oauthAvailable, working, onClo
           </div>
         ) : null}
 
+        {isProvider ? null : (
         <fieldset disabled={working} className="space-y-4">
           {mode === 'oauth' ? (
             <>
@@ -142,6 +155,7 @@ export function MCPConnectionDialog({ connection, oauthAvailable, working, onClo
             </FormField>
           )}
         </fieldset>
+        )}
 
         <div className="flex items-center justify-end gap-2 border-t border-border pt-4">
           <Button type="button" variant="ghost" size="sm" disabled={working} onClick={onClose}>取消</Button>

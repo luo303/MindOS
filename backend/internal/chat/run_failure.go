@@ -21,7 +21,7 @@ const stoppedAnswer = "已停止生成。"
 // finishFailed 保存失败或取消的轮次，并通过 SSE 返回可读原因。
 func (s *Service) finishFailed(
 	ctx context.Context, ownerID int64, emit Emitter, start time.Time,
-	question string, resolved *chatmodel.Resolved, partial string, runErr error,
+	question string, resolved *chatmodel.Resolved, partial string, state *agent.State, runErr error,
 	conversationID *int64, userMessageID int64,
 ) error {
 	code, message, retryable := classifyRunError(runErr)
@@ -55,7 +55,7 @@ func (s *Service) finishFailed(
 			}
 		}
 		saved, saveErr := s.convs.appendMessage(
-			persistCtx, ownerID, *conversationID, RoleAssistant, content, marshalJSON(nil), messageCode, messageText, 0, turnCompletion{userMessageID: userMessageID})
+			persistCtx, ownerID, *conversationID, RoleAssistant, content, marshalJSON(nil), traceJSON(state), messageCode, messageText, 0, turnCompletion{userMessageID: userMessageID})
 		if saveErr != nil {
 			s.log.Warn(logMessage, zap.Int64("conversation_id", *conversationID), zap.Error(saveErr))
 		} else {
@@ -86,6 +86,7 @@ func (s *Service) finishFailed(
 		LatencyMS:          int64(run.LatencyMS),
 		UserMessageID:      userMessageID,
 		AssistantMessageID: assistantMessageID,
+		Trace:              traceFromState(state),
 	}
 	if conversationID != nil {
 		done.ConversationID = *conversationID

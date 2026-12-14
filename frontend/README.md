@@ -94,7 +94,8 @@ npm run build        # tsc --noEmit && vite build，产物在 dist/
 - 导航项的路径、名称、图标与 `g` 序列快捷键集中在 `src/app/modules.ts`；图标栏和模块侧栏标题都从这里取，不各写一份。
 - 页面标题只放名称和操作；用列表、分隔线与原生表单表达层级。空态只说当前状态，诊断信息按需展开，失败原因留在操作附近。
 - 新增页面：`modules.ts` 加一条 → `src/pages/` 建组件 → `router.tsx` 挂到 `AppShell` 的 children → 在 `app.test.tsx` 里补一条可见性用例；如需全局快捷键，在 `AppShell` 的 `useKeyboardShortcuts` 映射里补一行。
-- 导航由 48px 图标栏承担：图标按钮带 `aria-label` 与 `title`（含快捷键提示），当前项用 `aria-current="page"`。模块侧栏只补充模块内导航（快捷操作、待办筛选、记忆标签、设置锚点），不是第二套主导航。
+- 导航由 48px 图标栏承担：图标按钮带 `aria-label` 与 `title`（含快捷键提示），当前项用 `aria-current="page"`。模块侧栏只补充模块内导航（快捷操作、待办筛选、记忆标签、设置分类），不是第二套主导航。
+- 设置区是四个子页：`/settings/models`、`/settings/mcp`、`/settings/status`、`/settings/runtime`，`/settings` 重定向到对话模型；带 `mcp_oauth` 的旧 OAuth 回调地址会保留查询串落到 MCP 子页。分类定义在 `src/app/settings-sections.ts`，宽屏模块侧栏与窄屏顶部标签共用；每个子页独立加载自己的接口。
 - 设置页的卡片表面复用 `.glass-surface` 的边框与圆角；其余面板直接用 `--surface` / `--border` 令牌。旧版的玻璃模糊、光标光斑和倾斜效果已全部移除，不再新增此类装饰。
 - 知识页是第一个真实业务页：上传走 `FormData`（客户端只在 `apiRequest` 一处判断，不手写 `Content-Type`），分块偏移是**码点**而不是 UTF-16 下标；需要高亮原文时用 `Array.from(text).slice(start, end)`，不要用 `String.slice`。
 - 问答页（`/chat`）的 SSE **不用 EventSource**：它只支持 GET、带不了 JSON body，而多轮提问 `POST /conversations/:id/messages` 以及单轮 `POST /ask` 都用 JSON body。所以 `src/api/ask.ts` 共用 fetch + ReadableStream 解析：按空行切事件、去掉 `\r`、跳过坏事件、流结束时分发缓冲里最后一条。
@@ -120,7 +121,7 @@ npx vitest run src/pages/test/settings.test.tsx   # 单个文件
 
 ## 当前限制
 
-- 设置页的运行配置块只读（改 `backend/.env` 并重启）；**对话模型卡片除外**——它读写数据库里的 `chat_models`，改完立即生效。
+- 设置区「运行配置」子页只读（改 `backend/.env` 并重启）；**对话模型子页除外**——它读写数据库里的 `chat_models`，改完立即生效。
 - 问答是多轮会话：历史落数据库，待审批操作跨刷新保留；审批前正文落 `agent_approval_batches.partial_answer`，SPA 内切回会话或对话页时 live store 直接显示已有正文。审批后的续跑也按会话接入 live。**整页刷新、关闭浏览器或直接改地址栏仍会断开 SSE**，后端 run 会取消。
 - 知识页支持导入、筛选、删除与重建向量；分块一次最多显示 100 条。Markdown/笔记按正文渲染，纯文本保留原始换行。
 - 主题深色优先：无保存值时默认深色，亮色通过 `.light` 切换，偏好存在 `localStorage.mindos.theme`；`index.html` 的内联脚本与 `ThemeProvider` 使用同一套判定，刷新不闪错主题。

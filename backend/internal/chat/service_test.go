@@ -200,6 +200,54 @@ func TestAskStopsWhenClientDisconnects(t *testing.T) {
 	}
 }
 
+func traceStateFixture() *agent.State {
+	return &agent.State{
+		Iterations: 2, ToolCalls: 1, ElapsedMS: 1500,
+		Trace: []agent.TraceItem{
+			{Kind: agent.TraceKindThinking, Iteration: 1, Source: agent.TraceSourceReasoning, Text: "先查待办"},
+			{Kind: agent.TraceKindTool, Iteration: 1, Tool: "list_todos", Status: "ok", Summary: "没有待办"},
+		},
+	}
+}
+
+// 收尾的 done 事件带一份 trace 快照：前端断开前拿到就能直接展示。
+func TestAskDoneCarriesTrace(t *testing.T) {
+	builder := &fakeBuilder{runner: &fakeRunner{answer: "没有待办。", state: traceStateFixture()}}
+	svc := newTestService(t, testDeps{builder: builder})
+
+	emit := &fakeEmitter{}
+	if err := svc.Ask(context.Background(), testOwner, AskInput{Question: "有任务吗"}, emit); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	trace := emit.done.Trace
+	if trace == nil || trace.Rounds != 2 || trace.ToolCalls != 1 || trace.ElapsedMS != 1500 {
+		t.Fatalf("done trace = %+v", trace)
+	}
+	if len(trace.Items) != 2 || trace.Items[0].Text != "先查待办" || trace.Items[1].Tool != "list_todos" {
+		t.Fatalf("done trace items = %+v", trace.Items)
+	}
+}
+
+// 失败轮次也要带回已发生的思考过程；正文照常按已推送内容保存。
+func TestAskFailureDoneCarriesTrace(t *testing.T) {
+	builder := &fakeBuilder{runner: &fakeRunner{partial: "部分回答。", err: context.DeadlineExceeded, state: traceStateFixture()}}
+	svc := newTestService(t, testDeps{builder: builder})
+
+	emit := &fakeEmitter{}
+	if err := svc.Ask(context.Background(), testOwner, AskInput{Question: "q"}, emit); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if emit.deltas.String() != "部分回答。" {
+		t.Fatalf("partial answer lost: %q", emit.deltas.String())
+	}
+	if len(emit.errors) != 1 || emit.errors[0] != ReasonTimeout {
+		t.Fatalf("errors = %v", emit.errors)
+	}
+	if emit.done.Trace == nil || len(emit.done.Trace.Items) != 2 {
+		t.Fatalf("failure done trace = %+v", emit.done.Trace)
+	}
+}
+
 func TestParseCitations(t *testing.T) {
 	cases := []struct {
 		in   string

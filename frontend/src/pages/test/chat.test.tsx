@@ -539,6 +539,81 @@ describe('问答页', () => {
     })
   })
 
+  it('思考过程实时展开，工具前正文移入时间线，完成后默认收起', async () => {
+    const sse = openSseResponse()
+    const advanceFrame = controlAnimationFrames()
+    stubChatFetch(sse.response)
+    const user = userEvent.setup()
+    renderApp('/chat')
+
+    await ask(user, '我有哪些待办')
+    await act(async () => sse.push({ type: 'delta', seq: 1, payload: { text: '我先查一下待办。' } }))
+    await act(async () => sse.push({
+      type: 'agent_status', seq: 2,
+      payload: {
+        kind: 'thinking', iteration: 1, source: 'content', text: '我先查一下待办。',
+        stats: { rounds: 1, tool_calls: 0, elapsed_ms: 600 },
+      },
+    }))
+    advanceFrame()
+
+    const trace = screen.getByRole('region', { name: '思考过程' })
+    expect(within(trace).getByText('我先查一下待办。')).toBeVisible()
+    // 正文里的同一段文字已被撤回，不会出现两遍。
+    expect(screen.getAllByText('我先查一下待办。')).toHaveLength(1)
+    const header = screen.getByRole('button', { name: /思考 1 轮/ })
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+
+    await act(async () => sse.push({
+      type: 'agent_status', seq: 3,
+      payload: {
+        kind: 'tool_started', tool: 'list_todos', call_id: 'c1', iteration: 1, arguments: '{}',
+        stats: { rounds: 1, tool_calls: 1, elapsed_ms: 700 },
+      },
+    }))
+    expect(within(trace).getByText('查看待办')).toBeVisible()
+    expect(screen.getByText('正在查看待办')).toBeVisible()
+
+    await act(async () => sse.push({
+      type: 'agent_status', seq: 4,
+      payload: {
+        kind: 'tool_ended', tool: 'list_todos', call_id: 'c1', iteration: 1,
+        status: 'ok', summary: '共 3 条待办', duration_ms: 120,
+        stats: { rounds: 1, tool_calls: 1, elapsed_ms: 820 },
+      },
+    }))
+    expect(within(trace).getByText('共 3 条待办')).toBeVisible()
+
+    await act(async () => sse.push({ type: 'delta', seq: 5, payload: { text: '你有 3 条待办。' } }))
+    expect(screen.getByText('正在输出回答')).toBeVisible()
+
+    await act(async () => {
+      sse.push({
+        type: 'done', seq: 6,
+        payload: {
+          run_id: 9, chat_model_id: 1, prompt_tokens: 10, completion_tokens: 5, latency_ms: 1200,
+          trace: {
+            rounds: 1, tool_calls: 1, elapsed_ms: 820,
+            items: [
+              { kind: 'thinking', iteration: 1, source: 'content', text: '我先查一下待办。' },
+              { kind: 'tool', iteration: 1, tool: 'list_todos', call_id: 'c1', status: 'ok', summary: '共 3 条待办', duration_ms: 120 },
+            ],
+          },
+        },
+      })
+      sse.close()
+    })
+
+    expect(await screen.findByText('你有 3 条待办。')).toBeVisible()
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(within(trace).queryByText('共 3 条待办')).not.toBeInTheDocument()
+
+    await user.click(header)
+    expect(header).toHaveAttribute('aria-expanded', 'true')
+    expect(within(trace).getByText('共 3 条待办')).toBeVisible()
+    expect(within(trace).getByText('完成')).toBeVisible()
+  })
+
   it('没有配置对话模型时给出引导，输入框不可用', async () => {
     vi.stubGlobal(
       'fetch',
