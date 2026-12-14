@@ -1,6 +1,6 @@
 # 对话页展示思考过程：需求
 
-Status: Draft
+Status: Implemented
 
 ## 背景与目标
 

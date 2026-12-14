@@ -1,6 +1,6 @@
 # 对话页展示思考过程：任务
 
-Status: Draft
+Status: Implemented
 
 依据：[需求](requirements.md) · [设计](design.md)。按依赖顺序拆成可单独验证的任务。先获审核，再一次实现一个任务；相关测试通过后勾选。
 

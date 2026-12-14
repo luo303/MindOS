@@ -1,6 +1,6 @@
 # 对话页展示思考过程：设计
 
-Status: Draft
+Status: Implemented
 
 需求入口：[requirements.md](requirements.md)。在对应章节注明需求编号；不适用的章节写明原因。
 
