@@ -13,11 +13,11 @@ Status: Draft
 - 选定方案（需求方已明确：服务商元数据与凭据都存数据库，部署方直接管理数据库，新增服务商不重新发布、不重启）：
   1. **服务商目录存数据库表 `mcp_providers`**：元数据（端点、授权/令牌端点、Issuer、scopes、文档链接、启停、排序）与 OAuth App 的 `client_id`/`client_secret` 都落库，client secret 用现有 AEAD cipher 加密。服务端每次请求从数据库读取，不缓存到进程配置；新增、修改、启停、轮换凭据都通过运维命令完成，立即生效，不需要改代码、发版或重启（R-07、NFR-05）。
   2. **运维命令 `cmd/mcp-provider`**：子命令 `list` / `set <slug>` / `enable <slug>` / `disable <slug>` / `delete <slug>`（别名 `rm`）。命令复用 `config.Load()` 读取的数据库连接与 `chatmodel.LoadMasterKey` 主密钥，**不连接业务服务进程**，直接读写 `mcp_providers` 并原地加密/解密 client secret——解密只在服务器内存中进行，绝不输出明文（NFR-01、NFR-02）。不需要引入管理员角色或网页后台（部署方本来就把控数据库）。`enable`/`disable` 只是 `UPDATE enabled` 的便捷封装，不构成硬门槛：部署方直接用 psql 改 `mcp_providers`（改元数据、置 `enabled=true`、甚至 INSERT 新服务商行）服务端同样立即生效、无需重启。唯一绕不开命令的是 `client_secret_cipher` 必须为 AEAD 密文，不能手写明文，因此 secret 建议经 `set` 写入（见「凭据复制与 AAD」）。
-  3. **固定端点、不做动态发现**：内置连接直接使用数据表中的授权/令牌端点，不调用 `DiscoverMCP`（原本对 GitHub 这类无 MCP AS 元数据、不返回 RFC 9207 `iss` 的服务商就无法授权）。`begin/complete` 从数据表构造 `oauth.Provider`；令牌**刷新**沿用连接内已保存的 `grant.Provider`（与自定义连接一致，不需要再查服务商行）。对不返回 `iss` 的服务商，记录 `require_issuer=false` 并在回调处豁免（R-08）。自定义连接保持现有严格发现策略。
+  3. **固定端点、不做动态发现**：内置连接直接使用数据表中的授权/令牌端点，不调用 `DiscoverMCP`（原本对 GitHub 这类无 MCP AS 元数据的服务商就无法授权）。`begin/complete` 从数据表构造 `oauth.Provider`；令牌**刷新**沿用连接内已保存的 `grant.Provider`（与自定义连接一致，不需要再查服务商行）。GitHub 的 OAuth App 文档只列出 `code`/`state`，但实测回调还会携带 RFC 9207 `iss=https://github.com/login/oauth`（2026-12-14 从浏览器回调 URL 捕获），因此种子 issuer 必须填该值；`require_issuer=false` 只表示允许省略 `iss`，出现时仍必须匹配（R-08）。自定义连接保持现有严格发现策略。
   4. **一键连接接口**：`POST /api/v1/mcp/providers/:provider/connect` 在事务里创建或复用连接，然后走固定端点的 OAuth 流程并返回授权 URL；前端直接跳转。连接表新增 `provider` 列与部分唯一索引，保证每账号每服务商一条（R-02）。
   5. **凭据随连接加密保存，轮换对历史连接无副作用**：connect 时把数据表里的 client id（明文列）与 secret（AEAD 加密列）复制进连接，与自定义连接共用现有存储、grant 和刷新逻辑。部署方轮换数据表里的 client secret 只影响新建连接；已有连接继续用创建时加密保存的旧凭据，用户重新授权后换新（R-07、R-06）。
   6. **授权后自动收口**：OAuth 回调成功后前端对 provider 连接自动执行「测试并刷新目录 + 启用」，失败时保留已授权状态并提示重试（R-04）。
-  7. **内置服务用一张表格**：内置服务商字段同构（名称、说明、配置状态、操作），设置页用语义表格呈现，按服务商分行；是否已连接由前端用 `provider` 把 `/mcp/providers` 与 `/mcp/connections` 关联得出。已连接行提供「重新授权」与「管理」（定位到下方连接行），工具目录、启停、删除仍在现有连接列表中操作（R-09）。
+  7. **内置服务用一组卡片**：内置服务商字段同构（名称、说明、配置状态、操作），设置页用响应式卡片网格呈现，按服务商分卡；是否已连接由前端用 `provider` 把 `/mcp/providers` 与 `/mcp/connections` 关联得出。已连接卡片提供「重新授权」「测试并刷新」「管理」和启用开关；下方自定义连接列表默认过滤内置连接，点「管理」时按需展开对应连接行，工具目录、编辑、解除授权与删除复用现有连接行（R-09）。
   8. **放宽 `mcp_connections` 的 OAuth 检查约束**：迁移 `0037` 的 `mcp_oauth_credentials` 要求 `auth_mode='oauth'` 时 `oauth_secret_cipher IS NULL OR oauth_issuer <> ''`。GitHub 没有 Issuer 但必须存 client secret，会违反该约束，需要同时调整（见「数据模型」回滚与兼容性）。
 - 备选：
   - 运行时按 `provider` 动态读取环境变量 / 静态注册表：新增服务商要改代码发版或改 `.env` 重启，运营成本不可接受，被需求方否决；不选。
@@ -40,7 +40,7 @@ Status: Draft
 
 | slug | 名称 | MCP 端点 | 授权 / 令牌端点 | Issuer 与 RFC 9207 | 需要的凭据 | 官方文档 | 备注 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| github | GitHub | `https://api.githubcopilot.com/mcp/` | `https://github.com/login/oauth/authorize` / `https://github.com/login/oauth/access_token` | 无 MCP AS 元数据；`issuer` 留空，`require_issuer=false` | 部署方 OAuth App 的 `client_id` / `client_secret` | <https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp-in-your-ide/set-up-the-github-mcp-server>、<https://github.com/github/github-mcp-server> | 必须自备 OAuth App；scopes 固定为 `repo read:org`；令牌端点用 `client_secret_post`；组织启用 Copilot MCP 策略时需放行该 OAuth App |
+| github | GitHub | `https://api.githubcopilot.com/mcp/` | `https://github.com/login/oauth/authorize` / `https://github.com/login/oauth/access_token` | 无 MCP AS 元数据；回调带 `iss=https://github.com/login/oauth`（实测，文档未列出）；种子 `issuer=https://github.com/login/oauth`，`require_issuer=false` | 部署方 OAuth App 的 `client_id` / `client_secret` | <https://docs.github.com/en/copilot/how-tos/provide-context/use-mcp-in-your-ide/set-up-the-github-mcp-server>、<https://github.com/github/github-mcp-server> | 必须自备 OAuth App；scopes 固定为 `repo read:org`；令牌端点用 `client_secret_post`；组织启用 Copilot MCP 策略时需放行该 OAuth App |
 | notion | Notion | `https://mcp.notion.com/mcp` | `https://api.notion.com/v1/oauth/authorize` / `https://api.notion.com/v1/oauth/token` | 元数据 issuer `https://mcp.notion.com`；`require_issuer=false`，若回调带 `iss` 必须匹配 | Public integration 的 `client_id` / `client_secret` | <https://developers.notion.com/guides/mcp/mcp>、<https://developers.notion.com/docs/get-started-with-mcp> | 官方文档明确支持复用预注册 client ID；令牌端点用 `client_secret_basic`；不传 scope，授权页选择可访问页面 |
 | gitlab | GitLab | `https://gitlab.com/api/v4/mcp` | `https://gitlab.com/oauth/authorize` / `https://gitlab.com/oauth/token` | 元数据 issuer `https://gitlab.com`，未声明 RFC 9207；`require_issuer=false` | OAuth application 的 `client_id` / `client_secret` | <https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/> | 预注册 OAuth application，scope `mcp`；仅 gitlab.com，Self-Managed 走自定义连接；令牌端点用 `client_secret_post` |
 | asana | Asana | `https://mcp.asana.com/v2/mcp` | `https://app.asana.com/-/oauth_authorize` / `https://app.asana.com/-/oauth_token` | 元数据 issuer `https://app.asana.com`，未声明 RFC 9207；`require_issuer=false` | MCP app 的 `client_id` / `client_secret` | <https://developers.asana.com/docs/connecting-mcp-clients-to-asanas-v2-server> | 必须创建 MCP app；**不要传 scope**（传了会报 Invalid scope）；Manage distribution 选择 workspace；令牌端点用 `client_secret_post` |
@@ -89,8 +89,8 @@ Status: Draft
     COMMENT ON COLUMN mcp_providers.token_endpoint IS '固定 OAuth 令牌端点，pinned 流程不动态发现。';
     COMMENT ON COLUMN mcp_providers.token_auth_methods IS '令牌端点支持的可选客户端鉴权方法列表，取 client_secret_post/basic/none，逗号分隔；空表示由凭据自动决定。';
     COMMENT ON COLUMN mcp_providers.scopes IS '授权申请的 scopes，空格分隔；Asana 等要求空传的服务商留空。';
-    COMMENT ON COLUMN mcp_providers.issuer IS '授权服务 Issuer；GitHub 等无 MCP 元数据的服务商留空。';
-    COMMENT ON COLUMN mcp_providers.require_issuer IS '回调是否必须携带并匹配 issuer（RFC 9207）；v1 内置服务商通用 false，GitHub 场景豁免 iss 校验。';
+    COMMENT ON COLUMN mcp_providers.issuer IS '授权服务 Issuer；回调携带 iss 时必须与此值匹配，GitHub 为 https://github.com/login/oauth。';
+    COMMENT ON COLUMN mcp_providers.require_issuer IS '回调是否必须携带并匹配 issuer（RFC 9207）；false 表示允许省略，但出现时仍须匹配。';
     COMMENT ON COLUMN mcp_providers.client_id IS '部署方 OAuth App 的 client id（明文存，非密钥）。';
     COMMENT ON COLUMN mcp_providers.client_secret_cipher IS '部署方 OAuth App 的 client secret，AEAD 加密；永不回显。';
     COMMENT ON COLUMN mcp_providers.enabled IS '服务商是否对用户可连接；未配置或已停用时不提供 connect。';
@@ -136,11 +136,11 @@ Status: Draft
    - 返回 `authorization_url`。
 5. 回调：校验 state、会话、连接版本和服务商配置摘要；内置流程不做动态发现，`iss` 出现时必须匹配行 issuer，`require_issuer=false` 时允许省略。重新授权使用目录中的当前配置，但只有换令牌成功且提交时配置仍匹配，才在同一事务中更新连接快照和 grant、清除旧目录并停用等待刷新。失败保留原凭据和授权状态；已有连接的令牌续期仍使用连接凭据和 grant.Provider。
 6. 前端收口：内置授权成功回到 `/settings/mcp?mcp_oauth=authorized&mcp_connection_id=<id>`。回调 ID 只用于定位，不作为写入授权：前端一次性消费本标签页发起授权时记录的连接 ID 和版本，确认当前账号的内置连接已获得新授权后，才对该连接依次调用 `Refresh` 与 `PATCH {enabled:true}`。刷新失败保留已授权、未启用状态并提示「测试并刷新」；没有匹配发起记录时可手动刷新和启用。自定义连接仍只提示授权结果。
-7. 前端呈现：内置服务区是一张语义表格，三列为「服务商（名称 + 说明 + 文档链接）」「状态」「操作」。
+7. 前端呈现：内置服务区是卡片列表，每个服务商一张卡片，卡片包含名称、说明、文档链接、状态和操作。
    - 状态：`部署方未配置`（`enabled=false` 或凭据不全）、`可连接`（已配置且本账号无连接）、`待授权`、`已授权`；后两者由 `connection.provider === provider.id` 关联得出。
-   - 操作：未配置只显示官方文档链接；可连接显示「连接」（调用 connect 后跳转授权 URL）；待授权显示「授权」；已授权显示「重新授权」与「管理」。
-   - 「管理」是页内锚点，定位到下方连接列表中对应的 `provider` 连接行；目录、启停、删除与工具策略继续在那里操作。
-   - 窄屏下单元格允许换行、操作按钮可折行，不使用横向滚动；自定义连接列表结构不变。
+   - 操作：未配置只显示官方文档链接；可连接显示「连接」（调用 connect 后跳转授权 URL）；待授权显示「授权」；已授权显示「重新授权」「测试并刷新」、启用开关与「管理」。
+   - 下方「自定义连接」列表只展示 `provider` 为空的连接；内置服务商连接默认不重复出现。点「管理」后通过 `mcp_manage=<connectionID>` 按需展开对应连接行，目录、编辑、解除授权、删除与工具策略继续复用该行；再次点「收起」移除参数。
+   - 卡片使用响应式网格：窄屏单列，较宽时两列；操作按钮可折行，不使用横向滚动。自定义连接列表结构不变。
 8. 编辑：provider 连接的表单只展示只读的服务商信息与名称；启用开关沿用列表中的 Switch。
 
 ### 凭据复制与 AAD
@@ -169,7 +169,7 @@ Status: Draft
 - `backend/internal/router`：新增两条路由（providers 列表、connect）。
 - `backend/internal/config`：无新增配置项（服务商不再走环境变量）。
 - `backend/internal/platform/oauth`：不改；pinned Provider 由 mcp 包构造行布局，`oauth.AuthorizationURL`/`Exchange`/`Refresh` 已接受任意 Provider。
-- 前端：`api/mcp.ts`、`api/types.ts`、设置页 MCP 区域（含 `/settings/mcp` 子页，新增内置服务表格与按 `provider` 关联连接）、连接编辑弹窗；自定义连接列表保持不变。
+- 前端：`api/mcp.ts`、`api/types.ts`、设置页 MCP 区域（含 `/settings/mcp` 子页，新增内置服务卡片与按 `provider` 关联连接）、连接编辑弹窗；自定义连接列表过滤掉内置服务商连接，管理入口按需展开。
 - 保持不变：工具目录、逐工具授权、审批、写入回执、租约与限流、`owner_id` 隔离。
 - 回归：现有 MCP 单元/集成测试全量通过；新增 pinned OAuth、provider 唯一性、约束放宽与 `TestSchemaCommentsIntegration` 通过。
 
