@@ -34,7 +34,7 @@ Status: Draft
     - `frontend/src/pages/settings/test/mcp-providers.test.tsx`、`frontend/src/pages/test/settings.test.tsx` 或新增设置页测试。
   - 验收方式：`cd frontend && npm run lint && npm run build && npm run test`；覆盖三档选项与说明、`custom/unset` 回显、`all` 取消不发请求、确认后请求参数、成功 Toast、逐工具 `trusted_all`、unsupported 无下拉、内置连接管理展开后可用。
 
-- [ ] T-04：文档与全量门禁
+- [x] T-04：文档与全量门禁
   - 对应需求：`R-01`～`R-11` 的交付说明，`NFR-04`
   - 改动文件：`README.md`（MCP 权限说明）、`docs/architecture.md`（策略枚举与直接执行边界）、`docs/history.md`（取舍与风险）、必要时更新 `specs/active/mcp-builtin-providers/design.md` 的交叉引用；完成后归档本 spec。
   - 验收方式：`go build ./... && go vet ./... && go test -race -count=1 ./...`；`cd frontend && npm run lint && npm run build && npm run test`；集成测试无 `MINDOS_TEST_DSN` 时如实记录跳过。

@@ -1,6 +1,6 @@
 # MCP 权限快捷键：需求
 
-Status: Draft
+Status: Implemented
 
 ## 背景与目标
 

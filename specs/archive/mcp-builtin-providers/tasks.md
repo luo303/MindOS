@@ -36,7 +36,7 @@ Status: Draft
   - 改动文件：`frontend/src/pages/settings/mcp-providers.tsx`（表格改为响应式卡片网格，卡片内展示授权/启用状态、重新授权、测试并刷新、管理与启用开关）、`frontend/src/pages/settings/mcp-connections.tsx`（自定义连接列表默认过滤内置连接，`mcp_manage` 按需展开）、`frontend/src/pages/settings/mcp-page.tsx`、对应测试。
   - 验收方式：`npm run lint && npm run build && npm run test`；覆盖卡片语义、未配置/可连接/待授权/已授权、内置连接默认不出现在自定义列表、管理展开与收起、回调成功/失败、编辑限制、自定义连接回归。
 
-- [ ] T-06：文档与全量门禁
+- [x] T-06：文档与全量门禁
   - 对应需求：`R-01`～`R-10` 的交付说明
   - 改动文件：`README.md`（`cmd/mcp-provider` 用法、服务商获取凭据与回调地址）、`docs/architecture.md`、`docs/history.md`、`.env.example` 说明（服务商凭据不再走环境变量）；spec 归档。
   - 验收方式：`go build ./... && go vet ./... && go test -race -count=1 ./...`；`cd frontend && npm run lint && npx tsc --noEmit && npx vitest run && npm run build`。集成测试无 `MINDOS_TEST_DSN` 时如实记录跳过。

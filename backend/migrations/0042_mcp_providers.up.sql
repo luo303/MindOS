@@ -44,7 +44,7 @@ COMMENT ON COLUMN mcp_providers.created_at         IS '服务商记录创建时�
 COMMENT ON COLUMN mcp_providers.updated_at         IS '服务商记录最后更新时间；运维命令更新时刷新。';
 
 -- v1 内置服务商元数据（2026-12-13 按官方文档核实，种子数据约定见:
--- specs/active/mcp-builtin-providers/design.md）。client_id/client_secret 为空，
+-- specs/archive/mcp-builtin-providers/design.md）。client_id/client_secret 为空，
 -- 由部署方用 mcp-provider set 补齐凭据并 enable。
 INSERT INTO mcp_providers
     (slug, name, description, docs_url, auth_mode,

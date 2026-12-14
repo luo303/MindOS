@@ -54,6 +54,7 @@ MindOS 是集中部署的多用户 Web 应用：一套服务端供所有用户�
 - `mcp` 管理账号自己的连接、凭据、工具目录和授权，`platform/mcp` 负责受限的公网 Streamable HTTP。聊天服务每轮按账号快照全部已启用连接的授权工具。目录快照从本地读取，实际调用时再以远端目录复核工具指纹。
 - MCP 复用会话审批和 SSE。外部写入不进入数据库事务：先原子登记单次发送许可，再出站调用，最后在短事务里写回执、审批结果并推进游标。旧代次不能写回、结果不明不重发。回执保留原始发送许可的请求编号。
 - 恢复沿用本轮快照中仍有效的授权。已完成轮次的自动记忆提炼只读取用户原文，调用 MCP 的轮次沿用同一规则。公网接入限制、可用版本和回退步骤见 [MCP 设计归档](../specs/archive/mcp-tools/design.md) 与 [README](../README.md#外接-mcp)。
+- 工具点权限：`disabled`、`approval_required`、`trusted_read`、`trusted_all`。`trusted_read` 要求工具声明只读且非破坏性（`blocks_trusted_read`）；`trusted_all` 由用户显式开启，允许读写工具免审批直接执行，仍校验绑定并写 `tool_audits`，但不生成审批批次或外部写入回执。连接级预设（始终询问 / 允许只读工具 / 允许所有工具）通过 `PUT /mcp/connections/:id/permission` 批量设置，连接视图实时派生 `always_ask`、`read_only`、`all`、`custom`、`unset`，不做独立的连接权限存储。
 
 ## 数据模型概览
 

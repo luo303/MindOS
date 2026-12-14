@@ -1,6 +1,6 @@
 # 内置常见 MCP 服务商：需求
 
-Status: Draft
+Status: Implemented
 
 ## 背景与目标
 
