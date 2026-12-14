@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { cn } from '@/lib/utils'
@@ -24,12 +24,10 @@ type Props = {
   align?: 'left' | 'right'
 }
 
-type MenuPosition = {
-  top: number
-  left?: number
-  right?: number
-  minWidth: number
-}
+const MENU_GAP = 8
+const VIEWPORT_MARGIN = 8
+const MENU_MIN_WIDTH = 144
+const MENU_MAX_HEIGHT = 288
 
 /**
  * 统一的自绘下拉。
@@ -49,32 +47,61 @@ export function Select({
   align = 'right',
 }: Props) {
   const [open, setOpen] = useState(false)
-  const [position, setPosition] = useState<MenuPosition | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const listboxId = useId()
   const selected = options.find((option) => option.value === value)
 
-  useEffect(() => {
-    if (!open) {
-      return
-    }
-    const place = () => {
-      const rect = triggerRef.current?.getBoundingClientRect()
-      if (!rect) {
-        return
-      }
-      setPosition({
-        top: rect.bottom + 8,
-        minWidth: Math.max(rect.width, 144),
-        ...(align === 'right'
-          ? { right: Math.max(8, window.innerWidth - rect.right) }
-          : { left: Math.max(8, rect.left) }),
-      })
-    }
-    place()
+  useLayoutEffect(() => {
+    if (!open) return
+    const trigger = triggerRef.current
+    const menu = menuRef.current
+    if (!trigger || !menu) return
 
+    const updatePosition = () => {
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth
+      const viewportHeight = document.documentElement.clientHeight || window.innerHeight
+      const triggerRect = trigger.getBoundingClientRect()
+
+      // 先约束宽度，再按实际菜单宽度对齐，避免窄视口和 resize 时越界。
+      const maxWidth = Math.max(0, viewportWidth - 2 * VIEWPORT_MARGIN)
+      const minWidth = Math.min(maxWidth, Math.max(triggerRect.width, MENU_MIN_WIDTH))
+      menu.style.maxWidth = `${maxWidth}px`
+      menu.style.minWidth = `${minWidth}px`
+      const menuWidth = menu.getBoundingClientRect().width
+      const preferredLeft = align === 'right' ? triggerRect.right - menuWidth : triggerRect.left
+      const left = Math.max(VIEWPORT_MARGIN, Math.min(preferredLeft, viewportWidth - VIEWPORT_MARGIN - menuWidth))
+
+      const top = Math.max(VIEWPORT_MARGIN, triggerRect.bottom + MENU_GAP)
+      const bottom = Math.max(VIEWPORT_MARGIN, viewportHeight - triggerRect.top + MENU_GAP)
+      const spaceBelow = viewportHeight - VIEWPORT_MARGIN - top
+      const spaceAbove = viewportHeight - VIEWPORT_MARGIN - bottom
+      // 用滚动内容的完整高度加上边框，不把上一次的限高误当作菜单高度。
+      const desiredHeight = Math.min(MENU_MAX_HEIGHT, menu.scrollHeight + menu.offsetHeight - menu.clientHeight)
+      const shouldOpenUp = spaceBelow < desiredHeight && spaceAbove > spaceBelow
+      const maxHeight = Math.max(0, Math.min(MENU_MAX_HEIGHT, shouldOpenUp ? spaceAbove : spaceBelow))
+
+      menu.style.left = `${left}px`
+      menu.style.top = shouldOpenUp ? '' : `${top}px`
+      menu.style.bottom = shouldOpenUp ? `${bottom}px` : ''
+      menu.style.maxHeight = `${maxHeight}px`
+    }
+
+    const handleScroll = (event: Event) => {
+      if (event.target !== menu) updatePosition()
+    }
+    updatePosition()
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', handleScroll, true)
+    return () => {
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', handleScroll, true)
+    }
+  }, [align, menuClassName, open, options])
+
+  useEffect(() => {
+    if (!open) return
     const onPointerDown = (event: MouseEvent) => {
       const target = event.target as Node
       if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) {
@@ -88,15 +115,11 @@ export function Select({
     }
     window.addEventListener('mousedown', onPointerDown)
     window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
     return () => {
       window.removeEventListener('mousedown', onPointerDown)
       window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
     }
-  }, [open, align])
+  }, [open])
 
   return (
     <div ref={rootRef} className="relative shrink-0">
@@ -127,7 +150,7 @@ export function Select({
         <ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
       </button>
 
-      {open && position
+      {open
         ? createPortal(
             <div
               ref={menuRef}
@@ -135,15 +158,9 @@ export function Select({
               role="listbox"
               aria-label={ariaLabel + '选项'}
               className={cn(
-                'fixed z-[100] max-h-72 overflow-y-auto rounded-lg border border-border-hover bg-surface p-1 shadow-xl',
+                'fixed z-[100] overflow-y-auto rounded-lg border border-border-hover bg-surface p-1 shadow-xl',
                 menuClassName ?? 'w-56',
               )}
-              style={{
-                top: position.top,
-                left: position.left,
-                right: position.right,
-                minWidth: position.minWidth,
-              }}
             >
               {options.map((option) => {
                 const active = option.value === value
